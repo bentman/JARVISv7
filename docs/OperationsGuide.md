@@ -107,7 +107,7 @@ Open **Advanced Controls -> Providers & Models** in the desktop app.
 
 Provider credentials are encrypted in `data/operator.sqlite`. The first credential save generates `JARVIS_SECRET_STORE_KEY` in `.env`; do not replace it while encrypted credentials exist.
 
-`.env.example` ships `LLAMA_CPP_MANAGED` blank, which is not the same as `false`. Blank means the managed sidecar follows `USE_LOCAL_MODEL`, so a fresh clone serves its own model from `runtimes/llama.cpp` with no external process. An explicit `false` opts out of that and points the backend at `LLAMA_CPP_BASE_URL`, which reports the `llm` family unready if nothing is listening there.
+`.env.example` ships `LLAMA_CPP_MANAGED` blank, which is not the same as `false`. Blank means the managed sidecar follows `USE_LOCAL_MODEL`, so a fresh clone serves its own model with no external process. An explicit `false` opts out of that and points the backend at `LLAMA_CPP_BASE_URL`, which reports the `llm` family unready if nothing is listening there.
 
 Before a Model Providers selection is saved, `.env` remains the compatibility authority. For an externally owned llama.cpp or Unsloth OpenAI-compatible server:
 
@@ -120,14 +120,14 @@ LLAMA_CPP_CONTEXT_SIZE=32768
 
 Both `http://127.0.0.1:8888` and `http://127.0.0.1:8888/v1` are accepted. Ollama turns use `/api/chat`; `OLLAMA_KEEP_ALIVE` defaults to `5m`.
 
-### Installed llama.cpp on Windows x64
+### Installed llama.cpp on Windows and Linux x64
 
 JARVIS uses the `llama` command installed from https://llama.app when it runs and, for the NVIDIA profile, lists a `CUDA` device. Otherwise it uses `runtimes/llama.cpp`. The `llm` family's `selected_reason` in `/readiness` names the build in use or the reason the installed one was skipped.
 
 - **Context:** the NVIDIA profile targets 32,768 tokens with Q8 context memory. JARVIS lowers the context when the GPU has less free memory, and uses the size the server reports.
 - **Version:** JARVIS never pins one. To accept a single build, set `LLAMA_CPP_VERSION` in `.env` to a build (`b13499`) or commit (`g79513e8fb`). If another build is installed, the reason includes the command that installs the requested one. `b13499` is the last build checked with JARVIS.
 - **Update:** run `llama update`.
-- **Go back to the bundled runtime:** set `LLAMA_CPP_BINARY_PATH=runtimes/llama.cpp/windows-amd64-cuda/llama-server.exe`.
+- **Go back to the bundled runtime:** set `LLAMA_CPP_BINARY_PATH=runtimes/llama.cpp/windows-amd64-cuda/llama-server.exe` on Windows, or `runtimes/llama.cpp/linux-amd64-cuda/llama-server` on Linux.
 
 ## Model Acquisition
 
@@ -459,9 +459,9 @@ sudo apk add build-base webkit2gtk-4.1-dev curl wget file openssl libayatana-app
 
 ## Linux AMD64 NVIDIA CUDA Runtime
 
-CPU inference needs no CUDA setup. Use this only when intentionally staging the Linux AMD64 CUDA llama.cpp runtime.
+The installed `llama` command needs none of this. Use it only to build the bundled Linux AMD64 CUDA runtime that JARVIS falls back to.
 
-The managed CUDA serve profile is pinned by `config/models/llm.yaml` and `docs/helpers/jarvis-wsl-llamacpp.md`:
+The bundled CUDA runtime is pinned by `config/models/llm.yaml` and `docs/helpers/jarvis-wsl-llamacpp.md`:
 
 | Input | Configured value |
 |---|---|

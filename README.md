@@ -116,7 +116,7 @@ Cloud behavior is explicit:
 * explicit requests such as `use cloud`, `escalate this`, or `ask Claude` require the configured cloud target and that authorization
 * authentication, invalid-request, context-limit, and safety failures do not trigger automatic escalation
 
-By default JARVIS serves its own model: `.env.example` leaves `LLAMA_CPP_MANAGED` blank so the managed sidecar follows `USE_LOCAL_MODEL`, starting llama.cpp against the model named by `LLM_MODEL_ID`. On Windows x64 that is the installed `llama` command when available; elsewhere it is `runtimes/llama.cpp`. Nothing outside the app needs to be running.
+By default JARVIS serves its own model: `.env.example` leaves `LLAMA_CPP_MANAGED` blank so the managed sidecar follows `USE_LOCAL_MODEL`, starting llama.cpp against the model named by `LLM_MODEL_ID`. On Windows and Linux x64 that is the installed `llama` command when available; elsewhere it is `runtimes/llama.cpp`. Nothing outside the app needs to be running.
 
 Before a profile selection has been saved, existing `.env` settings remain the bootstrap authority. Set `LLAMA_CPP_MANAGED=false` only when an externally owned llama.cpp or Unsloth server is actually listening at `LLAMA_CPP_BASE_URL`; it opts out of the managed sidecar:
 

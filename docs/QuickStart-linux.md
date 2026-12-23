@@ -110,6 +110,15 @@ Install Python dependencies, acquire configured models and runtime artifacts, an
 backend/.venv/bin/python scripts/bootstrap.py
 ```
 
+On Linux x64, install llama.cpp. It goes to `~/.local/bin/llama` without `sudo`:
+
+```bash
+curl -fsSL https://llama.app/install.sh | sh
+~/.local/bin/llama serve --list-devices
+```
+
+An NVIDIA GPU must appear as `CUDA0`; the installer falls back to another build without failing when it cannot use CUDA. Without a usable installed `llama`, JARVIS uses the bundled runtime.
+
 Install desktop dependencies:
 
 ```bash
@@ -196,4 +205,5 @@ the managed sidecar.
 - Validation tiers: [OperationsGuide.md](OperationsGuide.md#development-validation)
 - Linux audio and WSL diagnosis: [OperationsGuide.md](OperationsGuide.md#linux-audio-and-wsl)
 - Ubuntu 22.04 Python setup: [OperationsGuide.md](OperationsGuide.md#ubuntu-2204-python)
-- Linux CUDA llama.cpp runtime: [OperationsGuide.md](OperationsGuide.md#linux-amd64-nvidia-cuda-runtime)
+- Installed llama.cpp version, context, and updates: [OperationsGuide.md](OperationsGuide.md#installed-llamacpp-on-windows-and-linux-x64)
+- Bundled Linux CUDA llama.cpp runtime: [OperationsGuide.md](OperationsGuide.md#linux-amd64-nvidia-cuda-runtime)

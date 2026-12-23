@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -30,6 +31,9 @@ def find_installed_llama() -> Path | None:
     found = shutil.which("llama")
     if found:
         return Path(found)
+    if sys.platform == "linux":
+        candidate = Path.home() / ".local" / "bin" / "llama"
+        return candidate if os.access(candidate, os.X_OK) and candidate.is_file() else None
     local_app_data = os.environ.get("LOCALAPPDATA")
     if local_app_data:
         candidate = Path(local_app_data) / "Microsoft" / "WindowsApps" / "llama.exe"
@@ -61,6 +65,9 @@ def require_installed_llama(
 
 
 def install_command(version: str | None = None) -> str:
+    if sys.platform == "linux":
+        pin = f"LLAMA_VERSION={version} " if version else ""
+        return f"curl -fsSL https://llama.app/install.sh | {pin}sh"
     pin = f"$env:LLAMA_VERSION='{version}'; " if version else ""
     return f"{pin}irm https://llama.app/install.ps1 | iex"
 

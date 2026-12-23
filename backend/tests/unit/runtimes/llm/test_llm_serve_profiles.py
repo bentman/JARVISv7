@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from backend.app.core.capabilities import CapabilityFlags, HardwareProfile
@@ -660,3 +661,45 @@ def test_installed_llama_is_used_only_when_device_and_requested_version_match(
     assert resolution.binary_path == (command if installed else bundled)
     assert resolution.launch["ctx_size"] == (32768 if installed else 8192)
     assert reason in resolution.selected_reason
+
+
+@pytest.mark.parametrize(
+    ("platform", "relative_path", "latest", "pinned"),
+    [
+        (
+            "win32",
+            "Microsoft/WindowsApps/llama.exe",
+            "irm https://llama.app/install.ps1 | iex",
+            "$env:LLAMA_VERSION='b9999'; irm https://llama.app/install.ps1 | iex",
+        ),
+        (
+            "linux",
+            ".local/bin/llama",
+            "curl -fsSL https://llama.app/install.sh | sh",
+            "curl -fsSL https://llama.app/install.sh | LLAMA_VERSION=b9999 sh",
+        ),
+    ],
+)
+def test_installed_llama_is_found_where_the_host_installer_puts_it(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    platform: str,
+    relative_path: str,
+    latest: str,
+    pinned: str,
+) -> None:
+    monkeypatch.setattr(llama_runtime, "sys", SimpleNamespace(platform=platform))
+    monkeypatch.setattr(llama_runtime.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(llama_runtime.Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+
+    with pytest.raises(llama_runtime.LlamaRuntimeError) as missing:
+        llama_runtime.require_installed_llama(version="b9999")
+    command = tmp_path / relative_path
+    command.parent.mkdir(parents=True)
+    command.write_bytes(b"exe")
+    command.chmod(0o755)
+
+    assert str(missing.value) == f"llama.cpp is not installed; run: {pinned}"
+    assert llama_runtime.install_command() == latest
+    assert llama_runtime.find_installed_llama() == command

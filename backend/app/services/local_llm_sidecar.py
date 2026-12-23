@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import os
 import socket
 import subprocess
+import sys
 import time
 from collections.abc import Callable
 from contextlib import suppress
@@ -23,6 +25,7 @@ from backend.app.models.llm_profiles import (
 
 _ORIGINAL_GET = httpx.get
 _ENDPOINT_LISTENER_TIMEOUT_SECONDS = 0.1
+_PROCESS_GUARD = Path(__file__).with_name("owned_process_guard.py")
 
 
 class SidecarProcess(Protocol):
@@ -622,7 +625,12 @@ class _OwnedServerProcess(subprocess.Popen[bytes]):
     """A router whose model processes stop with it, even when this backend is killed."""
 
     def __init__(self, argv: list[str]) -> None:
-        super().__init__(argv)
+        if sys.platform == "linux":
+            # Linux has no job objects, so a guard process stops the server's group instead.
+            guard = [sys.executable, "-I", "-S", str(_PROCESS_GUARD), str(os.getpid())]
+            super().__init__([*guard, *argv], start_new_session=True)
+        else:
+            super().__init__(argv)
         self._job = _open_job(self.pid, kill_on_close=True)
 
     def terminate(self) -> None:

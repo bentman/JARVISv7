@@ -1026,27 +1026,43 @@ def test_installed_runtime_reports_an_endpoint_held_by_another_program(tmp_path:
     assert calls == []
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="requires Windows job objects")
-def test_owned_server_stops_with_a_killed_backend() -> None:
+@pytest.mark.skipif(sys.platform not in {"win32", "linux"}, reason="requires a supported desktop host")
+def test_owned_server_and_its_model_process_stop_with_a_killed_backend() -> None:
+    server_code = (
+        "import os, subprocess, sys, time\n"
+        "model = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        "print(os.getpid(), model.pid, flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    # The starting thread ends first: the server belongs to the backend process, not to a thread.
     backend = subprocess.Popen(
         [
             sys.executable,
             "-c",
-            "import sys, time\n"
+            "import sys, threading, time\n"
             "from backend.app.services.local_llm_sidecar import _OwnedServerProcess\n"
-            "child = _OwnedServerProcess([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
-            "print(child.pid, flush=True)\n"
+            "owned = []\n"
+            f"argv = [sys.executable, '-c', {server_code!r}]\n"
+            "starter = threading.Thread(target=lambda: owned.append(_OwnedServerProcess(argv)))\n"
+            "starter.start()\n"
+            "starter.join()\n"
             "time.sleep(60)\n",
         ],
         stdout=subprocess.PIPE,
         text=True,
     )
+    owned: list[psutil.Process] = []
     try:
         assert backend.stdout is not None
-        server = psutil.Process(int(backend.stdout.readline()))
+        owned = [psutil.Process(int(pid)) for pid in backend.stdout.readline().split()]
+        assert len(owned) == 2
+        assert all(process.is_running() for process in owned)
         backend.kill()
-        server.wait(timeout=10)
-        assert not server.is_running()
+        _, alive = psutil.wait_procs(owned, timeout=10)
+        assert alive == []
     finally:
         backend.kill()
         backend.wait(timeout=10)
+        for process in owned:
+            if process.is_running():
+                process.kill()

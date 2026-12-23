@@ -73,6 +73,11 @@ linux_amd64_serve_profiles: &linux_amd64_serve_profiles
       required_files:
         - llama-server
     binary_path: runtimes/llama.cpp/linux-amd64-cpu/llama-server
+    installed_runtime:
+      launch:
+        device: none
+        # Above the core count, this build reads prompts almost three times slower.
+        threads_batch: 6
     host: 127.0.0.1
     port: 8080
     base_url: http://127.0.0.1:8080
@@ -121,6 +126,11 @@ linux_amd64_serve_profiles: &linux_amd64_serve_profiles
         - libllama.so
         - libmtmd.so
     binary_path: runtimes/llama.cpp/linux-amd64-cuda/llama-server
+    installed_runtime:
+      launch:
+        ctx_size: 32768
+        cache_type_k: q8_0
+        cache_type_v: q8_0
     host: 127.0.0.1
     port: 8080
     base_url: http://127.0.0.1:8080

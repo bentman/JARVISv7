@@ -11,8 +11,8 @@ Known unfinished work. Delete an entry in the change that finishes it.
 
 ## Local LLM runtime
 
-- Linux, WSL, and Windows ARM64 still use `runtimes/llama.cpp`. Move them to the installed `llama` (GenieX on Snapdragon) after testing on real hardware.
-- Windows x64 keeps the bundled runtime as its fallback. Once the installed one is proven, delete the bundled download, its catalog entries, and its process cleanup.
+- ARM64 still uses `runtimes/llama.cpp`. Move it to the installed `llama` (GenieX on Snapdragon) after testing on real hardware.
+- Windows and Linux x64 keep the bundled runtime as their fallback. Once the installed one is proven, delete the bundled download, its catalog entries, and its process cleanup.
 - Setup neither installs `llama` nor checks for it; QuickStart lists it as a manual step.
 - Show whether each model fits this machine, then compare Qwen3.5-9B with the current model on real turns.
 
