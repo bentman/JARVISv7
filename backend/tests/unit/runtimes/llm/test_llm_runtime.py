@@ -1,15 +1,18 @@
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import httpx
 import pytest
 from backend.app.cognition.prompt_assembler import assemble_prompt_envelope
 from backend.app.cognition.prompt_envelope import PromptEnvelope, PromptSegment
+from backend.app.cognition.search_policy import SearchPlan
 from backend.app.models.catalog import get_model_entry, list_models
 from backend.app.personality.loader import load_personality_profile
 from backend.app.routing.runtime_selector import NullLLMRuntime
-from backend.app.runtimes.llm.local_runtime import LlamaCppLLM
+from backend.app.runtimes.llm.base import ToolCall, ToolDefinition
+from backend.app.runtimes.llm.local_runtime import GenieXLLM, LlamaCppLLM
 from backend.app.runtimes.llm.ollama_runtime import OllamaLLM
 
 
@@ -763,3 +766,65 @@ def test_ollama_non_qwen_prompt_is_unchanged(monkeypatch):
     runtime = OllamaLLM(base_url="http://test", model="phi4-mini")
     assert runtime.generate("Reply with exactly: READY") == "READY"
     assert calls[0]["prompt"] == "Reply with exactly: READY"
+
+
+def _geniex_reply(monkeypatch, *deltas, prompt_tokens=20):
+    """A GenieXLLM whose server streams the given deltas, and the requests it received."""
+    sent: list[dict] = []
+    chunks = [{"choices": [{"delta": delta, "finish_reason": None}]} for delta in deltas]
+    chunks.append({"choices": [{"delta": {}, "finish_reason": "stop"}]})
+    chunks.append({"choices": [], "usage": {"prompt_tokens": prompt_tokens}})
+    body = "".join(f"data:{json.dumps(chunk)}\n\n" for chunk in chunks) + "data:[DONE]\n\n"
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, text=body)
+
+    llm = GenieXLLM(
+        base_url="http://127.0.0.1:8080",
+        model="local/jarvis-model-a",
+        generation_defaults={
+            "repeat_penalty": 1.1,
+            "stop": ["User:"],
+            "chat_template_kwargs": {"enable_thinking": False},
+        },
+        context_size=100,
+    )
+    llm.client = httpx.Client(transport=httpx.MockTransport(respond))
+    return llm, sent
+
+
+def test_geniex_requests_are_streamed_in_the_fields_geniex_honors(monkeypatch):
+    llm, sent = _geniex_reply(monkeypatch, {"content": "Te"}, {"content": "al.\nUser: more"})
+
+    assert llm.generate("colour?") == "Teal.\n"
+    assert sent[0]["stream"] is True
+    assert sent[0]["enable_think"] is False
+    assert sent[0]["repetition_penalty"] == 1.1
+    assert not {"stop", "repeat_penalty", "chat_template_kwargs"} & set(sent[0])
+
+    envelope = PromptEnvelope(segments=(PromptSegment("user", "user_input", False, "classify"),))
+    llm.generate_structured(envelope, SearchPlan.model_json_schema())
+    assert "response_format" not in sent[1]
+    assert sent[1]["grammar_string"].startswith("root ::= r0")
+    assert '"\\"queries\\":"' in sent[1]["grammar_string"]
+
+
+def test_geniex_streamed_tool_call_is_reassembled(monkeypatch):
+    llm, _sent = _geniex_reply(
+        monkeypatch,
+        {"tool_calls": [{"index": 0, "function": {"name": "get_weather", "arguments": '{"city":'}}]},
+        {"tool_calls": [{"index": 0, "function": {"arguments": '"Oslo"}'}}]},
+    )
+    envelope = PromptEnvelope(segments=(PromptSegment("user", "user_input", False, "weather?"),))
+
+    result = llm.generate_with_tools(envelope, (ToolDefinition("get_weather", "Weather", {"type": "object"}),))
+
+    assert result.call == ToolCall("get_weather", {"city": "Oslo"})
+
+
+def test_geniex_prompt_that_overflows_the_context_is_an_error(monkeypatch):
+    llm, _sent = _geniex_reply(monkeypatch, {"content": "confused"}, prompt_tokens=130)
+
+    with pytest.raises(RuntimeError, match="130 tokens but the context holds 100"):
+        llm.generate("too long")

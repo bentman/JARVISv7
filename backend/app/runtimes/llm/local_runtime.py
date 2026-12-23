@@ -15,6 +15,7 @@ from backend.app.runtimes.llm.base import (
     ToolCallResult,
     ToolDefinition,
 )
+from backend.app.runtimes.llm.json_grammar import schema_grammar
 from backend.app.services.local_llm_sidecar import LocalLLMSidecarStatus
 
 _ORIGINAL_GET = httpx.get
@@ -27,6 +28,8 @@ _HEALTH_PATHS = ("/health", "/healthz")
 # request when a repetition bound reaches its limit. The application still validates the
 # full schema before a proposed call is authorized.
 _GRAMMAR_REPETITION_LIMIT = 2000
+# A GenieX request that fills the context takes about a minute before its first token.
+_GENIEX_READ_TIMEOUT_SECONDS = 90.0
 _REPETITION_BOUNDS = frozenset({"minLength", "maxLength", "minItems", "maxItems"})
 SidecarRecovery = Callable[[], LocalLLMSidecarStatus]
 
@@ -280,6 +283,73 @@ class LlamaCppLLM(LLMBase):
         _copy_default(defaults, payload, "stop")
         _copy_default(defaults, payload, "chat_template_kwargs")
         return payload
+
+
+class GenieXLLM(LlamaCppLLM):
+    """The same chat surface served by GenieX, which differs in what it accepts and enforces."""
+
+    def _apply_sidecar_status(self, status: LocalLLMSidecarStatus) -> None:
+        # GenieX knows the model by its store name, not by the catalog id the status carries.
+        served = self.model
+        super()._apply_sidecar_status(status)
+        self.model = served
+
+    def _post_chat_completion(self, payload: dict[str, Any]) -> Any:
+        # Streamed even though the caller wants one reply: GenieX stops generating for a
+        # disconnected client only while streaming.
+        request = {**payload, "stream": True, "stream_options": {"include_usage": True}}
+        template = request.pop("chat_template_kwargs", None) or {}
+        request["enable_think"] = bool(template.get("enable_thinking", False))
+        if "repeat_penalty" in request:
+            request["repetition_penalty"] = request.pop("repeat_penalty")
+        response_format = request.pop("response_format", None)
+        if response_format is not None:
+            request["grammar_string"] = schema_grammar(response_format["schema"])
+        stop = request.pop("stop", None) or []
+
+        content: list[str] = []
+        calls: dict[int, dict[str, str]] = {}
+        usage: dict[str, Any] = {}
+        finished = False
+        with self.client.stream(
+            "POST",
+            f"{self.api_base_url}/chat/completions",
+            json=request,
+            timeout=max(self.timeout, _GENIEX_READ_TIMEOUT_SECONDS),
+        ) as response:
+            response.raise_for_status()
+            for line in response.iter_lines():
+                data = line.removeprefix("data:").strip()
+                if not line.startswith("data:") or data == "[DONE]":
+                    continue
+                chunk = json.loads(data)
+                if chunk.get("error"):
+                    raise RuntimeError(f"GenieX failed during generation: {chunk['error']}")
+                usage = chunk.get("usage") or usage
+                for choice in chunk.get("choices") or []:
+                    finished = finished or bool(choice.get("finish_reason"))
+                    delta = choice.get("delta") or {}
+                    content.append(delta.get("content") or "")
+                    for part in delta.get("tool_calls") or []:
+                        call = calls.setdefault(part.get("index", 0), {"name": "", "arguments": ""})
+                        function = part.get("function") or {}
+                        call["name"] += function.get("name") or ""
+                        call["arguments"] += function.get("arguments") or ""
+        if not finished:
+            raise RuntimeError("GenieX ended the reply before finishing it")
+        # GenieX silently drops the start of a prompt that does not fit, system prompt included.
+        prompt_tokens = int(usage.get("prompt_tokens", 0))
+        if prompt_tokens >= self.context_size:
+            raise RuntimeError(
+                f"the prompt is {prompt_tokens} tokens but the context holds {self.context_size}"
+            )
+        text = "".join(content)
+        for marker in stop:
+            text = text.split(marker, 1)[0]
+        message: dict[str, Any] = {"content": text}
+        if calls:
+            message["tool_calls"] = [{"function": call} for _, call in sorted(calls.items())]
+        return {"choices": [{"message": message}], "usage": usage}
 
 
 def _grammar_safe_schema(schema: Any) -> Any:

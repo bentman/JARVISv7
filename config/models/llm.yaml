@@ -425,7 +425,7 @@ models:
           arch: arm64
           provisioning_extras:
             - hw-npu-qualcomm-qnn
-          accelerator: npu.hexagon_candidate
+          accelerator: npu.hexagon
           runtime_artifact:
             source:
               type: pending-viability
@@ -444,10 +444,16 @@ models:
               dll_extensions:
                 - .dll
           binary_path: runtimes/llama.cpp/windows-arm64-npu-qualcomm/llama-server.exe
+          # Served by the installed GenieX CLI only; without it the CPU profile is selected.
+          installed_runtime:
+            command: geniex
+            launch:
+              device: npu
+              ctx_size: 16384
           host: 127.0.0.1
           port: 8080
           base_url: http://127.0.0.1:8080
-          validation_status: declared-degraded
+          validation_status: validated
           close_if_unavailable: Degraded-accelerator-unavailable
           launch:
             ctx_size: 2048

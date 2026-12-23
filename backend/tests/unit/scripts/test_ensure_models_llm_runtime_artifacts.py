@@ -832,10 +832,10 @@ def test_catalog_qualcomm_npu_profiles_record_validated_accelerators_and_deferre
     adreno_source = adreno_profile["runtime_artifact"]["source"]
     qnn_source = qnn_profile["runtime_artifact"]["source"]
 
-    assert base_profile["accelerator"] == "npu.hexagon_candidate"
+    assert base_profile["accelerator"] == "npu.hexagon"
     assert adreno_profile["accelerator"] == "gpu.opencl.adreno"
     assert qnn_profile["accelerator"] == "npu.qnn"
-    assert base_profile["validation_status"] == "declared-degraded"
+    assert base_profile["validation_status"] == "validated"
     assert adreno_profile["validation_status"] == "validated"
     assert qnn_profile["validation_status"] == "validated"
     assert base_source["candidate_runtime_findings"] == {

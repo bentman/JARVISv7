@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -9,7 +10,7 @@ from backend.app.core.settings import Settings
 from backend.app.hardware.preflight import PreflightResult
 from backend.app.models.catalog import ModelCatalogError, ModelEntry
 from backend.app.models.llm_profiles import LLMServeProfileResolution
-from backend.app.services import local_llm_startup
+from backend.app.services import geniex_server, local_llm_startup
 from backend.app.services.local_llm_startup import prepare_managed_local_llm
 
 
@@ -434,3 +435,92 @@ def test_installed_model_load_reports_the_context_really_served(
 
     assert context == expected
     assert reason in message
+
+
+@pytest.mark.parametrize(
+    ("device", "context", "expected", "reason"),
+    [
+        ("HTP0", 16384, 16384, "model loaded on HTP0"),
+        ("GPUOpenCL", 16384, None, "not on npu"),
+        ("", 16384, None, "loaded the model on CPU"),
+    ],
+)
+def test_geniex_model_load_proves_the_device_and_reports_the_allocated_context(
+    monkeypatch, device: str, context: int, expected: int | None, reason: str
+) -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/status":
+            return httpx.Response(200, json={"models": [{"id": "local/jarvis-model-a", "device": device}]})
+        assert request.url.path == "/v1/chat/completions"
+        return httpx.Response(200, json={"choices": []})
+
+    client = httpx.Client(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(geniex_server.httpx, "Client", lambda **_kwargs: client)
+
+    served, message = geniex_server.load_model(
+        "http://127.0.0.1:8080", "local/jarvis-model-a", "npu", lambda: context
+    )
+
+    assert served == expected
+    assert reason in message
+
+
+@pytest.mark.parametrize(
+    ("failure", "fallback_reason"),
+    [
+        ("Degraded-geniex-import-failed: disk full", "Degraded-geniex-import-failed: disk full"),
+        ("Degraded-endpoint-in-use: taken", None),
+    ],
+)
+def test_prepare_managed_local_llm_falls_back_to_the_bundled_runtime_when_geniex_fails(
+    monkeypatch, tmp_path: Path, failure: str, fallback_reason: str | None
+) -> None:
+    unavailable: list[str | None] = []
+
+    def fake_resolve(*_args, installed_unavailable=None, **_kwargs):
+        unavailable.append(installed_unavailable)
+        geniex = installed_unavailable is None
+        return LLMServeProfileResolution(
+            model_id="assistant-qwen3-4b-q4-portable",
+            route="voice_chat",
+            serve_profile_id="windows_arm64_npu_qualcomm_base" if geniex else "windows_arm64_cpu",
+            local_model_path=tmp_path / "model.gguf",
+            binary_path=tmp_path / "server.exe",
+            base_url="http://127.0.0.1:8080",
+            accelerator="npu.hexagon" if geniex else "cpu",
+            launch={"ctx_size": 16384 if geniex else 4096},
+            generation_defaults={},
+            selected_reason="selected",
+            installed_runtime=geniex,
+            installed_command="geniex" if geniex else "llama",
+        )
+
+    class FakeSidecar:
+        def start(self, resolution):
+            running = not resolution.installed_runtime
+            return SimpleNamespace(running=running, degraded_reason=None, last_error=None if running else failure)
+
+        def stop(self):
+            return None
+
+        def status(self):
+            return None
+
+    monkeypatch.setattr(local_llm_startup, "resolve_llm_serve_profile", fake_resolve)
+    monkeypatch.setattr(local_llm_startup, "LocalLLMSidecarService", FakeSidecar)
+
+    startup = prepare_managed_local_llm(
+        HardwareProfile(os_name="windows", arch="arm64"),
+        _preflight(),
+        settings=_settings(),
+        readiness_probe=lambda *_args: (True, "ready"),
+    )
+
+    if fallback_reason is None:
+        assert unavailable == [None]
+        assert startup.runtime is None
+    else:
+        assert unavailable[0] is None
+        assert set(unavailable[1:]) == {fallback_reason}
+        assert startup.runtime is not None
+        assert startup.runtime.context_window() == 4096

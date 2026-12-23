@@ -12,10 +12,15 @@ from pathlib import Path
 _PROBE_TIMEOUT_SECONDS = 15.0
 _BUILD = re.compile(r"build (\d+), commit ([0-9a-f]+)")
 _FITTED = re.compile(r"-c (\d+) -ngl (-?\d+)")
+_GENIEX_VERSION = re.compile(r"GenieX CLI Version:\s*(v?[\d.]+[\w.-]*)")
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# GenieX has no device listing; each compute unit is a backend library shipped beside it.
+_GENIEX_DEVICE_LIBRARIES = {"npu": "ggml-hexagon.dll", "gpu": "ggml-opencl.dll", "cpu": "ggml-cpu.dll"}
+GENIEX_INSTALL_URL = "https://github.com/qualcomm/geniex"
 
 
 class LlamaRuntimeError(RuntimeError):
-    """Raised when the llama command cannot be used, with a reason the operator can act on."""
+    """Raised when an installed command cannot be used, with a reason the operator can act on."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,6 +29,12 @@ class InstalledLlama:
     build: str
     commit: str
     devices: str
+
+
+@dataclass(frozen=True, slots=True)
+class InstalledGeniex:
+    path: Path
+    version: str
 
 
 def find_installed_llama() -> Path | None:
@@ -72,6 +83,36 @@ def install_command(version: str | None = None) -> str:
     return f"{pin}irm https://llama.app/install.ps1 | iex"
 
 
+def find_installed_geniex() -> Path | None:
+    """Locate the operator's `geniex` command, including the installer's folder when PATH omits it."""
+    found = shutil.which("geniex")
+    if found:
+        return Path(found)
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    if local_app_data:
+        candidate = Path(local_app_data) / "GenieX CLI" / "geniex.exe"
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def require_installed_geniex(path: Path | None = None, *, device: str) -> InstalledGeniex:
+    """Prove the installed command runs and ships the backend for the requested device."""
+    selected = path or find_installed_geniex()
+    if selected is None or not selected.is_file():
+        raise LlamaRuntimeError(f"GenieX is not installed; get it from {GENIEX_INSTALL_URL}")
+    library = _GENIEX_DEVICE_LIBRARIES.get(device)
+    if library is None or not (selected.parent / "llama_cpp" / library).is_file():
+        raise LlamaRuntimeError(
+            f"the installed GenieX has no {device} backend; reinstall it from {GENIEX_INSTALL_URL}"
+        )
+    stat = selected.stat()
+    try:
+        return _probe_geniex(selected, stat.st_mtime_ns, stat.st_size)
+    except LlamaRuntimeError as exc:
+        raise LlamaRuntimeError(f"{exc}; reinstall it from {GENIEX_INSTALL_URL}") from exc
+
+
 def fitted_context(binary: Path, model: Path, options: list[str]) -> int | None:
     """Largest context that keeps the whole model on the GPU now, or None when it does not fit."""
     try:
@@ -95,6 +136,14 @@ def _probe(path: Path, _modified_ns: int, _size: int) -> InstalledLlama:
         commit=match.group(2),
         devices=_run(path, "serve", "--list-devices"),
     )
+
+
+@lru_cache(maxsize=4)
+def _probe_geniex(path: Path, _modified_ns: int, _size: int) -> InstalledGeniex:
+    match = _GENIEX_VERSION.search(_ANSI.sub("", _run(path, "version", "--skip-update")))
+    if match is None:
+        raise LlamaRuntimeError(f"{path} did not report a GenieX version")
+    return InstalledGeniex(path=path, version=match.group(1))
 
 
 def _matches_version(installed: InstalledLlama, version: str) -> bool:

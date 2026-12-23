@@ -8,7 +8,11 @@ from urllib.parse import urlsplit, urlunsplit
 from backend.app.core.capabilities import CapabilityFlags, HardwareProfile
 from backend.app.core.paths import REPO_ROOT
 from backend.app.core.settings import Settings, load_settings
-from backend.app.hardware.llama_runtime import LlamaRuntimeError, require_installed_llama
+from backend.app.hardware.llama_runtime import (
+    LlamaRuntimeError,
+    require_installed_geniex,
+    require_installed_llama,
+)
 from backend.app.hardware.preflight import PreflightResult
 from backend.app.models.catalog import ModelCatalogError, ModelEntry, get_model_entry
 
@@ -26,6 +30,7 @@ class _ServeRuntime:
     launch: dict[str, Any]
     installed: bool = False
     note: str = ""
+    command: str = "llama"
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +46,7 @@ class LLMServeProfileResolution:
     generation_defaults: dict[str, Any]
     selected_reason: str
     installed_runtime: bool = False
+    installed_command: str = "llama"
     model_mode: str | None = None
     model_policy: str | None = None
     model_role: str | None = None
@@ -64,6 +70,7 @@ def resolve_llm_serve_profile(
     flags: CapabilityFlags | None = None,
     model_name: str | None = None,
     entry: ModelEntry | None = None,
+    installed_unavailable: str | None = None,
 ) -> LLMServeProfileResolution:
     selected_entry = entry or get_model_entry("llm", model_name)
     config = selected_entry.config
@@ -91,8 +98,18 @@ def resolve_llm_serve_profile(
         flags,
         local_model_path,
         resolved_settings,
+        installed_unavailable,
     )
-    runtime = _serve_runtime(selected_profile, selected_profile_id, selected_entry.name, resolved_settings)
+    runtime = _serve_runtime(
+        selected_profile,
+        selected_profile_id,
+        selected_entry.name,
+        resolved_settings,
+        installed_unavailable,
+    )
+    note = runtime.note or _rejected_geniex_note(
+        serve_profiles, degraded_candidates, selected_entry.name, resolved_settings, installed_unavailable
+    )
     binary_path = runtime.binary_path
     base_url = _base_url(selected_profile, resolved_settings)
     accelerator = str(selected_profile.get("accelerator", "cpu"))
@@ -108,8 +125,9 @@ def resolve_llm_serve_profile(
         accelerator=accelerator,
         launch=runtime.launch,
         generation_defaults=dict(config.get("generation_defaults", {})),
-        selected_reason=_selected_reason(selected_profile_id, accelerator) + runtime.note,
+        selected_reason=_selected_reason(selected_profile_id, accelerator) + note,
         installed_runtime=runtime.installed,
+        installed_command=runtime.command,
         degraded_reasons=degraded_reasons,
         degraded_candidates=degraded_candidates,
     )
@@ -143,6 +161,7 @@ def _select_current_host_profile(
     flags: CapabilityFlags | None,
     local_model_path: Path,
     settings: Settings,
+    installed_unavailable: str | None,
 ) -> tuple[str, dict[str, Any], list[ServeProfileCandidate]]:
     selected_profile_id = cpu_profile_id
     selected_profile = cpu_serve_profile
@@ -168,6 +187,7 @@ def _select_current_host_profile(
             flags,
             local_model_path,
             settings,
+            installed_unavailable,
         )
         if reason is None and selected_profile_id == cpu_profile_id:
             selected_profile_id = profile_id
@@ -191,24 +211,46 @@ def _selected_reason(profile_id: str, accelerator: str) -> str:
     return f"selected current-host {accelerator} serve profile {profile_id}"
 
 
+def _installed_command(serve_profile: dict[str, Any]) -> str | None:
+    installed_config = serve_profile.get("installed_runtime")
+    if not isinstance(installed_config, dict):
+        return None
+    return str(installed_config.get("command", "llama"))
+
+
 def _serve_runtime(
     serve_profile: dict[str, Any],
     profile_id: str,
     model_name: str,
     settings: Settings,
+    installed_unavailable: str | None = None,
 ) -> _ServeRuntime:
-    """Prefer the operator's installed llama command where the profile supports it."""
+    """Prefer the operator's installed command where the profile supports it."""
     launch = dict(serve_profile.get("launch", {}))
     bundled = _profile_path(serve_profile, "binary_path", model_name, profile_id)
     override = _settings_path_override(settings.llama_cpp_binary_path, bundled)
-    installed_config = serve_profile.get("installed_runtime")
-    names_installed_command = override.stem.lower() == "llama"
+    command = _installed_command(serve_profile)
+    names_installed_command = override.stem.lower() == command
     overridden = bool((settings.llama_cpp_binary_path or "").strip())
-    if not isinstance(installed_config, dict) or (overridden and not names_installed_command):
+    if command is None or (overridden and not names_installed_command):
         return _ServeRuntime(override, launch)
+    installed_launch = serve_profile["installed_runtime"].get("launch", {})
+    selected = override if names_installed_command else None
     try:
+        if command == "geniex":
+            if installed_unavailable:
+                raise LlamaRuntimeError(installed_unavailable)
+            geniex = require_installed_geniex(selected, device=str(installed_launch.get("device")))
+            # GenieX takes none of the llama-server options, so its launch is not merged.
+            return _ServeRuntime(
+                geniex.path,
+                dict(installed_launch),
+                installed=True,
+                note=f" with installed GenieX {geniex.version} on {installed_launch['device']}",
+                command=command,
+            )
         installed = require_installed_llama(
-            override if names_installed_command else None,
+            selected,
             device="CUDA" if serve_profile.get("accelerator") == "gpu.cuda" else None,
             version=settings.llama_cpp_version,
         )
@@ -216,10 +258,29 @@ def _serve_runtime(
         return _ServeRuntime(bundled, launch, note=f"; using the bundled runtime: {exc}")
     return _ServeRuntime(
         installed.path,
-        {**launch, **installed_config.get("launch", {})},
+        {**launch, **installed_launch},
         installed=True,
         note=f" with installed llama.cpp b{installed.build}",
     )
+
+
+def _rejected_geniex_note(
+    serve_profiles: dict[str, Any],
+    degraded_candidates: list[ServeProfileCandidate],
+    model_name: str,
+    settings: Settings,
+    installed_unavailable: str | None,
+) -> str:
+    """Why this host fell back past a profile that only GenieX serves."""
+    for candidate in degraded_candidates:
+        serve_profile = serve_profiles[candidate.profile_id]
+        if _installed_command(serve_profile) == "geniex":
+            runtime = _serve_runtime(
+                serve_profile, candidate.profile_id, model_name, settings, installed_unavailable
+            )
+            if not runtime.installed:
+                return runtime.note
+    return ""
 
 
 def _settings_path_override(raw_path: str | None, default_path: Path) -> Path:
@@ -285,6 +346,7 @@ def _accelerator_degraded_reason(
     flags: CapabilityFlags | None,
     local_model_path: Path,
     settings: Settings,
+    installed_unavailable: str | None = None,
 ) -> str | None:
     close_reason = candidate.get("close_if_unavailable")
     accelerator = str(candidate.get("accelerator", ""))
@@ -307,6 +369,13 @@ def _accelerator_degraded_reason(
         )
         if not qnn_ready:
             return str(close_reason or "Degraded-accelerator-unavailable")
+    elif _installed_command(candidate) == "geniex":
+        if not (
+            profile.npu_vendor == "qualcomm"
+            and profile.npu_available
+            and _serve_runtime(candidate, profile_id, "llm", settings, installed_unavailable).installed
+        ):
+            return str(close_reason or "Degraded-accelerator-unavailable")
     elif accelerator == "gpu.opencl.adreno":
         opencl_ready = (
             profile.gpu_vendor == "qualcomm"
@@ -319,7 +388,7 @@ def _accelerator_degraded_reason(
         return str(close_reason or "Degraded-accelerator-unavailable")
 
     binary_path = _profile_path(candidate, "binary_path", "llm", profile_id)
-    if (not binary_path.is_file() or binary_path.stat().st_size <= 0) and not _serve_runtime(
+    if _installed_command(candidate) != "geniex" and (not binary_path.is_file() or binary_path.stat().st_size <= 0) and not _serve_runtime(
         candidate, profile_id, "llm", settings
     ).installed:
         return "Degraded-no-sidecar-binary"

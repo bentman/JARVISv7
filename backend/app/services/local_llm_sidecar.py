@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import os
+import re
 import socket
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
 from contextlib import suppress
@@ -22,10 +24,12 @@ from backend.app.models.llm_profiles import (
     openai_api_base,
     server_origin,
 )
+from backend.app.services.geniex_server import GenieXModelError, ensure_model, server_argv
 
 _ORIGINAL_GET = httpx.get
 _ENDPOINT_LISTENER_TIMEOUT_SECONDS = 0.1
 _PROCESS_GUARD = Path(__file__).with_name("owned_process_guard.py")
+_GENIEX_CONTEXT = re.compile(rb"context params: n_ctx=(\d+)")
 
 
 class SidecarProcess(Protocol):
@@ -223,9 +227,12 @@ class LocalLLMSidecarService:
                 endpoint_ready, endpoint_reason = _probe_endpoint_healthy(base_url, resolution.model_id)
             else:
                 endpoint_ready, endpoint_reason = False, f"no listener at {base_url}"
+            if _is_geniex(resolution) and _endpoint_listener_available(base_url):
+                endpoint_reason = f"another server is already listening at {base_url}"
         finally:
             self._record_startup_phase("endpoint_adoption_probe", phase_started_at)
-        if endpoint_ready:
+        # GenieX lists every cached model, so no listing shows that a server is JARVIS's to use.
+        if endpoint_ready and not _is_geniex(resolution):
             # Endpoint is already healthy - adopt it without spawning
             self._last_resolution = resolution
             self._last_command = command
@@ -249,8 +256,19 @@ class LocalLLMSidecarService:
                 self._last_error = f"Degraded-endpoint-in-use: {endpoint_reason}"
                 self._restart_required = False
                 return self._status(state="degraded", running=False)
-            resolution = _fit_installed_launch(resolution)
-            command = build_llama_server_command(resolution)
+            if _is_geniex(resolution):
+                try:
+                    ensure_model(resolution.binary_path, resolution.local_model_path, resolution.model_id)
+                except (GenieXModelError, OSError) as exc:
+                    self._clear_adoption()
+                    self._last_resolution = resolution
+                    self._last_command = command
+                    self._last_error = f"Degraded-geniex-import-failed: {exc}"
+                    self._restart_required = False
+                    return self._status(state="degraded", running=False)
+            else:
+                resolution = _fit_installed_launch(resolution)
+                command = build_llama_server_command(resolution)
 
         # Port reclamation on start. A transition away from an adopted endpoint
         # must not reap the external server that this service does not own.
@@ -271,8 +289,9 @@ class LocalLLMSidecarService:
                 preset_path = _preset_path(resolution.base_url)
                 preset_path.parent.mkdir(parents=True, exist_ok=True)
                 preset_path.write_text(command.preset, encoding="utf-8")
+            owned = _GenieXServerProcess if _is_geniex(resolution) else _OwnedServerProcess
             factory = self._process_factory or (
-                _OwnedServerProcess if resolution.installed_runtime else _default_process_factory
+                owned if resolution.installed_runtime else _default_process_factory
             )
             process = factory(list(command.argv))
         except Exception as exc:
@@ -346,6 +365,10 @@ class LocalLLMSidecarService:
         adopted_endpoint = self._adopted_endpoint_base_url is not None and self._process is None
         self.stop()
         return self._start(resolution, reclaim_stale_port=not adopted_endpoint)
+
+    def served_context(self) -> int | None:
+        """The context a GenieX server reported when it loaded the model."""
+        return getattr(self._process, "context_size", None)
 
     def update_startup_phase_durations(self, durations_ms: dict[str, float]) -> None:
         for phase in ("health_readiness", "models_readiness"):
@@ -513,6 +536,9 @@ def build_llama_server_command(resolution: LLMServeProfileResolution) -> LocalLL
         return LocalLLMSidecarCommand(argv=[], ready=False, degraded_reasons=degraded_reasons)
 
     host, port = _host_port(resolution.base_url)
+    if _is_geniex(resolution):
+        argv = server_argv(resolution.binary_path, host, port, resolution.launch)
+        return LocalLLMSidecarCommand(argv=argv, ready=True)
     options, warnings = _launch_options(resolution.launch)
     if resolution.installed_runtime:
         # `llama serve` with a model argument hands the model to a shared per-user service that
@@ -622,15 +648,15 @@ def _fit_installed_launch(resolution: LLMServeProfileResolution) -> LLMServeProf
 
 
 class _OwnedServerProcess(subprocess.Popen[bytes]):
-    """A router whose model processes stop with it, even when this backend is killed."""
+    """A server whose model processes stop with it, even when this backend is killed."""
 
-    def __init__(self, argv: list[str]) -> None:
+    def __init__(self, argv: list[str], **popen: Any) -> None:
         if sys.platform == "linux":
             # Linux has no job objects, so a guard process stops the server's group instead.
             guard = [sys.executable, "-I", "-S", str(_PROCESS_GUARD), str(os.getpid())]
-            super().__init__([*guard, *argv], start_new_session=True)
+            super().__init__([*guard, *argv], start_new_session=True, **popen)
         else:
-            super().__init__(argv)
+            super().__init__(argv, **popen)
         self._job = _open_job(self.pid, kill_on_close=True)
 
     def terminate(self) -> None:
@@ -640,6 +666,30 @@ class _OwnedServerProcess(subprocess.Popen[bytes]):
     def release(self) -> None:
         job, self._job = self._job, None
         _close_job(job)
+
+
+class _GenieXServerProcess(_OwnedServerProcess):
+    """Reads the allocated context from the server log.
+
+    The log also carries prompts, so every line is consumed and none is kept or forwarded.
+    """
+
+    def __init__(self, argv: list[str]) -> None:
+        self.context_size: int | None = None
+        super().__init__(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        threading.Thread(target=self._read_log, daemon=True).start()
+
+    def _read_log(self) -> None:
+        assert self.stdout is not None
+        with self.stdout:
+            for line in self.stdout:
+                match = _GENIEX_CONTEXT.search(line)
+                if match:
+                    self.context_size = int(match.group(1))
+
+
+def _is_geniex(resolution: LLMServeProfileResolution) -> bool:
+    return resolution.installed_runtime and resolution.installed_command == "geniex"
 
 
 def _default_process_factory(argv: list[str]) -> SidecarProcess:

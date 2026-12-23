@@ -703,3 +703,65 @@ def test_installed_llama_is_found_where_the_host_installer_puts_it(
     assert str(missing.value) == f"llama.cpp is not installed; run: {pinned}"
     assert llama_runtime.install_command() == latest
     assert llama_runtime.find_installed_llama() == command
+
+
+@pytest.mark.parametrize(
+    ("library", "npu_vendor", "binary_override", "unavailable", "profile_id", "reason"),
+    [
+        ("ggml-hexagon.dll", "qualcomm", None, None, "windows_arm64_npu_qualcomm_base", "installed GenieX v0.13.0"),
+        (None, "qualcomm", None, None, "windows_arm64_cpu", "GenieX is not installed; get it from https://"),
+        ("ggml-cpu.dll", "qualcomm", None, None, "windows_arm64_cpu", "has no npu backend"),
+        ("ggml-hexagon.dll", "qualcomm", None, "import failed", "windows_arm64_cpu", "bundled runtime: import failed"),
+        ("ggml-hexagon.dll", "qualcomm", "bin/arm64-cpu/llama-server.exe", None, "windows_arm64_cpu", "CPU serve"),
+        ("ggml-hexagon.dll", None, None, None, "windows_arm64_cpu", "CPU serve"),
+    ],
+)
+def test_geniex_serves_the_npu_profile_only_when_it_can_and_otherwise_says_why(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    library: str | None,
+    npu_vendor: str | None,
+    binary_override: str | None,
+    unavailable: str | None,
+    profile_id: str,
+    reason: str,
+) -> None:
+    entry = _entry(tmp_path)
+    entry.local_path.parent.mkdir(parents=True)
+    entry.local_path.write_bytes(b"gguf")
+    profiles = entry.config["serve_profiles"]["hardware_profiles"]
+    profiles["windows_arm64_npu_qualcomm_base"]["installed_runtime"] = {
+        "command": "geniex",
+        "launch": {"device": "npu", "ctx_size": 16384},
+    }
+    bundled = tmp_path / "bin" / "arm64-cpu" / "llama-server.exe"
+    bundled.parent.mkdir(parents=True)
+    bundled.write_bytes(b"exe")
+    command = tmp_path / "GenieX CLI" / "geniex.exe"
+    if library is not None:
+        (command.parent / "llama_cpp").mkdir(parents=True)
+        (command.parent / "llama_cpp" / library).write_bytes(b"dll")
+        command.write_bytes(b"exe")
+    monkeypatch.setattr(llama_runtime.shutil, "which", lambda _name: None)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(llama_runtime, "_run", lambda *_args: "\x1b[32mGenieX CLI Version:     v0.13.0")
+
+    resolution = resolve_llm_serve_profile(
+        "research",
+        HardwareProfile(os_name="windows", arch="arm64", npu_available=bool(npu_vendor), npu_vendor=npu_vendor),
+        _preflight(),
+        settings=replace(
+            _settings(),
+            llama_cpp_binary_path=str(tmp_path / binary_override) if binary_override else None,
+        ),
+        entry=entry,
+        installed_unavailable=unavailable,
+    )
+
+    selected = resolution.serve_profile_id == "windows_arm64_npu_qualcomm_base"
+    assert resolution.serve_profile_id == profile_id
+    assert resolution.degraded_reason is None
+    assert resolution.installed_runtime is selected
+    assert resolution.binary_path == (command if selected else bundled)
+    assert (resolution.launch == {"device": "npu", "ctx_size": 16384}) is selected
+    assert reason in resolution.selected_reason

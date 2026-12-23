@@ -85,6 +85,14 @@ llama serve --list-devices
 
 An NVIDIA GPU must appear as `CUDA0`. Without a usable installed `llama`, JARVIS uses the bundled runtime.
 
+On Windows ARM64 (Snapdragon), install the GenieX CLI from https://github.com/qualcomm/geniex and check it:
+
+```powershell
+& "$env:LOCALAPPDATA\GenieX CLI\geniex.exe" version
+```
+
+JARVIS starts its own GenieX server on the NPU. On first start it copies the model into the GenieX store (about 2.5 GB). Without a usable GenieX, it uses the bundled runtime. See [Installed GenieX on Windows ARM64](OperationsGuide.md#installed-geniex-on-windows-arm64).
+
 Install desktop dependencies:
 
 ```powershell

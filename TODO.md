@@ -11,9 +11,11 @@ Known unfinished work. Delete an entry in the change that finishes it.
 
 ## Local LLM runtime
 
-- ARM64 still uses `runtimes/llama.cpp`. Move it to the installed `llama` (GenieX on Snapdragon) after testing on real hardware.
-- Windows and Linux x64 keep the bundled runtime as their fallback. Once the installed one is proven, delete the bundled download, its catalog entries, and its process cleanup.
-- Setup neither installs `llama` nor checks for it; QuickStart lists it as a manual step.
+- Linux ARM64, and Windows ARM64 without a Qualcomm NPU, still use `runtimes/llama.cpp`. Move them to the installed `llama` after testing on real hardware.
+- Windows ARM64 serves the NPU through GenieX. Only the portable model (`Qwen3-4B-Q4_K_M`) has run there.
+- GenieX at 16,384 tokens left under 1 GB of a 16 GB machine available in one run with speech loaded. Decide whether to fit the context to free memory, as Windows x64 does.
+- Windows and Linux x64, and Windows ARM64, keep the bundled runtime as their fallback. Once the installed one is proven, delete the bundled download, its catalog entries, and its process cleanup.
+- Setup neither installs `llama` or GenieX nor checks for them; QuickStart lists each as a manual step.
 - Show whether each model fits this machine, then compare Qwen3.5-9B with the current model on real turns.
 
 ## Startup

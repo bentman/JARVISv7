@@ -16,7 +16,8 @@ from backend.app.models.llm_profiles import (
     server_origin,
 )
 from backend.app.models.llm_selection import select_llm_model
-from backend.app.runtimes.llm.local_runtime import LlamaCppLLM
+from backend.app.runtimes.llm.local_runtime import GenieXLLM, LlamaCppLLM
+from backend.app.services.geniex_server import load_model, served_model_name
 from backend.app.services.local_llm_sidecar import LocalLLMSidecarService, LocalLLMSidecarStatus
 
 _ORIGINAL_GET = httpx.get
@@ -41,6 +42,7 @@ def prepare_managed_local_llm(
     settings: Settings | None = None,
     route: str = "voice_chat",
     readiness_probe: ReadinessProbe | None = None,
+    installed_unavailable: str | None = None,
 ) -> ManagedLocalLLMStartup:
     resolved_settings = settings or load_settings()
     if not resolved_settings.use_local_model:
@@ -78,6 +80,7 @@ def prepare_managed_local_llm(
             settings=resolved_settings,
             flags=flags,
             model_name=model_selection.model_id,
+            installed_unavailable=installed_unavailable,
         )
         if (
             resolution.accelerator == "cpu"
@@ -96,6 +99,7 @@ def prepare_managed_local_llm(
                 settings=resolved_settings,
                 flags=flags,
                 model_name=model_selection.model_id,
+                installed_unavailable=installed_unavailable,
             )
     except ModelCatalogError as exc:
         return ManagedLocalLLMStartup(
@@ -118,10 +122,30 @@ def prepare_managed_local_llm(
 
     sidecar: LocalLLMSidecarService | None = None
     context_size = int(resolution.launch.get("ctx_size", 2048))
+    geniex = resolution.installed_runtime and resolution.installed_command == "geniex"
+
+    def fall_back_from_geniex(reason: str) -> ManagedLocalLLMStartup:
+        if sidecar is not None:
+            sidecar.stop()
+        return prepare_managed_local_llm(
+            profile,
+            preflight,
+            flags=flags,
+            settings=resolved_settings,
+            route=route,
+            readiness_probe=readiness_probe,
+            installed_unavailable=reason,
+        )
+
     if resolved_settings.effective_llama_cpp_managed:
         sidecar = LocalLLMSidecarService()
         status = sidecar.start(resolution)
         if not status.running:
+            # A held endpoint blocks the bundled runtime too, so only GenieX's own failures fall back.
+            if geniex and (status.last_error or "").startswith(
+                ("Degraded-geniex-", "Degraded-sidecar-start-failed")
+            ):
+                return fall_back_from_geniex(str(status.last_error))
             return ManagedLocalLLMStartup(
                 runtime=None,
                 sidecar=sidecar,
@@ -136,15 +160,22 @@ def prepare_managed_local_llm(
             readiness_probe=readiness_probe,
         )
         if ready and resolution.installed_runtime:
-            served_context, reason = load_installed_model(resolution.base_url, resolution.model_id)
+            served_context, reason = _load_installed(resolution, sidecar)
             ready = served_context is not None
             context_size = served_context or context_size
         if not ready:
+            if geniex:
+                return fall_back_from_geniex(reason)
             sidecar.stop()
             return ManagedLocalLLMStartup(
                 runtime=None,
                 resolution=resolution,
                 degraded_reason=f"Degraded-sidecar-unreachable: {reason}",
+            )
+        if geniex:
+            # Readiness shows this reason, so it states the context the server allocated.
+            resolution = replace(
+                resolution, selected_reason=f"{resolution.selected_reason}, {context_size}-token context"
             )
 
     def recover_sidecar() -> LocalLLMSidecarStatus:
@@ -160,7 +191,7 @@ def prepare_managed_local_llm(
             readiness_probe=readiness_probe,
         )
         if ready and resolution.installed_runtime:
-            served_context, reason = load_installed_model(resolution.base_url, resolution.model_id)
+            served_context, reason = _load_installed(resolution, sidecar)
             ready = served_context is not None
             runtime.context_size = served_context or runtime.context_size
         if not ready:
@@ -168,9 +199,10 @@ def prepare_managed_local_llm(
             return replace(sidecar.status(), last_error=f"Degraded-sidecar-unreachable: {reason}")
         return sidecar.status()
 
-    runtime = LlamaCppLLM(
+    client = GenieXLLM if geniex else LlamaCppLLM
+    runtime = client(
         base_url=resolution.base_url,
-        model=resolution.model_id,
+        model=served_model_name(resolution.model_id) if geniex else resolution.model_id,
         generation_defaults=resolution.generation_defaults,
         sidecar_status=sidecar.status if sidecar is not None else None,
         sidecar_recover=recover_sidecar if sidecar is not None else None,
@@ -190,6 +222,19 @@ def prepare_managed_local_llm(
         sidecar=sidecar,
         resolution=resolution,
     )
+
+
+def _load_installed(
+    resolution: LLMServeProfileResolution, sidecar: LocalLLMSidecarService
+) -> tuple[int | None, str]:
+    if resolution.installed_command == "geniex":
+        return load_model(
+            resolution.base_url,
+            served_model_name(resolution.model_id),
+            str(resolution.launch.get("device")),
+            sidecar.served_context,
+        )
+    return load_installed_model(resolution.base_url, resolution.model_id)
 
 
 def _probe_startup_readiness(

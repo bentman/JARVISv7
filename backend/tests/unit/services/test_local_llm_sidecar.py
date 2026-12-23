@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import time
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import psutil
 import pytest
 from backend.app.models.llm_profiles import LLMServeProfileResolution
-from backend.app.services import local_llm_sidecar
+from backend.app.services import geniex_server, local_llm_sidecar
 from backend.app.services.local_llm_sidecar import (
     LocalLLMSidecarService,
     build_llama_server_command,
@@ -1013,17 +1015,89 @@ def test_installed_runtime_serves_a_fitted_preset_without_touching_other_llama_p
     assert stopped.running is False
 
 
-def test_installed_runtime_reports_an_endpoint_held_by_another_program(tmp_path: Path) -> None:
+def _geniex_resolution(tmp_path: Path) -> LLMServeProfileResolution:
+    return replace(
+        _installed_resolution(tmp_path),
+        installed_command="geniex",
+        accelerator="npu.hexagon",
+        launch={"device": "npu", "ctx_size": 16384},
+    )
+
+
+@pytest.mark.parametrize("build", [_installed_resolution, _geniex_resolution])
+def test_installed_runtime_reports_an_endpoint_held_by_another_program(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, build
+) -> None:
+    calls: list[list[str]] = []
+    if build is _geniex_resolution:
+        # A GenieX server lists every cached model, so a healthy listing must not adopt it.
+        monkeypatch.setattr(local_llm_sidecar, "_endpoint_listener_available", lambda _url: True)
+        monkeypatch.setattr(local_llm_sidecar, "_probe_endpoint_healthy", lambda *_args: (True, "healthy"))
+    service = LocalLLMSidecarService(
+        process_factory=lambda argv: calls.append(argv) or _FakeProcess()  # type: ignore[func-returns-value]
+    )
+
+    status = service.start(build(tmp_path))
+    service.stop()
+
+    assert status.running is False
+    assert (status.degraded_reason or "").startswith("Degraded-endpoint-in-use")
+    assert calls == []
+
+
+def test_geniex_server_starts_from_an_import_made_once_and_again_only_on_change(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    resolution = _geniex_resolution(tmp_path)
+    stored_dir = tmp_path / "store" / "models" / "local" / f"jarvis-{resolution.model_id}"
+    commands: list[str] = []
+
+    def fake_geniex(_binary: Path, verb: str, *_args: str) -> None:
+        commands.append(verb)
+        stored_dir.mkdir(parents=True, exist_ok=True)
+        if verb == "pull":
+            (stored_dir / "geniex.json").write_text("{}", encoding="utf-8")
+            (stored_dir / resolution.local_model_path.name).write_bytes(resolution.local_model_path.read_bytes())
+
+    monkeypatch.setenv("GENIEX_DATADIR", str(tmp_path / "store"))
+    monkeypatch.setattr(geniex_server, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(geniex_server, "_geniex", fake_geniex)
+    monkeypatch.setattr(local_llm_sidecar, "_endpoint_listener_available", lambda _url: False)
     calls: list[list[str]] = []
     service = LocalLLMSidecarService(
         process_factory=lambda argv: calls.append(argv) or _FakeProcess()  # type: ignore[func-returns-value]
     )
 
-    status = service.start(_installed_resolution(tmp_path))
+    for content in (None, None, b"changed model"):
+        if content is not None:
+            resolution.local_model_path.write_bytes(content)
+        assert service.start(resolution).running is True
+        service.stop()
 
-    assert status.running is False
-    assert (status.degraded_reason or "").startswith("Degraded-endpoint-in-use")
-    assert calls == []
+    assert commands == ["pull", "remove", "pull"]
+    assert calls[0][calls[0].index("--compute") + 1] == "npu"
+    assert calls[0][calls[0].index("--nctx") + 1] == "16384"
+    assert "--think=false" in calls[0]
+
+    monkeypatch.setattr(geniex_server.shutil, "disk_usage", lambda _path: SimpleNamespace(free=0))
+    resolution.local_model_path.write_bytes(b"changed again, with no room for it")
+    status = service.start(resolution)
+    assert (status.degraded_reason or "").startswith("Degraded-geniex-import-failed: importing the model needs")
+    assert commands == ["pull", "remove", "pull"]
+
+
+@pytest.mark.skipif(sys.platform not in {"win32", "linux"}, reason="requires a supported desktop host")
+def test_geniex_server_process_reads_the_allocated_context_from_its_log() -> None:
+    server = local_llm_sidecar._GenieXServerProcess(
+        [sys.executable, "-c", "print('INF [Optimise] context params: n_ctx=12288, n_batch=2048', flush=True)"]
+    )
+    server.wait(timeout=30)
+    deadline = time.monotonic() + 10
+    while server.context_size is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    server.release()
+
+    assert server.context_size == 12288
 
 
 @pytest.mark.skipif(sys.platform not in {"win32", "linux"}, reason="requires a supported desktop host")
