@@ -385,8 +385,9 @@ def test_prepare_managed_local_llm_starts_managed_sidecar_and_returns_wired_runt
 
 
 def test_wait_for_llama_cpp_ready_reports_health_and_models_phase_durations(monkeypatch) -> None:
-    monotonic_values = iter((0.0, 0.0, 0.001, 0.004, 0.005, 0.011, 0.020, 0.020, 0.020, 0.020, 0.020, 0.020))
-    monkeypatch.setattr(local_llm_startup.time, "monotonic", lambda: next(monotonic_values))
+    monotonic_values = iter((0.0, 0.0, 0.001, 0.004, 0.005, 0.011))
+    # Replaces the clock in this module only, so other threads cannot consume its values.
+    monkeypatch.setattr(local_llm_startup, "time", SimpleNamespace(monotonic=lambda: next(monotonic_values)))
     monkeypatch.setattr(
         local_llm_startup.httpx,
         "get",
@@ -450,7 +451,7 @@ def test_geniex_model_load_proves_the_device_and_reports_the_allocated_context(
 ) -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/status":
-            return httpx.Response(200, json={"models": [{"id": "local/jarvis-model-a", "device": device}]})
+            return httpx.Response(200, json={"models": [{"id": "org/model-GGUF:Q4_K_M", "device": device}]})
         assert request.url.path == "/v1/chat/completions"
         return httpx.Response(200, json={"choices": []})
 
@@ -458,7 +459,7 @@ def test_geniex_model_load_proves_the_device_and_reports_the_allocated_context(
     monkeypatch.setattr(geniex_server.httpx, "Client", lambda **_kwargs: client)
 
     served, message = geniex_server.load_model(
-        "http://127.0.0.1:8080", "local/jarvis-model-a", "npu", lambda: context
+        "http://127.0.0.1:8080", "org/model-GGUF:Q4_K_M", "npu", lambda: context
     )
 
     assert served == expected
@@ -468,7 +469,7 @@ def test_geniex_model_load_proves_the_device_and_reports_the_allocated_context(
 @pytest.mark.parametrize(
     ("failure", "fallback_reason"),
     [
-        ("Degraded-geniex-import-failed: disk full", "Degraded-geniex-import-failed: disk full"),
+        ("Degraded-sidecar-start-failed: blocked", "Degraded-sidecar-start-failed: blocked"),
         ("Degraded-endpoint-in-use: taken", None),
     ],
 )
@@ -488,11 +489,12 @@ def test_prepare_managed_local_llm_falls_back_to_the_bundled_runtime_when_geniex
             binary_path=tmp_path / "server.exe",
             base_url="http://127.0.0.1:8080",
             accelerator="npu.hexagon" if geniex else "cpu",
-            launch={"ctx_size": 16384 if geniex else 4096},
+            launch={"ctx_size": 8192 if geniex else 4096},
             generation_defaults={},
             selected_reason="selected",
             installed_runtime=geniex,
             installed_command="geniex" if geniex else "llama",
+            installed_model="org/model-GGUF:Q4_K_M" if geniex else None,
         )
 
     class FakeSidecar:

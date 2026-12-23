@@ -131,12 +131,12 @@ JARVIS uses the `llama` command installed from https://llama.app when it runs an
 
 ### Installed GenieX on Windows ARM64
 
-On a Snapdragon NPU host, JARVIS serves the local model with the `geniex` command found on `PATH` or in `%LOCALAPPDATA%\GenieX CLI`. Otherwise it uses `runtimes/llama.cpp` on the CPU. The `llm` family's `selected_reason` in `/readiness` names the GenieX version, device, and context, or why GenieX was skipped. Get GenieX from https://github.com/qualcomm/geniex; JARVIS never pins a version (`v0.13.0` is the last one checked).
+On a Snapdragon NPU host, JARVIS serves the local model with the `geniex` command found on `PATH` or in `%LOCALAPPDATA%\GenieX CLI`. Otherwise it uses `runtimes/llama.cpp` on the Adreno GPU when that build is present, then on the CPU. The `llm` family's `selected_reason` in `/readiness` names the GenieX version, device, and context, or why GenieX was skipped. Get GenieX from https://github.com/qualcomm/geniex; JARVIS never pins a version (`v0.13.0` is the last one checked).
 
 - **Server:** JARVIS runs its own `geniex serve` on the llama.cpp endpoint (`127.0.0.1:8080` by default) and stops only that process. It never adopts or stops another GenieX server; if something else holds the endpoint, the model is reported unavailable.
 - **External server:** `LLAMA_CPP_MANAGED=false` with `LLAMA_CPP_BASE_URL` set points JARVIS at that server instead, and none of this section applies.
-- **Context:** 16,384 tokens (`ctx_size` in `config/models/llm.yaml`), about 5.5 GB of memory with this model. A prompt that fills it takes about a minute before the reply starts. Lower `ctx_size` to use less memory.
-- **Model import:** on first start, and after the model file changes, JARVIS copies it into the GenieX store (`~\.cache\geniex`, or `GENIEX_DATADIR`) as `local/jarvis-<model id>`. The model folder must hold one `.gguf`. JARVIS records the import in `data/geniex_imports.json` and leaves other GenieX models alone. To reclaim the space, run `geniex remove local/jarvis-<model id>`.
+- **Context:** 8,192 tokens (`ctx_size` in `config/models/llm.yaml`). NPU memory comes out of system memory; at 16,384 a 16 GB machine was left with under 1 GB.
+- **Model:** GenieX serves only models in its own store (`~\.cache\geniex`, or `GENIEX_DATADIR`), so there `scripts/ensure_models.py` has GenieX pull the catalog's model by its Hugging Face name, such as `Qwen/Qwen3-4B-GGUF:Q4_K_M`, when the store lacks it. Other programs that use GenieX can share it. JARVIS never removes or changes stored models, and starting it never downloads one. The bundled runtime reads the same file when `models/llm` has no copy.
 - **Differences handled by JARVIS:** GenieX ignores `response_format` and stop sequences and silently truncates an oversized prompt, so JARVIS sends a grammar, trims stop sequences, and reports the overflow as an error.
 - **Go back to the bundled runtime:** set `LLAMA_CPP_BINARY_PATH=runtimes/llama.cpp/windows-arm64-cpu/llama-server.exe`.
 

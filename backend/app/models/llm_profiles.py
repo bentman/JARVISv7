@@ -15,6 +15,7 @@ from backend.app.hardware.llama_runtime import (
 )
 from backend.app.hardware.preflight import PreflightResult
 from backend.app.models.catalog import ModelCatalogError, ModelEntry, get_model_entry
+from backend.app.models.geniex_store import served_name, stored_model
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +48,7 @@ class LLMServeProfileResolution:
     selected_reason: str
     installed_runtime: bool = False
     installed_command: str = "llama"
+    installed_model: str | None = None
     model_mode: str | None = None
     model_policy: str | None = None
     model_role: str | None = None
@@ -88,7 +90,15 @@ def resolve_llm_serve_profile(
         )
 
     resolved_settings = settings or load_settings()
-    local_model_path = _settings_path_override(resolved_settings.llama_cpp_model_path, selected_entry.local_path)
+    geniex_model = stored_model(selected_entry)
+    # The GenieX copy is a plain GGUF, so the bundled runtime can read it too.
+    default_model_path = selected_entry.local_path
+    if geniex_model is not None and not default_model_path.is_file():
+        default_model_path = geniex_model
+    local_model_path = _settings_path_override(resolved_settings.llama_cpp_model_path, default_model_path)
+    installed_unavailable = installed_unavailable or _geniex_model_unavailable(
+        selected_entry, geniex_model, resolved_settings
+    )
     selected_profile_id, selected_profile, degraded_candidates = _select_current_host_profile(
         serve_profiles,
         cpu_profile_id,
@@ -110,6 +120,9 @@ def resolve_llm_serve_profile(
     note = runtime.note or _rejected_geniex_note(
         serve_profiles, degraded_candidates, selected_entry.name, resolved_settings, installed_unavailable
     )
+    uses_geniex = runtime.installed and runtime.command == "geniex"
+    if uses_geniex and geniex_model is not None:
+        local_model_path = geniex_model
     binary_path = runtime.binary_path
     base_url = _base_url(selected_profile, resolved_settings)
     accelerator = str(selected_profile.get("accelerator", "cpu"))
@@ -128,6 +141,7 @@ def resolve_llm_serve_profile(
         selected_reason=_selected_reason(selected_profile_id, accelerator) + note,
         installed_runtime=runtime.installed,
         installed_command=runtime.command,
+        installed_model=served_name(selected_entry) if uses_geniex else None,
         degraded_reasons=degraded_reasons,
         degraded_candidates=degraded_candidates,
     )
@@ -238,9 +252,9 @@ def _serve_runtime(
     selected = override if names_installed_command else None
     try:
         if command == "geniex":
+            geniex = require_installed_geniex(selected, device=str(installed_launch.get("device")))
             if installed_unavailable:
                 raise LlamaRuntimeError(installed_unavailable)
-            geniex = require_installed_geniex(selected, device=str(installed_launch.get("device")))
             # GenieX takes none of the llama-server options, so its launch is not merged.
             return _ServeRuntime(
                 geniex.path,
@@ -262,6 +276,17 @@ def _serve_runtime(
         installed=True,
         note=f" with installed llama.cpp b{installed.build}",
     )
+
+
+def _geniex_model_unavailable(entry: ModelEntry, stored: Path | None, settings: Settings) -> str | None:
+    if (settings.llama_cpp_model_path or "").strip():
+        return "GenieX serves only models in its own store, and LLAMA_CPP_MODEL_PATH names a file"
+    if stored is None:
+        return (
+            f"GenieX does not have {served_name(entry) or entry.name}; "
+            "run scripts/ensure_models.py --family llm"
+        )
+    return None
 
 
 def _rejected_geniex_note(
@@ -388,9 +413,11 @@ def _accelerator_degraded_reason(
         return str(close_reason or "Degraded-accelerator-unavailable")
 
     binary_path = _profile_path(candidate, "binary_path", "llm", profile_id)
-    if _installed_command(candidate) != "geniex" and (not binary_path.is_file() or binary_path.stat().st_size <= 0) and not _serve_runtime(
-        candidate, profile_id, "llm", settings
-    ).installed:
+    if (
+        _installed_command(candidate) != "geniex"
+        and (not binary_path.is_file() or binary_path.stat().st_size <= 0)
+        and not _serve_runtime(candidate, profile_id, "llm", settings).installed
+    ):
         return "Degraded-no-sidecar-binary"
     if not local_model_path.is_file() or local_model_path.stat().st_size <= 0:
         return "Degraded-no-local-model-artifact"

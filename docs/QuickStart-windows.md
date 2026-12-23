@@ -91,7 +91,7 @@ On Windows ARM64 (Snapdragon), install the GenieX CLI from https://github.com/qu
 & "$env:LOCALAPPDATA\GenieX CLI\geniex.exe" version
 ```
 
-JARVIS starts its own GenieX server on the NPU. On first start it copies the model into the GenieX store (about 2.5 GB). Without a usable GenieX, it uses the bundled runtime. See [Installed GenieX on Windows ARM64](OperationsGuide.md#installed-geniex-on-windows-arm64).
+JARVIS starts its own GenieX server on the NPU. Install GenieX before acquiring models, or rerun `scripts\ensure_models.py --family llm` afterwards, so that the model (about 2.5 GB) is pulled into the GenieX store. Without a usable GenieX, it uses the bundled runtime. See [Installed GenieX on Windows ARM64](OperationsGuide.md#installed-geniex-on-windows-arm64).
 
 Install desktop dependencies:
 

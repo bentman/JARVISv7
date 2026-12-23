@@ -706,14 +706,15 @@ def test_installed_llama_is_found_where_the_host_installer_puts_it(
 
 
 @pytest.mark.parametrize(
-    ("library", "npu_vendor", "binary_override", "unavailable", "profile_id", "reason"),
+    ("library", "npu_vendor", "binary_override", "unavailable", "stored", "profile_id", "reason"),
     [
-        ("ggml-hexagon.dll", "qualcomm", None, None, "windows_arm64_npu_qualcomm_base", "installed GenieX v0.13.0"),
-        (None, "qualcomm", None, None, "windows_arm64_cpu", "GenieX is not installed; get it from https://"),
-        ("ggml-cpu.dll", "qualcomm", None, None, "windows_arm64_cpu", "has no npu backend"),
-        ("ggml-hexagon.dll", "qualcomm", None, "import failed", "windows_arm64_cpu", "bundled runtime: import failed"),
-        ("ggml-hexagon.dll", "qualcomm", "bin/arm64-cpu/llama-server.exe", None, "windows_arm64_cpu", "CPU serve"),
-        ("ggml-hexagon.dll", None, None, None, "windows_arm64_cpu", "CPU serve"),
+        ("ggml-hexagon.dll", "qualcomm", None, None, True, "windows_arm64_npu_qualcomm_base", "installed GenieX v0.13.0"),
+        ("ggml-hexagon.dll", "qualcomm", None, None, False, "windows_arm64_cpu", "does not have org/m-GGUF:Q4_K_M; run"),
+        (None, "qualcomm", None, None, True, "windows_arm64_cpu", "GenieX is not installed; get it from https://"),
+        ("ggml-cpu.dll", "qualcomm", None, None, True, "windows_arm64_cpu", "has no npu backend"),
+        ("ggml-hexagon.dll", "qualcomm", None, "start failed", True, "windows_arm64_cpu", "bundled runtime: start failed"),
+        ("ggml-hexagon.dll", "qualcomm", "bin/arm64-cpu/llama-server.exe", None, True, "windows_arm64_cpu", "CPU serve"),
+        ("ggml-hexagon.dll", None, None, None, True, "windows_arm64_cpu", "CPU serve"),
     ],
 )
 def test_geniex_serves_the_npu_profile_only_when_it_can_and_otherwise_says_why(
@@ -723,16 +724,25 @@ def test_geniex_serves_the_npu_profile_only_when_it_can_and_otherwise_says_why(
     npu_vendor: str | None,
     binary_override: str | None,
     unavailable: str | None,
+    stored: bool,
     profile_id: str,
     reason: str,
 ) -> None:
     entry = _entry(tmp_path)
-    entry.local_path.parent.mkdir(parents=True)
-    entry.local_path.write_bytes(b"gguf")
+    entry.config["quantization"] = "q4_k_m"
+    entry.config["source"] = {"type": "huggingface", "repo_id": "org/m-GGUF", "file": "m-Q4_K_M.gguf"}
+    model = entry.local_path
+    if stored:
+        # The only copy, so the bundled runtime has to read it from the GenieX store.
+        model = tmp_path / "store" / "models" / "org" / "m-GGUF" / "m-Q4_K_M.gguf"
+    model.parent.mkdir(parents=True)
+    model.write_bytes(b"gguf")
+    (model.parent / "geniex.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("GENIEX_DATADIR", str(tmp_path / "store"))
     profiles = entry.config["serve_profiles"]["hardware_profiles"]
     profiles["windows_arm64_npu_qualcomm_base"]["installed_runtime"] = {
         "command": "geniex",
-        "launch": {"device": "npu", "ctx_size": 16384},
+        "launch": {"device": "npu", "ctx_size": 8192},
     }
     bundled = tmp_path / "bin" / "arm64-cpu" / "llama-server.exe"
     bundled.parent.mkdir(parents=True)
@@ -762,6 +772,26 @@ def test_geniex_serves_the_npu_profile_only_when_it_can_and_otherwise_says_why(
     assert resolution.serve_profile_id == profile_id
     assert resolution.degraded_reason is None
     assert resolution.installed_runtime is selected
+    assert resolution.local_model_path == model
+    assert resolution.installed_model == ("org/m-GGUF:Q4_K_M" if selected else None)
     assert resolution.binary_path == (command if selected else bundled)
-    assert (resolution.launch == {"device": "npu", "ctx_size": 16384}) is selected
+    assert (resolution.launch == {"device": "npu", "ctx_size": 8192}) is selected
     assert reason in resolution.selected_reason
+
+    if resolution.binary_path == bundled and npu_vendor and binary_override is None:
+        adreno = tmp_path / "bin" / "arm64-adreno-opencl" / "llama-server.exe"
+        adreno.parent.mkdir(parents=True)
+        adreno.write_bytes(b"exe")
+        fallback = resolve_llm_serve_profile(
+            "research",
+            HardwareProfile(
+                os_name="windows", arch="arm64", npu_available=True, npu_vendor="qualcomm",
+                gpu_available=True, gpu_vendor="qualcomm",
+            ),
+            _preflight(["opencl:adreno"]),
+            settings=_settings(),
+            entry=entry,
+            installed_unavailable=unavailable,
+        )
+        assert fallback.binary_path == adreno
+        assert reason in fallback.selected_reason

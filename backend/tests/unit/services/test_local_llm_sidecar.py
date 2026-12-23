@@ -5,12 +5,11 @@ import sys
 import time
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 
 import psutil
 import pytest
 from backend.app.models.llm_profiles import LLMServeProfileResolution
-from backend.app.services import geniex_server, local_llm_sidecar
+from backend.app.services import local_llm_sidecar
 from backend.app.services.local_llm_sidecar import (
     LocalLLMSidecarService,
     build_llama_server_command,
@@ -1020,7 +1019,7 @@ def _geniex_resolution(tmp_path: Path) -> LLMServeProfileResolution:
         _installed_resolution(tmp_path),
         installed_command="geniex",
         accelerator="npu.hexagon",
-        launch={"device": "npu", "ctx_size": 16384},
+        launch={"device": "npu", "ctx_size": 8192},
     )
 
 
@@ -1045,45 +1044,12 @@ def test_installed_runtime_reports_an_endpoint_held_by_another_program(
     assert calls == []
 
 
-def test_geniex_server_starts_from_an_import_made_once_and_again_only_on_change(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    resolution = _geniex_resolution(tmp_path)
-    stored_dir = tmp_path / "store" / "models" / "local" / f"jarvis-{resolution.model_id}"
-    commands: list[str] = []
+def test_geniex_command_serves_the_store_on_the_requested_device_and_context(tmp_path: Path) -> None:
+    argv = build_llama_server_command(_geniex_resolution(tmp_path)).argv
 
-    def fake_geniex(_binary: Path, verb: str, *_args: str) -> None:
-        commands.append(verb)
-        stored_dir.mkdir(parents=True, exist_ok=True)
-        if verb == "pull":
-            (stored_dir / "geniex.json").write_text("{}", encoding="utf-8")
-            (stored_dir / resolution.local_model_path.name).write_bytes(resolution.local_model_path.read_bytes())
-
-    monkeypatch.setenv("GENIEX_DATADIR", str(tmp_path / "store"))
-    monkeypatch.setattr(geniex_server, "DATA_DIR", tmp_path / "data")
-    monkeypatch.setattr(geniex_server, "_geniex", fake_geniex)
-    monkeypatch.setattr(local_llm_sidecar, "_endpoint_listener_available", lambda _url: False)
-    calls: list[list[str]] = []
-    service = LocalLLMSidecarService(
-        process_factory=lambda argv: calls.append(argv) or _FakeProcess()  # type: ignore[func-returns-value]
-    )
-
-    for content in (None, None, b"changed model"):
-        if content is not None:
-            resolution.local_model_path.write_bytes(content)
-        assert service.start(resolution).running is True
-        service.stop()
-
-    assert commands == ["pull", "remove", "pull"]
-    assert calls[0][calls[0].index("--compute") + 1] == "npu"
-    assert calls[0][calls[0].index("--nctx") + 1] == "16384"
-    assert "--think=false" in calls[0]
-
-    monkeypatch.setattr(geniex_server.shutil, "disk_usage", lambda _path: SimpleNamespace(free=0))
-    resolution.local_model_path.write_bytes(b"changed again, with no room for it")
-    status = service.start(resolution)
-    assert (status.degraded_reason or "").startswith("Degraded-geniex-import-failed: importing the model needs")
-    assert commands == ["pull", "remove", "pull"]
+    assert argv[argv.index("--compute") + 1] == "npu"
+    assert argv[argv.index("--nctx") + 1] == "8192"
+    assert "--think=false" in argv
 
 
 @pytest.mark.skipif(sys.platform not in {"win32", "linux"}, reason="requires a supported desktop host")

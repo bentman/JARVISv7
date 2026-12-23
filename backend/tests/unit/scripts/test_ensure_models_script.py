@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from backend.app.core.capabilities import HardwareProfile
@@ -331,3 +332,73 @@ def test_ensure_family_acquires_wake_model_on_linux_host(monkeypatch) -> None:
     assert code == 0
     assert result["models"][0]["ready"] is True
     assert result["models"][0]["acquired"] == ["hey_jarvis_v0.1.onnx"]
+
+
+@pytest.mark.parametrize("npu_vendor", ["qualcomm", None])
+def test_geniex_pulls_the_catalog_model_once_only_where_it_serves_it(
+    tmp_path: Path, monkeypatch, npu_vendor: str | None
+) -> None:
+    entry = ensure_models.ModelEntry(
+        family="llm",
+        name="portable",
+        config={
+            "local_path": str(tmp_path / "models" / "m-Q4_K_M.gguf"),
+            "quantization": "q4_k_m",
+            "source": {"type": "huggingface", "repo_id": "org/m-GGUF", "file": "m-Q4_K_M.gguf"},
+            "serve_profiles": {
+                "hardware_profiles": {
+                    "npu": {
+                        "os": "windows",
+                        "arch": "arm64",
+                        "installed_runtime": {"command": "geniex", "launch": {"device": "npu"}},
+                        "runtime_artifact": {
+                            "source": {"type": "pending-viability"},
+                            "binary_path": str(tmp_path / "bin" / "llama-server.exe"),
+                            "required_files": ["llama-server.exe"],
+                        },
+                    }
+                }
+            },
+        },
+    )
+    folder = tmp_path / "store" / "models" / "org" / "m-GGUF"
+    pulls: list[list[str]] = []
+    downloads: list[str] = []
+
+    def fake_run(argv, **_kwargs):
+        pulls.append(argv)
+        folder.mkdir(parents=True)
+        (folder / "m-Q4_K_M.gguf").write_bytes(b"gguf")
+        (folder / "geniex.json").write_text("{}", encoding="utf-8")
+        return SimpleNamespace(returncode=0)
+
+    def fake_download(model, dry_run):
+        downloads.append(model.name)
+        if not dry_run:
+            model.local_path.parent.mkdir(parents=True)
+            model.local_path.write_bytes(b"gguf")
+        return [model.local_path.name]
+
+    monkeypatch.setenv("GENIEX_DATADIR", str(tmp_path / "store"))
+    monkeypatch.setattr(ensure_models, "get_model_entry", lambda *_args: entry)
+    monkeypatch.setattr(ensure_models, "require_installed_geniex", lambda **_kw: SimpleNamespace(path=Path("geniex")))
+    monkeypatch.setattr(ensure_models.subprocess, "run", fake_run)
+    monkeypatch.setattr(ensure_models, "_download_huggingface", fake_download)
+    host = HardwareProfile(
+        os_name="windows", arch="arm64", npu_available=npu_vendor is not None, npu_vendor=npu_vendor
+    )
+
+    assert ensure_models._verify_family("llm", entry.name, hardware_profile=host)[0] == 1
+    for dry_run in (True, False, False):
+        code, _payload = ensure_models._ensure_family(
+            "llm", entry.name, dry_run, runtime_fetch_allowed=False, hardware_profile=host
+        )
+        assert code == 0
+    assert ensure_models._verify_family("llm", entry.name, hardware_profile=host)[0] == 0
+
+    if npu_vendor:
+        assert [argv[2:4] for argv in pulls] == [["pull", "org/m-GGUF:Q4_K_M"]]
+        assert downloads == []
+    else:
+        assert pulls == []
+        assert downloads == ["portable", "portable"]

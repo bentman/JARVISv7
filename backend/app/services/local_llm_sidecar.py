@@ -24,7 +24,7 @@ from backend.app.models.llm_profiles import (
     openai_api_base,
     server_origin,
 )
-from backend.app.services.geniex_server import GenieXModelError, ensure_model, server_argv
+from backend.app.services.geniex_server import server_argv
 
 _ORIGINAL_GET = httpx.get
 _ENDPOINT_LISTENER_TIMEOUT_SECONDS = 0.1
@@ -256,17 +256,7 @@ class LocalLLMSidecarService:
                 self._last_error = f"Degraded-endpoint-in-use: {endpoint_reason}"
                 self._restart_required = False
                 return self._status(state="degraded", running=False)
-            if _is_geniex(resolution):
-                try:
-                    ensure_model(resolution.binary_path, resolution.local_model_path, resolution.model_id)
-                except (GenieXModelError, OSError) as exc:
-                    self._clear_adoption()
-                    self._last_resolution = resolution
-                    self._last_command = command
-                    self._last_error = f"Degraded-geniex-import-failed: {exc}"
-                    self._restart_required = False
-                    return self._status(state="degraded", running=False)
-            else:
+            if not _is_geniex(resolution):
                 resolution = _fit_installed_launch(resolution)
                 command = build_llama_server_command(resolution)
 

@@ -17,7 +17,7 @@ from backend.app.models.llm_profiles import (
 )
 from backend.app.models.llm_selection import select_llm_model
 from backend.app.runtimes.llm.local_runtime import GenieXLLM, LlamaCppLLM
-from backend.app.services.geniex_server import load_model, served_model_name
+from backend.app.services.geniex_server import load_model
 from backend.app.services.local_llm_sidecar import LocalLLMSidecarService, LocalLLMSidecarStatus
 
 _ORIGINAL_GET = httpx.get
@@ -142,9 +142,7 @@ def prepare_managed_local_llm(
         status = sidecar.start(resolution)
         if not status.running:
             # A held endpoint blocks the bundled runtime too, so only GenieX's own failures fall back.
-            if geniex and (status.last_error or "").startswith(
-                ("Degraded-geniex-", "Degraded-sidecar-start-failed")
-            ):
+            if geniex and (status.last_error or "").startswith("Degraded-sidecar-start-failed"):
                 return fall_back_from_geniex(str(status.last_error))
             return ManagedLocalLLMStartup(
                 runtime=None,
@@ -202,7 +200,7 @@ def prepare_managed_local_llm(
     client = GenieXLLM if geniex else LlamaCppLLM
     runtime = client(
         base_url=resolution.base_url,
-        model=served_model_name(resolution.model_id) if geniex else resolution.model_id,
+        model=resolution.installed_model or resolution.model_id,
         generation_defaults=resolution.generation_defaults,
         sidecar_status=sidecar.status if sidecar is not None else None,
         sidecar_recover=recover_sidecar if sidecar is not None else None,
@@ -230,7 +228,7 @@ def _load_installed(
     if resolution.installed_command == "geniex":
         return load_model(
             resolution.base_url,
-            served_model_name(resolution.model_id),
+            str(resolution.installed_model),
             str(resolution.launch.get("device")),
             sidecar.served_context,
         )

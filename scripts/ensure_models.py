@@ -24,8 +24,10 @@ import httpx
 from backend.app.core.capabilities import HardwareProfile
 from backend.app.core.logging import configure_logging, emit_host_fingerprint
 from backend.app.core.settings import load_settings
+from backend.app.hardware.llama_runtime import LlamaRuntimeError, require_installed_geniex
 from backend.app.hardware.provisioning import resolve_required_extras
 from backend.app.models.catalog import ModelEntry, get_model_entry, list_models
+from backend.app.models.geniex_store import served_name, stored_model
 from backend.app.models.llm_selection import select_llm_model
 from huggingface_hub import hf_hub_download
 
@@ -895,6 +897,66 @@ def _verify_entry(entry: ModelEntry) -> dict[str, Any]:
     }
 
 
+def _geniex_binary(entry: ModelEntry, hardware_profile: HardwareProfile | None) -> Path | None:
+    """The installed GenieX command when it serves this model here, and so keeps the model itself."""
+    if (
+        entry.family != "llm"
+        or hardware_profile is None
+        or hardware_profile.npu_vendor != "qualcomm"
+        or not hardware_profile.npu_available
+        or served_name(entry) is None
+    ):
+        return None
+    for profile in _hardware_profiles(entry).values():
+        installed = profile.get("installed_runtime") or {}
+        if (
+            installed.get("command") == "geniex"
+            and profile.get("os") == hardware_profile.os_name
+            and profile.get("arch") == hardware_profile.arch
+        ):
+            try:
+                return require_installed_geniex(device=str(installed["launch"]["device"])).path
+            except LlamaRuntimeError:
+                return None
+    return None
+
+
+def _verify_geniex_entry(entry: ModelEntry) -> dict[str, Any]:
+    stored = stored_model(entry)
+    file_name = Path(str(entry.source["file"])).name
+    missing = [] if stored else [file_name]
+    return {
+        "family": entry.family,
+        "model": entry.name,
+        "store": "geniex",
+        "local_path": str(stored) if stored else None,
+        "present": [file_name] if stored else [],
+        "missing": missing,
+        "ready": not missing,
+        "degraded_reason": _missing_artifact_reason(entry, missing),
+    }
+
+
+def _ensure_geniex_entry(entry: ModelEntry, binary: Path, dry_run: bool) -> dict[str, Any]:
+    """Have GenieX pull the catalog's model when its store lacks it; other stored models are untouched."""
+    acquired: list[str] = []
+    if stored_model(entry) is None:
+        acquired = [Path(str(entry.source["file"])).name]
+        if not dry_run:
+            name = str(served_name(entry))
+            # Stdout carries this script's JSON result, so GenieX reports progress on stderr.
+            result = subprocess.run(
+                [str(binary), "--skip-update", "pull", name, "--model-hub", "hf", "--model-type", "llm"],
+                check=False,
+                stdin=subprocess.DEVNULL,
+                stdout=sys.stderr,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(f"geniex pull {name} exited with {result.returncode}")
+    verify = _verify_geniex_entry(entry)
+    return {**verify, "dry_run": dry_run, "acquired": acquired, "ready": dry_run or verify["ready"]}
+
+
 def _verify_family(
     family: str,
     model_name: str | None = None,
@@ -919,6 +981,8 @@ def _verify_family(
     results = [
         _skipped_entry(entry, reason)
         if (reason := _unsupported_host_reason(entry, hardware_profile)) is not None
+        else _verify_geniex_entry(entry)
+        if _geniex_binary(entry, hardware_profile) is not None
         else _verify_entry(entry)
         for entry in entries
     ]
@@ -1111,6 +1175,8 @@ def _ensure_family(
     results = [
         _skipped_entry(entry, reason)
         if (reason := _unsupported_host_reason(entry, hardware_profile)) is not None
+        else _ensure_geniex_entry(entry, geniex, dry_run)
+        if (geniex := _geniex_binary(entry, hardware_profile)) is not None
         else _ensure_entry(entry, dry_run)
         for entry in entries
     ]

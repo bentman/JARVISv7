@@ -782,7 +782,7 @@ def _geniex_reply(monkeypatch, *deltas, prompt_tokens=20):
 
     llm = GenieXLLM(
         base_url="http://127.0.0.1:8080",
-        model="local/jarvis-model-a",
+        model="org/model-GGUF:Q4_K_M",
         generation_defaults={
             "repeat_penalty": 1.1,
             "stop": ["User:"],
