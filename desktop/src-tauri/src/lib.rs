@@ -767,7 +767,7 @@ fn get_extension_runs(state: State<'_, DesktopState>) -> Result<String, String> 
 #[tauri::command]
 async fn invoke_extension(extension_id: String, capability_id: String, action_arguments: Value, state: State<'_, DesktopState>) -> Result<String, String> {
     // Operator invocation now executes the capability synchronously on the backend
-    // instead of just parking it (ADR 0005) - a long-running tool call or one that waits
+    // instead of just parking it - a long-running tool call or one that waits
     // on elicitation can hold this call open for as long as the operator takes to
     // answer. A plain synchronous command would block Tauri's shared blocking thread
     // pool for that whole duration, starving other commands (polling extension runs,

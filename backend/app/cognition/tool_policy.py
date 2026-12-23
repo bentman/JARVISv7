@@ -8,7 +8,7 @@ from typing import Any
 from backend.app.cognition.prompt_envelope import PromptEnvelope, PromptSegment
 from backend.app.runtimes.llm.base import LLMBase, ToolDefinition
 
-# One tool call per turn. A second round is an agent loop, which ADR 0007 owns.
+# One tool call per turn. A second round is an agent loop, which agents own.
 MAX_TURN_TOOL_CALLS = 1
 
 _GROUNDING_INSTRUCTION = (

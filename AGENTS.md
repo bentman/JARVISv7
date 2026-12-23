@@ -11,9 +11,9 @@ Use repository truth in this order:
 1. Current user/developer instruction
 2. Nearest scoped `AGENTS.md`
 3. This root `AGENTS.md`
-4. `ProjectVision.md`
-5. Accepted ADRs in `docs/adr/`
-6. `repo_tree.md`
+4. `docs/ProjectVision.md`
+5. `docs/architecture.md`
+6. `docs/repo_tree.md`
 
 Do not infer completion from intent docs. Record completed work only after validation evidence exists. If docs and behavior conflict, report it and propose the smallest correction.
 
@@ -106,22 +106,10 @@ If answers are not concrete, do not add the test. When scope exposes obsolete or
 - Honor `.agentignore` as a contract for files agents should not read, index, embed, or transmit unless explicit task instructions and repo policy permit it.
 - Do not commit generated artifacts unless the task requires it. Ensure `.gitignore` covers new generated output.
 - Model artifacts live in `models/`; runtime sidecars live in `runtimes/`; package/dependency metadata lives in `pyproject.toml`.
-- Source code and tests describe the system as it exists. Development narration does not belong in durable source artifacts; durable ADRs hold architecture decisions and rationale.
-- ADR rules:
-  - One ADR owns one architecture decision.
-  - An ADR must be independently closeable: it reaches `Implemented` on its own evidence. If one part can be finished while another cannot, they are two ADRs.
-  - Infrastructure consumed by two or more ADRs is owned by its own ADR, not by its first consumer.
-  - Cross-reference another ADR only for ownership boundaries, required dependencies, supersession, or implementation/validation evidence. Use the ADR ID plus the shortest needed boundary statement; do not restate the other ADR's work.
-  - `Related:` lists ADRs directly named for ownership, dependency, supersession, or evidence; do not list merely adjacent topics.
-  - `Accepted` means chosen but not fully implemented or validated.
-  - `Implemented` means code matches the decision and evidence exists.
-  - Backend and contract evidence closes an ADR. Native operator validation is ADR 0008's closeout obligation and is not carried as follow-up in other ADRs.
-  - `Confirmation` cites durable evidence targets: implementation files, test files, and validator command classes. Perishable run output - pass/skip counts, timings, `reports/validation/*` filenames, per-test narrative - belongs in `reports/validation/`, not in an ADR. Follow `docs/adr/0000-adr-template.md`.
-  - `Follow-up` is only unfinished work required to complete that ADR.
-  - If follow-up changes the decision, create or supersede an ADR.
-  - Keep UI/layout redesign ADRs separate from behavior-defect fixes unless the defect is caused by the redesign.
-  - ADRs must be standalone repo-internal records; cite only repository files, code paths, validation evidence, and ADR IDs.
-- When a change materially implements, removes, or changes behavior described by an accepted ADR, update the affected ADR `Status`, `Implementation`, `Confirmation`, and `Follow-up` sections in the same change.
+- Source code and tests describe the system as it exists. Development narration does not belong in durable source artifacts.
+- `docs/architecture.md` holds the architecture rules code cannot show. If you change one of those rules, update it in the same change; otherwise leave it alone. Rationale and history belong in commit messages.
+- `TODO.md` holds known unfinished work. Add gaps you find but do not fix; delete an entry in the change that finishes it.
+- Do not create decision records, status logs, or per-change documents.
 - Default to no comment. Keep a comment only when it explains a non-obvious invariant, constraint, workaround, or public contract.
 - Source artifacts contain no conversation/session residue, authoring-agent reports or references, phase notes, temporary planning references, or self-justifying completed-work narration.
 - Use positive scope boundaries: say what owns behavior, not what a module "is not."

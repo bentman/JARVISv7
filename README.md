@@ -43,8 +43,9 @@ Fresh-clone setup lives in the platform quick-start guides below. They are the r
 
 Useful entry points:
 
-* [ProjectVision.md](ProjectVision.md) — where the project is going
-* [docs/adr/](docs/adr/) — accepted architecture decisions and forward implementation guidance
+* [docs/ProjectVision.md](docs/ProjectVision.md) — where the project is going
+* [docs/architecture.md](docs/architecture.md) — the architecture rules and why they hold
+* [TODO.md](TODO.md) — known unfinished work
 * [AGENTS.md](AGENTS.md) — repository rules for assisted work
 * [docs/QuickStart-windows.md](docs/QuickStart-windows.md) — Windows setup and repo-run desktop launch
 * [docs/QuickStart-linux.md](docs/QuickStart-linux.md) — Linux and WSL setup — usable, documented, and still earning its confidence
@@ -71,8 +72,8 @@ The intended progression is simple, even when the engineering is not:
 
 That sounds less glamorous than “AI assistant,” but it is far more useful when something breaks at 11:47 PM and the system has the courtesy to say why.  
 
-- [ProjectVision.md](ProjectVision.md) contains the destination.  
-- [docs/adr/](docs/adr/) contains accepted architecture decisions and implementation guidance.  
+- [docs/ProjectVision.md](docs/ProjectVision.md) contains the destination.  
+- [docs/architecture.md](docs/architecture.md) contains the rules that keep the build pointed at it.  
 
 > The goal is natural interaction without pretending the engineering underneath is simple.  
 
@@ -225,7 +226,7 @@ This is a meaningful foundation, not the final form. Better retrieval, preferenc
 
 ## ⚠️ Follow Up
 
-The main unanswered question is no longer what JARVIS should be. The answer is in [ProjectVision.md](ProjectVision.md): a local, voice-first, desktop-resident assistant that grows from a truthful runtime foundation into useful memory, governed action, reusable capability, and eventually opt-in agent behavior.
+The main unanswered question is no longer what JARVIS should be. The answer is in [docs/ProjectVision.md](docs/ProjectVision.md): a local, voice-first, desktop-resident assistant that grows from a truthful runtime foundation into useful memory, governed action, reusable capability, and eventually opt-in agent behavior.
 
 The actual gaps are less theatrical and more useful:
 
@@ -266,7 +267,7 @@ The normal assistant must remain useful without any of them. Extensions should a
 
 ## 🔁 What Changed From v6
 
-v6 showed that the voice-first assistant vision was achievable. It also showed that architecture without strong boundaries can become ambitious in the least helpful ways. v7 keeps the vision and adds discipline: acceptance criteria, ADRs, validation harnesses, explicit degraded states, hardware-aware provisioning, traceability, and less tolerance for “probably fine.”
+v6 showed that the voice-first assistant vision was achievable. It also showed that architecture without strong boundaries can become ambitious in the least helpful ways. v7 keeps the vision and adds discipline: acceptance criteria, written architecture rules, validation harnesses, explicit degraded states, hardware-aware provisioning, traceability, and less tolerance for “probably fine.”
 
 As a result, JARVISv7 places much greater emphasis on:
 

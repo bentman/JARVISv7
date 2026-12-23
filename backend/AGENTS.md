@@ -83,6 +83,6 @@ Common backend validation commands:
 - `backend/.venv/Scripts/python scripts/validate_backend.py integration`
 - `backend/.venv/Scripts/python scripts/validate_backend.py regression`
 
-For live runtime changes, use `runtime --families ... --devices ...` or the focused live test path required by the slice.
+For live runtime changes, use `runtime --families ... --devices ...` or the focused live test path required by the change.
 
 Always report host class with backend validation evidence.

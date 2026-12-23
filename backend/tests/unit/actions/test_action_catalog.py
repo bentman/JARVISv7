@@ -6,7 +6,7 @@ from backend.app.actions.catalog import (
     build_descriptors,
 )
 
-# ADR 0005: authorization is derived from effect class by default. These are the only
+# Authorization is derived from effect class by default. These are the only
 # capabilities where the effect class alone cannot express why approval is still required.
 _JUSTIFIED_APPROVAL_OVERRIDES = {SEARCH_PRIVATE_WEB}
 

@@ -21,7 +21,7 @@ credential reference and must not appear in definitions.
 
 Supported definition directories are `acp`, `mcp`, `hooks`, `plugins`, and
 `tools`. Definitions never grant authority by themselves; executable effects
-require ADR 0005 capability registration, process boundaries, authorization,
+require capability registration, process boundaries, authorization,
 approval where required, cancellation, and evidence.
 
 Tool definitions use a fixed `command` list plus a mandatory `process` mapping;

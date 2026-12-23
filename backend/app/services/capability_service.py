@@ -265,7 +265,7 @@ class CapabilityService:
         """Run a proposal a conversation turn already authorized.
 
         The turn engine owns proposal identity, conversational approval, and turn-artifact
-        evidence; this re-runs the ADR 0005 ladder against current state and executes through
+        evidence; this re-runs the approval ladder against current state and executes through
         the same path the operator API uses. A turn must still answer even when the
         capability has gone away, so state changes return a failure record rather than raising.
         """
@@ -373,7 +373,7 @@ class CapabilityService:
 
         Mirrors `propose()` exactly except the `AuthorizationContext` carries
         `operator_approved=True`: a clear, specific operator request is its own
-        authorization (see this ADR's Decision Outcome), so a `requires_approval`
+        authorization, so a `requires_approval`
         capability the operator invoked directly - through a dedicated Invoke path, not
         the generic propose/park surface - executes immediately instead of parking for a
         second decision on a request the operator already made. A capability that is

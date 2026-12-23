@@ -113,6 +113,9 @@ dist-ssr/
 .DS_Store
 Thumbs.db
 
+# assistant plan-mode output
+/plans/
+
 
 # ------------------------------------------------------------
 # Runtime data artifacts (local-first architecture)
@@ -120,7 +123,7 @@ Thumbs.db
 # base gate: block everything under /data/
 /data/*
 
-# re-include tree roots documented in repo_tree.md
+# re-include the runtime data roots
 # (directories must be re-included before their contents)
 !/data/actions/
 !/data/agents/
@@ -131,11 +134,11 @@ Thumbs.db
 !/data/tool_sandbox/
 !/data/turns/
 
-# data/actions (governed action evidence log; ADR 0005)
+# data/actions (governed action evidence log)
 /data/actions/*
 !/data/actions/.gitkeep
 
-# data/extensions (operator- and third-party-authored extensions; ADR 0006)
+# data/extensions (operator- and third-party-authored extensions)
 /data/extensions/*
 !/data/extensions/skills/
 /data/extensions/skills/*
