@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import httpx
 import pytest
 from backend.app.core.capabilities import CapabilityFlags, HardwareProfile
 from backend.app.core.settings import Settings
@@ -404,3 +405,32 @@ def test_wait_for_llama_cpp_ready_reports_health_and_models_phase_durations(monk
         "health_readiness": pytest.approx(4.0),
         "models_readiness": pytest.approx(6.0),
     }
+
+
+@pytest.mark.parametrize(
+    ("statuses", "expected", "reason"),
+    [
+        ([{"value": "loading"}, {"value": "loaded"}], 16384, "model loaded"),
+        ([{"value": "loading"}, {"value": "unloaded", "failed": True, "exit_code": 1}], None, "failed to load"),
+    ],
+)
+def test_installed_model_load_reports_the_context_really_served(
+    monkeypatch, statuses: list[dict[str, object]], expected: int | None, reason: str
+) -> None:
+    remaining = iter(statuses)
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/models":
+            return httpx.Response(200, json={"data": [{"id": "model-a", "status": next(remaining)}]})
+        if request.url.path == "/props":
+            assert request.url.params["model"] == "model-a"
+            return httpx.Response(200, json={"default_generation_settings": {"n_ctx": 16384}})
+        return httpx.Response(200, json={"success": True})
+
+    client = httpx.Client(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(local_llm_startup.httpx, "Client", lambda **_kwargs: client)
+
+    context, message = local_llm_startup.load_installed_model("http://127.0.0.1:8080", "model-a")
+
+    assert context == expected
+    assert reason in message

@@ -120,6 +120,15 @@ LLAMA_CPP_CONTEXT_SIZE=32768
 
 Both `http://127.0.0.1:8888` and `http://127.0.0.1:8888/v1` are accepted. Ollama turns use `/api/chat`; `OLLAMA_KEEP_ALIVE` defaults to `5m`.
 
+### Installed llama.cpp on Windows x64
+
+JARVIS uses the `llama` command installed from https://llama.app when it runs and, for the NVIDIA profile, lists a `CUDA` device. Otherwise it uses `runtimes/llama.cpp`. The `llm` family's `selected_reason` in `/readiness` names the build in use or the reason the installed one was skipped.
+
+- **Context:** the NVIDIA profile targets 32,768 tokens with Q8 context memory. JARVIS lowers the context when the GPU has less free memory, and uses the size the server reports.
+- **Version:** JARVIS never pins one. To accept a single build, set `LLAMA_CPP_VERSION` in `.env` to a build (`b13499`) or commit (`g79513e8fb`). If another build is installed, the reason includes the command that installs the requested one. `b13499` is the last build checked with JARVIS.
+- **Update:** run `llama update`.
+- **Go back to the bundled runtime:** set `LLAMA_CPP_BINARY_PATH=runtimes/llama.cpp/windows-amd64-cuda/llama-server.exe`.
+
 ## Model Acquisition
 
 `scripts/ensure_models.py` manages `stt`, `tts`, `wake`, and `llm` model families.

@@ -1,0 +1,118 @@
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+_PROBE_TIMEOUT_SECONDS = 15.0
+_BUILD = re.compile(r"build (\d+), commit ([0-9a-f]+)")
+_FITTED = re.compile(r"-c (\d+) -ngl (-?\d+)")
+
+
+class LlamaRuntimeError(RuntimeError):
+    """Raised when the llama command cannot be used, with a reason the operator can act on."""
+
+
+@dataclass(frozen=True, slots=True)
+class InstalledLlama:
+    path: Path
+    build: str
+    commit: str
+    devices: str
+
+
+def find_installed_llama() -> Path | None:
+    """Locate the operator's `llama` command, including the installer's folder when PATH omits it."""
+    found = shutil.which("llama")
+    if found:
+        return Path(found)
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    if local_app_data:
+        candidate = Path(local_app_data) / "Microsoft" / "WindowsApps" / "llama.exe"
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def require_installed_llama(
+    path: Path | None = None,
+    *,
+    device: str | None = None,
+    version: str | None = None,
+) -> InstalledLlama:
+    """Prove the installed command runs, sees the device, and matches a requested version."""
+    selected = path or find_installed_llama()
+    if selected is None or not selected.is_file():
+        raise LlamaRuntimeError(f"llama.cpp is not installed; run: {install_command(version)}")
+    stat = selected.stat()
+    installed = _probe(selected, stat.st_mtime_ns, stat.st_size)
+    if version and not _matches_version(installed, version):
+        raise LlamaRuntimeError(
+            f"installed llama.cpp is b{installed.build} but LLAMA_CPP_VERSION is {version}; "
+            f"run: {install_command(version)}"
+        )
+    if device and not re.search(rf"^\s*{re.escape(device)}\d+:", installed.devices, re.MULTILINE):
+        raise LlamaRuntimeError(f"installed llama.cpp b{installed.build} reports no {device} device")
+    return installed
+
+
+def install_command(version: str | None = None) -> str:
+    pin = f"$env:LLAMA_VERSION='{version}'; " if version else ""
+    return f"{pin}irm https://llama.app/install.ps1 | iex"
+
+
+def fitted_context(binary: Path, model: Path, options: list[str]) -> int | None:
+    """Largest context that keeps the whole model on the GPU now, or None when it does not fit."""
+    try:
+        output = _run(binary, "fit-params", "--model", str(model), *options)
+    except LlamaRuntimeError:
+        return None
+    match = _FITTED.search(output)
+    if match is None or match.group(2) != "-1":
+        return None
+    return int(match.group(1))
+
+
+@lru_cache(maxsize=4)
+def _probe(path: Path, _modified_ns: int, _size: int) -> InstalledLlama:
+    match = _BUILD.search(_run(path, "version"))
+    if match is None:
+        raise LlamaRuntimeError(f"{path} did not report a llama.cpp build")
+    return InstalledLlama(
+        path=path,
+        build=match.group(1),
+        commit=match.group(2),
+        devices=_run(path, "serve", "--list-devices"),
+    )
+
+
+def _matches_version(installed: InstalledLlama, version: str) -> bool:
+    requested = version.strip().lower()
+    if requested.startswith("g"):
+        commit = requested[1:]
+        return bool(commit) and (installed.commit.startswith(commit) or commit.startswith(installed.commit))
+    return requested.removeprefix("b") == installed.build
+
+
+def _run(binary: Path, *arguments: str) -> str:
+    try:
+        result = subprocess.run(
+            [str(binary), *arguments],
+            check=False,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=_PROBE_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise LlamaRuntimeError(f"{binary} {arguments[0]} failed: {exc}") from exc
+    if result.returncode != 0:
+        raise LlamaRuntimeError(f"{binary} {arguments[0]} exited with {result.returncode}")
+    return result.stdout

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from backend.app.core.capabilities import CapabilityFlags, HardwareProfile
 from backend.app.core.settings import Settings
+from backend.app.hardware import llama_runtime
 from backend.app.hardware.preflight import PreflightResult
 from backend.app.models.catalog import ModelCatalogError, ModelEntry
 from backend.app.models.llm_profiles import resolve_llm_serve_profile
@@ -597,3 +599,64 @@ def test_resolve_rejects_routes_not_declared_in_catalog(tmp_path: Path) -> None:
             settings=_settings(),
             entry=_entry(tmp_path),
         )
+
+
+@pytest.mark.parametrize(
+    ("devices", "version", "binary_override", "installed", "reason"),
+    [
+        ("  CUDA0: GPU (1 MiB)", None, None, True, "installed llama.cpp b13499"),
+        ("  CUDA0: GPU (1 MiB)", "b13499", None, True, "installed llama.cpp b13499"),
+        ("  CUDA0: GPU (1 MiB)", "g79513e8fb", None, True, "installed llama.cpp b13499"),
+        ("  CUDA0: GPU (1 MiB)", "b9999", None, False, "LLAMA_CPP_VERSION is b9999"),
+        ("  Vulkan0: GPU (1 MiB)", None, None, False, "reports no CUDA device"),
+        ("  CUDA0: GPU (1 MiB)", None, "bin/amd64-cuda/llama-server.exe", False, "gpu.cuda serve profile"),
+    ],
+)
+def test_installed_llama_is_used_only_when_device_and_requested_version_match(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    devices: str,
+    version: str | None,
+    binary_override: str | None,
+    installed: bool,
+    reason: str,
+) -> None:
+    entry = _entry(tmp_path)
+    entry.local_path.parent.mkdir(parents=True)
+    entry.local_path.write_bytes(b"gguf")
+    profile = entry.config["serve_profiles"]["hardware_profiles"]["windows_amd64_gpu_nvidia_cuda"]
+    profile["installed_runtime"] = {"launch": {"ctx_size": 32768}}
+    bundled = tmp_path / "bin" / "amd64-cuda" / "llama-server.exe"
+    if not installed:
+        bundled.parent.mkdir(parents=True)
+        bundled.write_bytes(b"exe")
+    command = tmp_path / "llama.exe"
+    command.write_bytes(b"exe")
+    monkeypatch.setattr(llama_runtime, "find_installed_llama", lambda: command)
+    monkeypatch.setattr(
+        llama_runtime,
+        "_run",
+        lambda _path, name, *_args: devices if name == "serve" else "version: 1.2 (build 13499, commit 79513e8fb)",
+    )
+
+    resolution = resolve_llm_serve_profile(
+        "research",
+        HardwareProfile(
+            os_name="windows", arch="amd64", gpu_available=True, gpu_vendor="nvidia", cuda_available=True
+        ),
+        _preflight(),
+        settings=replace(
+            _settings(),
+            llama_cpp_version=version,
+            llama_cpp_binary_path=str(tmp_path / binary_override) if binary_override else None,
+        ),
+        flags=CapabilityFlags(supports_cuda_llm=True),
+        entry=entry,
+    )
+
+    assert resolution.serve_profile_id == "windows_amd64_gpu_nvidia_cuda"
+    assert resolution.degraded_reason is None
+    assert resolution.installed_runtime is installed
+    assert resolution.binary_path == (command if installed else bundled)
+    assert resolution.launch["ctx_size"] == (32768 if installed else 8192)
+    assert reason in resolution.selected_reason

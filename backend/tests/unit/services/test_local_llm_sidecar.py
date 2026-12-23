@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import subprocess
+import sys
+from dataclasses import replace
 from pathlib import Path
 
+import psutil
 import pytest
 from backend.app.models.llm_profiles import LLMServeProfileResolution
 from backend.app.services import local_llm_sidecar
@@ -944,3 +947,106 @@ def test_endpoint_adoption_fails_when_model_mismatches(
     assert status.running is True
     assert status.pid == 999
     assert len(calls) == 1
+
+
+def _installed_resolution(tmp_path: Path) -> LLMServeProfileResolution:
+    return replace(
+        _resolution(
+            tmp_path,
+            profile_id="windows_amd64_gpu_nvidia_cuda",
+            accelerator="gpu.cuda",
+            launch={"ctx_size": 32768, "gpu_layers": "all", "cache_type_k": "q8_0"},
+        ),
+        installed_runtime=True,
+    )
+
+
+@pytest.mark.parametrize(
+    ("fitted", "expected", "absent"),
+    [
+        (40960, ["ctx-size = 32768", "gpu-layers = all"], []),
+        (16384, ["ctx-size = 16384", "gpu-layers = all"], []),
+        (None, [], ["ctx-size", "gpu-layers"]),
+    ],
+)
+def test_installed_runtime_serves_a_fitted_preset_without_touching_other_llama_processes(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    fitted: int | None,
+    expected: list[str],
+    absent: list[str],
+) -> None:
+    preset = tmp_path / "preset.ini"
+    process = _FakeProcess()
+    reaped: list[object] = []
+    calls: list[list[str]] = []
+    monkeypatch.setattr(local_llm_sidecar, "_endpoint_listener_available", lambda _url: False)
+    monkeypatch.setattr(local_llm_sidecar, "_preset_path", lambda _url: preset)
+    fit_options: list[list[str]] = []
+    monkeypatch.setattr(
+        local_llm_sidecar,
+        "fitted_context",
+        lambda _binary, _model, options: fit_options.append(options) or fitted,  # type: ignore[func-returns-value]
+    )
+    service = LocalLLMSidecarService(
+        process_factory=lambda argv: calls.append(argv) or process,  # type: ignore[func-returns-value]
+        process_reaper=lambda *args: reaped.append(args),
+        orphan_reaper=lambda *args: reaped.append(args),
+        port_reaper=lambda *args: reaped.append(args),
+    )
+
+    started = service.start(_installed_resolution(tmp_path))
+    stopped = service.stop()
+
+    assert started.running is True
+    assert fit_options == [["--cache-type-k", "q8_0"]]
+    assert calls[0][1] == "serve"
+    assert calls[0][calls[0].index("--models-preset") + 1] == str(preset)
+    assert "--model" not in calls[0]
+    lines = preset.read_text(encoding="utf-8").splitlines()
+    assert "[assistant-small-q4]" in lines
+    for line in [*expected, "cache-type-k = q8_0", "cache-ram = 0", "parallel = 1", "cont-batching = false"]:
+        assert line in lines
+    assert not [line for line in lines if line.startswith(tuple(absent))] or not absent
+    assert process.terminated is True
+    assert reaped == []
+    assert stopped.running is False
+
+
+def test_installed_runtime_reports_an_endpoint_held_by_another_program(tmp_path: Path) -> None:
+    calls: list[list[str]] = []
+    service = LocalLLMSidecarService(
+        process_factory=lambda argv: calls.append(argv) or _FakeProcess()  # type: ignore[func-returns-value]
+    )
+
+    status = service.start(_installed_resolution(tmp_path))
+
+    assert status.running is False
+    assert (status.degraded_reason or "").startswith("Degraded-endpoint-in-use")
+    assert calls == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires Windows job objects")
+def test_owned_server_stops_with_a_killed_backend() -> None:
+    backend = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import sys, time\n"
+            "from backend.app.services.local_llm_sidecar import _OwnedServerProcess\n"
+            "child = _OwnedServerProcess([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+            "print(child.pid, flush=True)\n"
+            "time.sleep(60)\n",
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert backend.stdout is not None
+        server = psutil.Process(int(backend.stdout.readline()))
+        backend.kill()
+        server.wait(timeout=10)
+        assert not server.is_running()
+    finally:
+        backend.kill()
+        backend.wait(timeout=10)

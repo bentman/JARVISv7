@@ -5,10 +5,20 @@ Known unfinished work. Delete an entry in the change that finishes it.
 ## Voice
 
 - No setting forces speech onto the CPU. If cuDNN becomes available on `PATH`, readiness selects CUDA for speech and takes VRAM from the LLM.
-- Speech speed against VRAM is open for the backend revisit. Measured on an i9-12900K with an RTX 3060 12 GB: Whisper-small takes 1.3-1.5 s per clip on CPU and 0.09-0.16 s on CUDA with identical transcripts, but holds 2.5-3.3 GB of VRAM; Kokoro holds about 0.65 GB.
-- If CUDA speech is reopened: the cuDNN folder must be on `PATH` (adding a DLL directory is not enough), and the CPU and GPU `onnxruntime` wheels share one folder, so whichever installs last wins.
+- Speed up CPU speech first: 12 threads instead of the default cut transcription from 1.37 s to 0.88 s in a quick test, and speaking the first sentence while the rest is generated would start a typical reply about 0.8 s sooner.
 - Turns do not record time to first audio, memory retrieval, prompt assembly, hooks, or audio saving, and there is no repeatable voice latency benchmark.
 - With the quieter speech gate (0.012, continuing at 80%), 1 of 15 noise-only recordings started a capture and 3 of 15 replayed clips never ended. Tune against real microphone use.
+
+## Local LLM runtime
+
+- Linux, WSL, and Windows ARM64 still use `runtimes/llama.cpp`. Move them to the installed `llama` (GenieX on Snapdragon) after testing on real hardware.
+- Windows x64 keeps the bundled runtime as its fallback. Once the installed one is proven, delete the bundled download, its catalog entries, and its process cleanup.
+- Setup neither installs `llama` nor checks for it; QuickStart lists it as a manual step.
+- Show whether each model fits this machine, then compare Qwen3.5-9B with the current model on real turns.
+
+## Startup
+
+- Without Redis, the first turn after startup waits about 25 s: `memory/retrieval.py` retries the connection repeatedly through `CacheManager.is_available`, and `/readiness` waits about 10 s in `_probe_redis`.
 
 ## MCP connections (`backend/app/extensions/mcp.py`)
 
@@ -43,3 +53,11 @@ Checked against the 2026-07-28 specification.
 - Decide what removing a plugin does to its child definitions, stored state, and credentials.
 - Decide whether remote plugin sources and install scripts are in scope.
 - Then build the operator workflows for both.
+
+## Lowest priority: speech on the GPU
+
+Minimal gain for the added overhead. Measured on an RTX 3060 12 GB with the selected LLM loaded:
+
+- All speech on the GPU starts a reply in 1.5-2.4 s instead of 4.2 s, but takes about 3.6 GB more VRAM. The gain shrinks to the 2.4 s end once other apps use 1.7 GB, and it leaves no room for a larger LLM context.
+- Speech output alone gives 2.4 s for about 1.1 GB, so it is the only part worth trying if CPU speech is still too slow.
+- Upkeep: cuDNN must be on `PATH` (adding a DLL directory is not enough), and the CPU and GPU `onnxruntime` wheels share one folder, so whichever installs last wins.

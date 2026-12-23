@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 import shutil
-import time
+from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,6 +18,7 @@ from backend.app.models.llm_profiles import resolve_llm_serve_profile
 from backend.app.models.llm_selection import select_llm_model
 from backend.app.runtimes.llm.local_runtime import LlamaCppLLM
 from backend.app.services.local_llm_sidecar import LocalLLMSidecarService
+from backend.app.services.local_llm_startup import load_installed_model, wait_for_llama_cpp_ready
 
 
 def _load_profiler():
@@ -161,26 +162,6 @@ def preflight_fixture():
     return run_preflight(profile, installed_extras)
 
 
-def _wait_for_llama_cpp_ready(base_url: str, *, timeout_seconds: float = 45.0) -> tuple[bool, str]:
-    deadline = time.monotonic() + timeout_seconds
-    last_reason = "not probed"
-    url = base_url.rstrip("/")
-    while time.monotonic() < deadline:
-        try:
-            health = httpx.get(f"{url}/health", timeout=2.0)
-            health.raise_for_status()
-            models = httpx.get(f"{url}/v1/models", timeout=2.0)
-            models.raise_for_status()
-            payload = models.json()
-            if isinstance(payload, dict) and isinstance(payload.get("data"), list):
-                return True, "health and /v1/models reachable"
-            last_reason = "/v1/models returned invalid payload"
-        except Exception as exc:
-            last_reason = str(exc)
-        time.sleep(0.25)
-    return False, last_reason
-
-
 def _processes_for_binary(binary_path) -> list[psutil.Process]:
     try:
         selected = binary_path.resolve()
@@ -232,23 +213,12 @@ def live_llama_cpp_sidecar(profiler_fixture, preflight_fixture):
         flags=profiler_fixture.flags,
         model_name=selection.model_id,
     )
-    resolution = type(resolution)(
-        model_id=resolution.model_id,
-        route=resolution.route,
-        serve_profile_id=resolution.serve_profile_id,
-        local_model_path=resolution.local_model_path,
-        binary_path=resolution.binary_path,
-        base_url=resolution.base_url,
-        accelerator=resolution.accelerator,
-        launch=resolution.launch,
-        generation_defaults=resolution.generation_defaults,
-        selected_reason=resolution.selected_reason,
+    resolution = replace(
+        resolution,
         model_mode=selection.mode,
         model_policy=selection.policy,
         model_role=selection.role,
         model_selection_reason=selection.reason,
-        degraded_reasons=resolution.degraded_reasons,
-        degraded_candidates=resolution.degraded_candidates,
     )
     if resolution.degraded_reason:
         pytest.skip(f"requires selected local llama.cpp artifacts: {resolution.degraded_reason}")
@@ -259,7 +229,10 @@ def live_llama_cpp_sidecar(profiler_fixture, preflight_fixture):
         reason = status.degraded_reason or status.last_error or "sidecar did not start"
         pytest.fail(f"llama.cpp sidecar failed to start: {reason}")
 
-    ready, reason = _wait_for_llama_cpp_ready(resolution.base_url)
+    ready, reason = wait_for_llama_cpp_ready(resolution.base_url)
+    if ready and resolution.installed_runtime:
+        served_context, reason = load_installed_model(resolution.base_url, resolution.model_id)
+        ready = served_context is not None
     if not ready:
         service.stop()
         pytest.fail(f"llama.cpp sidecar failed readiness polling: {reason}")
@@ -268,7 +241,7 @@ def live_llama_cpp_sidecar(profiler_fixture, preflight_fixture):
         yield SimpleNamespace(resolution=resolution, selection=selection, service=service)
     finally:
         service.stop()
-        leftovers = _processes_for_binary(resolution.binary_path)
+        leftovers = [] if resolution.installed_runtime else _processes_for_binary(resolution.binary_path)
         if leftovers:
             _kill_processes(leftovers)
             pytest.fail(f"llama.cpp sidecar cleanup left running processes: {[process.pid for process in leftovers]}")

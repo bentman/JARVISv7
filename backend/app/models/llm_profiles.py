@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-from urllib.parse import urlsplit, urlunsplit
-
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from backend.app.core.capabilities import CapabilityFlags, HardwareProfile
 from backend.app.core.paths import REPO_ROOT
 from backend.app.core.settings import Settings, load_settings
+from backend.app.hardware.llama_runtime import LlamaRuntimeError, require_installed_llama
 from backend.app.hardware.preflight import PreflightResult
 from backend.app.models.catalog import ModelCatalogError, ModelEntry, get_model_entry
 
@@ -18,6 +18,14 @@ class ServeProfileCandidate:
     profile_id: str
     accelerator: str
     reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class _ServeRuntime:
+    binary_path: Path
+    launch: dict[str, Any]
+    installed: bool = False
+    note: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +40,7 @@ class LLMServeProfileResolution:
     launch: dict[str, Any]
     generation_defaults: dict[str, Any]
     selected_reason: str
+    installed_runtime: bool = False
     model_mode: str | None = None
     model_policy: str | None = None
     model_role: str | None = None
@@ -81,11 +90,10 @@ def resolve_llm_serve_profile(
         preflight,
         flags,
         local_model_path,
+        resolved_settings,
     )
-    binary_path = _settings_path_override(
-        resolved_settings.llama_cpp_binary_path,
-        _profile_path(selected_profile, "binary_path", selected_entry.name, selected_profile_id),
-    )
+    runtime = _serve_runtime(selected_profile, selected_profile_id, selected_entry.name, resolved_settings)
+    binary_path = runtime.binary_path
     base_url = _base_url(selected_profile, resolved_settings)
     accelerator = str(selected_profile.get("accelerator", "cpu"))
     degraded_reasons = _selected_degraded_reasons(local_model_path, binary_path)
@@ -98,9 +106,10 @@ def resolve_llm_serve_profile(
         binary_path=binary_path,
         base_url=base_url,
         accelerator=accelerator,
-        launch=dict(selected_profile.get("launch", {})),
+        launch=runtime.launch,
         generation_defaults=dict(config.get("generation_defaults", {})),
-        selected_reason=_selected_reason(selected_profile_id, accelerator),
+        selected_reason=_selected_reason(selected_profile_id, accelerator) + runtime.note,
+        installed_runtime=runtime.installed,
         degraded_reasons=degraded_reasons,
         degraded_candidates=degraded_candidates,
     )
@@ -133,6 +142,7 @@ def _select_current_host_profile(
     preflight: PreflightResult,
     flags: CapabilityFlags | None,
     local_model_path: Path,
+    settings: Settings,
 ) -> tuple[str, dict[str, Any], list[ServeProfileCandidate]]:
     selected_profile_id = cpu_profile_id
     selected_profile = cpu_serve_profile
@@ -157,6 +167,7 @@ def _select_current_host_profile(
             preflight,
             flags,
             local_model_path,
+            settings,
         )
         if reason is None and selected_profile_id == cpu_profile_id:
             selected_profile_id = profile_id
@@ -178,6 +189,37 @@ def _selected_reason(profile_id: str, accelerator: str) -> str:
     if accelerator == "cpu":
         return f"selected current-host CPU serve profile {profile_id}"
     return f"selected current-host {accelerator} serve profile {profile_id}"
+
+
+def _serve_runtime(
+    serve_profile: dict[str, Any],
+    profile_id: str,
+    model_name: str,
+    settings: Settings,
+) -> _ServeRuntime:
+    """Prefer the operator's installed llama command where the profile supports it."""
+    launch = dict(serve_profile.get("launch", {}))
+    bundled = _profile_path(serve_profile, "binary_path", model_name, profile_id)
+    override = _settings_path_override(settings.llama_cpp_binary_path, bundled)
+    installed_config = serve_profile.get("installed_runtime")
+    names_installed_command = override.stem.lower() == "llama"
+    overridden = bool((settings.llama_cpp_binary_path or "").strip())
+    if not isinstance(installed_config, dict) or (overridden and not names_installed_command):
+        return _ServeRuntime(override, launch)
+    try:
+        installed = require_installed_llama(
+            override if names_installed_command else None,
+            device="CUDA" if serve_profile.get("accelerator") == "gpu.cuda" else None,
+            version=settings.llama_cpp_version,
+        )
+    except LlamaRuntimeError as exc:
+        return _ServeRuntime(bundled, launch, note=f"; using the bundled runtime: {exc}")
+    return _ServeRuntime(
+        installed.path,
+        {**launch, **installed_config.get("launch", {})},
+        installed=True,
+        note=f" with installed llama.cpp b{installed.build}",
+    )
 
 
 def _settings_path_override(raw_path: str | None, default_path: Path) -> Path:
@@ -242,6 +284,7 @@ def _accelerator_degraded_reason(
     preflight: PreflightResult,
     flags: CapabilityFlags | None,
     local_model_path: Path,
+    settings: Settings,
 ) -> str | None:
     close_reason = candidate.get("close_if_unavailable")
     accelerator = str(candidate.get("accelerator", ""))
@@ -276,7 +319,9 @@ def _accelerator_degraded_reason(
         return str(close_reason or "Degraded-accelerator-unavailable")
 
     binary_path = _profile_path(candidate, "binary_path", "llm", profile_id)
-    if not binary_path.is_file() or binary_path.stat().st_size <= 0:
+    if (not binary_path.is_file() or binary_path.stat().st_size <= 0) and not _serve_runtime(
+        candidate, profile_id, "llm", settings
+    ).installed:
         return "Degraded-no-sidecar-binary"
     if not local_model_path.is_file() or local_model_path.stat().st_size <= 0:
         return "Degraded-no-local-model-artifact"

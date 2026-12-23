@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import httpx
 from backend.app.core.capabilities import CapabilityFlags, HardwareProfile
@@ -102,23 +102,12 @@ def prepare_managed_local_llm(
             runtime=None,
             degraded_reason=str(exc),
         )
-    resolution = LLMServeProfileResolution(
-        model_id=resolution.model_id,
-        route=resolution.route,
-        serve_profile_id=resolution.serve_profile_id,
-        local_model_path=resolution.local_model_path,
-        binary_path=resolution.binary_path,
-        base_url=resolution.base_url,
-        accelerator=resolution.accelerator,
-        launch=resolution.launch,
-        generation_defaults=resolution.generation_defaults,
-        selected_reason=resolution.selected_reason,
+    resolution = replace(
+        resolution,
         model_mode=model_selection.mode,
         model_policy=model_selection.policy,
         model_role=model_selection.role,
         model_selection_reason=model_selection.reason,
-        degraded_reasons=resolution.degraded_reasons,
-        degraded_candidates=resolution.degraded_candidates,
     )
     if resolution.degraded_reason:
         return ManagedLocalLLMStartup(
@@ -128,6 +117,7 @@ def prepare_managed_local_llm(
         )
 
     sidecar: LocalLLMSidecarService | None = None
+    context_size = int(resolution.launch.get("ctx_size", 2048))
     if resolved_settings.effective_llama_cpp_managed:
         sidecar = LocalLLMSidecarService()
         status = sidecar.start(resolution)
@@ -145,6 +135,10 @@ def prepare_managed_local_llm(
             sidecar=sidecar,
             readiness_probe=readiness_probe,
         )
+        if ready and resolution.installed_runtime:
+            served_context, reason = load_installed_model(resolution.base_url, resolution.model_id)
+            ready = served_context is not None
+            context_size = served_context or context_size
         if not ready:
             sidecar.stop()
             return ManagedLocalLLMStartup(
@@ -159,14 +153,19 @@ def prepare_managed_local_llm(
         status = sidecar.restart(resolution)
         if not status.running:
             return status
-        ready, _reason = _probe_startup_readiness(
+        ready, reason = _probe_startup_readiness(
             resolution.base_url,
             90.0,
             sidecar=sidecar,
             readiness_probe=readiness_probe,
         )
+        if ready and resolution.installed_runtime:
+            served_context, reason = load_installed_model(resolution.base_url, resolution.model_id)
+            ready = served_context is not None
+            runtime.context_size = served_context or runtime.context_size
         if not ready:
             sidecar.stop()
+            return replace(sidecar.status(), last_error=f"Degraded-sidecar-unreachable: {reason}")
         return sidecar.status()
 
     runtime = LlamaCppLLM(
@@ -184,7 +183,7 @@ def prepare_managed_local_llm(
         model_policy=resolution.model_policy,
         model_role=resolution.model_role,
         model_selection_reason=resolution.model_selection_reason,
-        context_size=int(resolution.launch.get("ctx_size", 2048)),
+        context_size=context_size,
     )
     return ManagedLocalLLMStartup(
         runtime=runtime,
@@ -258,6 +257,37 @@ def wait_for_llama_cpp_ready(
     else:
         durations["health_readiness"] = _elapsed_ms(health_phase_started_at)
     return False, last_reason
+
+
+def load_installed_model(
+    base_url: str, model_id: str, timeout_seconds: float = 90.0
+) -> tuple[int | None, str]:
+    """Load the model and return the context the server really allocated.
+
+    The router reports healthy before any model is loaded, so its health is not proof.
+    """
+    deadline = time.monotonic() + timeout_seconds
+    origin = server_origin(base_url)
+    reason = "model did not load"
+    with httpx.Client(timeout=10.0) as client:
+        try:
+            client.post(f"{origin}/models/load", json={"model": model_id})
+            while time.monotonic() < deadline:
+                models = client.get(f"{openai_api_base(base_url)}/models")
+                models.raise_for_status()
+                statuses = {item.get("id"): item.get("status") for item in models.json()["data"]}
+                status = statuses.get(model_id) or {}
+                if status.get("failed"):
+                    return None, f"{model_id} failed to load (exit code {status.get('exit_code')})"
+                if status.get("value", "loaded") == "loaded":
+                    props = client.get(f"{origin}/props", params={"model": model_id})
+                    props.raise_for_status()
+                    return int(props.json()["default_generation_settings"]["n_ctx"]), "model loaded"
+                reason = f"{model_id} is still {status['value']}"
+                time.sleep(0.25)
+        except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
+            return None, f"model load check failed: {exc}"
+    return None, reason
 
 
 def _elapsed_ms(started_at: float) -> float:

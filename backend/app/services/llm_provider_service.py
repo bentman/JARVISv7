@@ -118,7 +118,15 @@ def prepare_llm_providers(
         serve_profile_id=getattr(managed_resolution, "serve_profile_id", primary.profile_id),
         accelerator=getattr(managed_resolution, "accelerator", "remote" if primary.cloud_eligible else "external"),
         base_url=primary.endpoint or getattr(managed_resolution, "base_url", None),
-        selected_reason=f"selected provider profile {primary.name}",
+        selected_reason="; ".join(
+            filter(
+                None,
+                (
+                    f"selected provider profile {primary.name}",
+                    getattr(managed_resolution, "selected_reason", None),
+                ),
+            )
+        ),
         degraded_reason=getattr(primary_runtime, "reason", None),
         model_mode=getattr(managed_resolution, "model_mode", None),
         model_policy=getattr(managed_resolution, "model_policy", None),

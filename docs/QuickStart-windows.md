@@ -75,6 +75,16 @@ Install Python dependencies, acquire configured models and runtime artifacts, an
 .\backend\.venv\Scripts\python scripts\bootstrap.py
 ```
 
+On Windows x64, install llama.cpp. With an NVIDIA GPU, install the CUDA Toolkit first so the installer picks the CUDA build:
+
+```powershell
+winget install Nvidia.CUDA
+irm https://llama.app/install.ps1 | iex
+llama serve --list-devices
+```
+
+An NVIDIA GPU must appear as `CUDA0`. Without a usable installed `llama`, JARVIS uses the bundled runtime.
+
 Install desktop dependencies:
 
 ```powershell

@@ -10,7 +10,7 @@ Keep this file under 1,500 words. Change it only when a rule changes: edit or de
 - **Readiness needs proof.** A device is selected from observed evidence, never from a package merely being installed. When proof is missing, fall back and report the reason.
 - **Configured is not validated.** Catalog entries may describe hosts nobody has tested. `validation_status` stays honest until that host and device path has run.
 - **Voice stays off the GPU the LLM uses.** Speech models take VRAM and push the LLM to spill, which costs more than CPU speech does.
-- **Only stop servers JARVIS owns.** Startup adopts a healthy LLM server already on the endpoint and never stops one it adopted. It terminates only orphans of its own `llama-server` binary.
+- **Only stop servers JARVIS owns.** Startup adopts a healthy LLM server already on the endpoint and never stops one it adopted. It terminates only orphans of its own bundled `llama-server` binary. The installed `llama` command is shared with the operator's other work, so JARVIS runs it from a preset file as its own child process, never through the shared `llama` service, and stops only that process tree.
 
 ## Turns and sessions
 

@@ -5,13 +5,16 @@ import subprocess
 import time
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
 import httpx
 import psutil
+from backend.app.actions.process import _close_job, _open_job, _stop_process_tree
+from backend.app.core.paths import REPO_ROOT
+from backend.app.hardware.llama_runtime import fitted_context
 from backend.app.models.llm_profiles import (
     LLMServeProfileResolution,
     openai_api_base,
@@ -44,6 +47,7 @@ PortReaper = Callable[[int, str, float], None]
 class LocalLLMSidecarCommand:
     argv: list[str]
     ready: bool
+    preset: str | None = None
     degraded_reasons: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
@@ -104,6 +108,18 @@ _BOOL_FLAGS: dict[str, tuple[str, str]] = {
     "warmup": ("--warmup", "--no-warmup"),
 }
 
+# `llama fit-params` rejects server-only options, so it receives just those that change memory use.
+_FIT_KEYS = {
+    "batch_size",
+    "ubatch_size",
+    "cache_type_k",
+    "cache_type_v",
+    "split_mode",
+    "main_gpu",
+    "flash_attn",
+    "device",
+}
+
 _TURN_ISOLATION_VALUE_FLAGS: tuple[tuple[str, str], ...] = (
     ("cache_ram_mb", "0"),
     ("parallel", "1"),
@@ -127,7 +143,7 @@ class LocalLLMSidecarService:
         orphan_reaper: ProcessReaper | None = None,
         stop_timeout_seconds: float = 5.0,
     ) -> None:
-        self._process_factory = process_factory or _default_process_factory
+        self._process_factory = process_factory
         self._health_probe = health_probe
         self._process_reaper = process_reaper or _reap_processes_for_binary
         self._port_reaper = port_reaper or _reap_processes_on_port
@@ -192,7 +208,7 @@ class LocalLLMSidecarService:
 
         # A server left by a backend that no longer exists would otherwise be adopted and outlive
         # every later stop; a server owned by a live process stays adoptable.
-        if resolution.binary_path is not None:
+        if not resolution.installed_runtime:
             with suppress(Exception):
                 self._orphan_reaper(resolution.binary_path, self._stop_timeout_seconds)
 
@@ -222,9 +238,20 @@ class LocalLLMSidecarService:
                 health_reason=endpoint_reason,
             )
 
+        if resolution.installed_runtime:
+            if _endpoint_listener_available(base_url):
+                self._clear_adoption()
+                self._last_resolution = resolution
+                self._last_command = command
+                self._last_error = f"Degraded-endpoint-in-use: {endpoint_reason}"
+                self._restart_required = False
+                return self._status(state="degraded", running=False)
+            resolution = _fit_installed_launch(resolution)
+            command = build_llama_server_command(resolution)
+
         # Port reclamation on start. A transition away from an adopted endpoint
         # must not reap the external server that this service does not own.
-        if reclaim_stale_port:
+        if reclaim_stale_port and not resolution.installed_runtime:
             phase_started_at = time.monotonic()
             try:
                 _, port = _host_port(resolution.base_url)
@@ -237,7 +264,14 @@ class LocalLLMSidecarService:
 
         phase_started_at = time.monotonic()
         try:
-            process = self._process_factory(list(command.argv))
+            if command.preset is not None:
+                preset_path = _preset_path(resolution.base_url)
+                preset_path.parent.mkdir(parents=True, exist_ok=True)
+                preset_path.write_text(command.preset, encoding="utf-8")
+            factory = self._process_factory or (
+                _OwnedServerProcess if resolution.installed_runtime else _default_process_factory
+            )
+            process = factory(list(command.argv))
         except Exception as exc:
             self._clear_adoption()
             self._process = None
@@ -278,6 +312,14 @@ class LocalLLMSidecarService:
             if process.poll() is None:
                 process.kill()
                 process.wait(timeout=self._stop_timeout_seconds)
+        if self._last_resolution is not None and self._last_resolution.installed_runtime:
+            # The operator may run the same llama command, so only this service's own
+            # process tree is stopped; matching by binary or port name would reach theirs.
+            if isinstance(process, _OwnedServerProcess):
+                process.release()
+            self._process = None
+            self._restart_required = False
+            return self._status(state="stopped", running=False)
         binary_path = self._last_binary_path()
         if binary_path is not None:
             self._process_reaper(binary_path, self._stop_timeout_seconds)
@@ -464,11 +506,33 @@ def _probe_endpoint_healthy(base_url: str, target_model_id: str | None = None) -
 
 def build_llama_server_command(resolution: LLMServeProfileResolution) -> LocalLLMSidecarCommand:
     degraded_reasons = _path_degraded_reasons(resolution.binary_path, resolution.local_model_path)
-    warnings: list[str] = []
     if degraded_reasons:
         return LocalLLMSidecarCommand(argv=[], ready=False, degraded_reasons=degraded_reasons)
 
     host, port = _host_port(resolution.base_url)
+    options, warnings = _launch_options(resolution.launch)
+    if resolution.installed_runtime:
+        # `llama serve` with a model argument hands the model to a shared per-user service that
+        # outlives JARVIS. A preset file keeps the server a child process JARVIS owns.
+        argv = [
+            str(resolution.binary_path),
+            "serve",
+            "--host",
+            host,
+            "--port",
+            str(port),
+            "--models-preset",
+            str(_preset_path(resolution.base_url)),
+            "--models-max",
+            "1",
+            "--offline",
+        ]
+        return LocalLLMSidecarCommand(
+            argv=argv,
+            ready=True,
+            preset=_preset_text(resolution, options),
+            warnings=warnings,
+        )
     argv = [
         str(resolution.binary_path),
         "--model",
@@ -477,9 +541,19 @@ def build_llama_server_command(resolution: LLMServeProfileResolution) -> LocalLL
         host,
         "--port",
         str(port),
+        *options,
     ]
+    return LocalLLMSidecarCommand(
+        argv=argv,
+        ready=True,
+        warnings=warnings,
+    )
 
-    for key, value in resolution.launch.items():
+
+def _launch_options(launch: dict[str, Any]) -> tuple[list[str], list[str]]:
+    options: list[str] = []
+    warnings: list[str] = []
+    for key, value in launch.items():
         if key in _TURN_ISOLATION_KEYS:
             continue
         if key in _VALUE_FLAGS:
@@ -487,27 +561,77 @@ def build_llama_server_command(resolution: LLMServeProfileResolution) -> LocalLL
             if translated is None:
                 warnings.append(f"unsupported launch value: {key}={value!r}")
                 continue
-            argv.extend([_VALUE_FLAGS[key], translated])
+            options.extend([_VALUE_FLAGS[key], translated])
             continue
         if key in _BOOL_FLAGS:
             translated_flag = _translate_bool(key, value)
             if translated_flag is None:
                 warnings.append(f"unsupported launch value: {key}={value!r}")
                 continue
-            argv.append(translated_flag)
+            options.append(translated_flag)
             continue
         warnings.append(f"unsupported launch key: {key}")
 
     for key, value in _TURN_ISOLATION_VALUE_FLAGS:
-        argv.extend([_VALUE_FLAGS[key], value])
+        options.extend([_VALUE_FLAGS[key], value])
     for key, value in _TURN_ISOLATION_BOOL_FLAGS:
-        argv.append(_BOOL_FLAGS[key][0] if value else _BOOL_FLAGS[key][1])
+        options.append(_BOOL_FLAGS[key][0] if value else _BOOL_FLAGS[key][1])
+    return options, warnings
 
-    return LocalLLMSidecarCommand(
-        argv=argv,
-        ready=True,
-        warnings=warnings,
-    )
+
+def _preset_path(base_url: str) -> Path:
+    return REPO_ROOT / "cache" / "temp" / f"llama-preset-{_host_port(base_url)[1]}.ini"
+
+
+def _preset_text(resolution: LLMServeProfileResolution, options: list[str]) -> str:
+    lines = ["version = 1", "", f"[{resolution.model_id}]", f"model = {resolution.local_model_path.as_posix()}"]
+    remaining = iter(options)
+    for flag in remaining:
+        name = flag.removeprefix("--")
+        if flag in _VALUE_FLAGS.values():
+            lines.append(f"{name} = {next(remaining)}")
+        else:
+            lines.append(f"{name.removeprefix('no-')} = {'false' if name.startswith('no-') else 'true'}")
+    return "\n".join(lines) + "\n"
+
+
+def _fit_installed_launch(resolution: LLMServeProfileResolution) -> LLMServeProfileResolution:
+    """Shrink the target context to what the GPU can hold now.
+
+    When the whole model does not fit, layer count and context are left unset so llama.cpp
+    splits the model between GPU and system memory itself.
+    """
+    launch = dict(resolution.launch)
+    if resolution.accelerator == "cpu" or "ctx_size" not in launch:
+        return resolution
+    probe_launch = {key: value for key, value in launch.items() if key not in {"ctx_size", "gpu_layers"}}
+    options = [
+        token
+        for key, value in probe_launch.items()
+        if key in _FIT_KEYS
+        for token in (_VALUE_FLAGS[key], str(value))
+    ]
+    fitted = fitted_context(resolution.binary_path, resolution.local_model_path, options)
+    if fitted is None:
+        return replace(resolution, launch=probe_launch)
+    launch["ctx_size"] = min(int(launch["ctx_size"]), fitted)
+    return replace(resolution, launch=launch)
+
+
+class _OwnedServerProcess(subprocess.Popen[bytes]):
+    """A router whose model processes stop with it, even when this backend is killed."""
+
+    def __init__(self, argv: list[str]) -> None:
+        super().__init__(argv)
+        self._job = _open_job(self.pid, kill_on_close=True)
+
+    def terminate(self) -> None:
+        _stop_process_tree(self.pid)
+        self.release()
+
+    def release(self) -> None:
+        job, self._job = self._job, None
+        _close_job(job)
 
 
 def _default_process_factory(argv: list[str]) -> SidecarProcess:

@@ -239,6 +239,9 @@ models:
               dll_extensions:
                 - .dll
           binary_path: runtimes/llama.cpp/windows-amd64-cpu/llama-server.exe
+          installed_runtime:
+            launch:
+              device: none
           host: 127.0.0.1
           port: 8080
           base_url: http://127.0.0.1:8080
@@ -322,6 +325,11 @@ models:
               dll_extensions:
                 - .dll
           binary_path: runtimes/llama.cpp/windows-amd64-cuda/llama-server.exe
+          installed_runtime:
+            launch:
+              ctx_size: 32768
+              cache_type_k: q8_0
+              cache_type_v: q8_0
           host: 127.0.0.1
           port: 8080
           base_url: http://127.0.0.1:8080

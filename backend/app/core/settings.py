@@ -21,6 +21,7 @@ SETTING_ENV_CLASSIFICATION: dict[str, str] = {
     "LLAMA_CPP_HOST": "advanced",
     "LLAMA_CPP_PORT": "advanced",
     "LLAMA_CPP_BINARY_PATH": "advanced",
+    "LLAMA_CPP_VERSION": "advanced",
     "LLAMA_CPP_MODEL_NAME": "advanced",
     "LLAMA_CPP_TIMEOUT_SECONDS": "advanced",
     "LLAMA_CPP_CONTEXT_SIZE": "advanced",
@@ -136,6 +137,7 @@ class Settings:
     llama_cpp_host: str = "127.0.0.1"
     llama_cpp_port: int = 8080
     llama_cpp_binary_path: str | None = None
+    llama_cpp_version: str | None = None
     llama_cpp_managed_explicit: bool = False
     llama_cpp_managed: bool = False
     llama_cpp_model_name: str | None = None
@@ -206,6 +208,7 @@ def load_settings() -> Settings:
         llama_cpp_host=llama_cpp_host,
         llama_cpp_port=llama_cpp_port,
         llama_cpp_binary_path=_env_str("LLAMA_CPP_BINARY_PATH"),
+        llama_cpp_version=_env_str("LLAMA_CPP_VERSION"),
         llama_cpp_managed_explicit=_env_present("LLAMA_CPP_MANAGED"),
         llama_cpp_managed=_env_bool("LLAMA_CPP_MANAGED", False),
         llama_cpp_model_name=_env_str("LLAMA_CPP_MODEL_NAME"),
