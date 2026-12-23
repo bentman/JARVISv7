@@ -39,6 +39,24 @@ def test_segmenter_detects_speech_start_and_silence_end() -> None:
     assert result.audio.shape == (12,)
 
 
+def test_segmenter_keeps_a_quiet_tail_but_does_not_start_on_one() -> None:
+    segmenter = UtteranceSegmenter(
+        vad=EnergyVADRuntime(speech_rms_threshold=0.05),
+        sample_rate=16000,
+        speech_start_s=0.00025,
+        min_speech_s=0.00025,
+        silence_end_s=0.0005,
+        no_speech_timeout_s=1.0,
+    )
+    quiet = 0.045
+
+    result = segmenter.capture([_chunk(0.2, 1), *(_chunk(quiet, n) for n in range(2, 6)), _chunk(0.03, 6), _chunk(0.03, 7)])
+
+    assert result.reason == "silence"
+    assert result.speech_chunks == 5
+    assert segmenter.capture([_chunk(quiet, 1), _chunk(quiet, 2)]).speech_started is False
+
+
 def test_segmenter_reports_no_speech_after_timeout() -> None:
     segmenter = UtteranceSegmenter(
         vad=EnergyVADRuntime(speech_rms_threshold=0.05),

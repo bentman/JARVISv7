@@ -62,7 +62,7 @@ Specific behavior corrections included in this ADR:
 - When a built-in provider profile is selected, show an explicit read-only explanation.
 - After provider profile create/update, keep the acted-on profile selected after reload.
 - In `settings-panel.js`, do not let unrelated operator-config saves blanket-disable Providers & Models controls.
-- Make right-sidebar selector labels, including Resident Voice `VOICE SELECTOR` and `MODE`, match the font and size of Personality's `CURRENT` label.
+- Make right-sidebar selector labels share one font and size.
 
 ## Consequences
 
@@ -86,11 +86,13 @@ This ADR is implemented in code and contract tests and confirmed in native opera
 
 Layout:
 - `desktop/src/index.html` keeps Backend, Readiness, and Services in the left status sidebar and adds a single `#advanced-controls-trigger` button, with the `#settings-restart-required` badge, in an `.operator-actions` section directly below Services.
-- The Personality block moves to the right operator sidebar directly above Resident Voice. Its `dl.facts` markup is replaced by `<label class="selector-label" for="personality-select">Current</label>`, so Personality `CURRENT`, Resident Voice `VOICE SELECTOR`, and `MODE` are the same element and class. The `#personality-select`, `#personality-current`, and `#personality-detail` ids are unchanged.
+- The Personality block moves to the right operator sidebar directly above Resident Voice. The Personality heading labels its selector; Resident Voice `Voice` and `Mode` share the `selector-label` class. The `#personality-select`, `#personality-current`, and `#personality-detail` ids are unchanged.
+- Sidebar status is one compact line per item. A readiness family, service, voice stream, or wake monitor that has a problem shows its reason in place; stream, provider, and detection fields sit in Voice details and Wake details disclosures that `desktop/src/index.html` owns, so a status refresh neither closes them nor rebuilds the voice and mode options.
+- The conversation debug, backend, and degraded disclosures sit in one Diagnostics group under the composer. The System State control opens that group and the section explaining the current state.
 - The right-side Memory/Actions/Extensions/Settings icon-button row and the four inline mount sections are removed, along with the `.icon-button`, `.settings-trigger-group`, and `.operator-trigger-group` rules in `desktop/src/style.css`.
 
 System state:
-- `desktop/src/components/desktop-state.js` owns the error panel as well as System State and the Turn Status rail. A failed operation is shown in the error panel and the rail; System State reports backend lifecycle and readiness, and an error changes it only when the caller names a lifecycle state such as `BACKEND_UNAVAILABLE`. `desktop/src/main.js` delegates `showError` and `clearError` to it.
+- `desktop/src/components/desktop-state.js` owns the error panel as well as System State and the Turn Status rail. A failed operation is shown in the dismissible error panel and the rail; System State reports backend lifecycle and readiness, and an error changes it only when the caller names a lifecycle state such as `BACKEND_UNAVAILABLE`. `desktop/src/main.js` delegates `showError` and `clearError` to it.
 
 Rendered shell evidence:
 - `desktop/tests/app.test.mjs` boots the real `desktop/src/index.html` and `desktop/src/main.js` in jsdom through `bootDesktop` in `desktop/tests/support.mjs`, standing in only the Tauri `invoke` bridge. jsdom is a `desktop/package.json` devDependency. It covers startup rendering from backend payloads, startup failure diagnostics, text turns rendered as text, personality switching and saved-preference restore, voice-mode selection with the wake PTT fallback, and Advanced Controls category switching, mount/unmount, last-category retention, and backdrop and Close dismissal.
@@ -182,7 +184,7 @@ Test coverage:
 - `desktop/tests/actions.test.mjs` for unknown-outcome presentation, operator-language risk/readiness/titles, one sentence per audit record kind, per-proposal timelines, and raw identifiers appearing only inside Details
 - `desktop/tests/status.test.mjs` for System State, Turn Status, and operation errors that must not replace System State
 - `desktop/tests/shell.test.mjs` for client commands matching registered Tauri commands and bridge calls matching backend routes
-- `desktop/tests/app.test.mjs` for the rendered desktop shell described under Rendered shell evidence, including per-category scroll restoration and an unsent draft surviving a category switch
+- `desktop/tests/app.test.mjs` for the rendered desktop shell described under Rendered shell evidence, including per-category scroll restoration, an unsent draft surviving a category switch, and voice controls and open details surviving a status refresh
 - `desktop/src-tauri/src/backend.rs` and `desktop/src-tauri/src/lib.rs` unit tests for backend launch, shutdown drain, port-owner safety, and citation destinations
 - `backend/tests/unit/services/test_capability_service.py`, `backend/tests/unit/api/test_llm_config_routes.py`, and `backend/tests/unit/services/test_llm_provider_profiles.py` for provider profile writes as direct local actions; `test_llm_config_routes.py` also covers a refused profile write returning its readable reason, selection updates passing capability validation, and draft connection tests for new, overridden, and built-in profiles
 - `backend/tests/unit/api/test_routes.py` for the default daemon shutdown raising an in-process signal

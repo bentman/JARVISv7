@@ -326,6 +326,16 @@ class SessionService:
         self._failure_reason = reason
         self._failure_phase = "capture" if self._voice_capture_diagnostics is not None else "turn-state"
         self._state = ConversationState.FAILED.value
+        self._session_manager.record_timeline_event(
+            "voice_invocation_failed",
+            source=self._invocation_source,
+            state=ConversationState.FAILED,
+            metadata={
+                "reason": reason,
+                "failure_phase": self._failure_phase,
+                "capture_diagnostics": self._voice_capture_diagnostics,
+            },
+        )
         return self.status()
 
     def record_voice_capture_diagnostics(

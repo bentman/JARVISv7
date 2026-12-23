@@ -33,7 +33,7 @@ test("startup must render backend readiness, session, personality, and voice con
     assert.equal(text(app, "#startup-state"), "Ready", "System State must come from readiness");
     assert.equal(text(app, "#backend-arch"), "amd64", "backend summary must show Arch");
     const readiness = text(app, "#readiness-panel");
-    assert.ok(readiness.includes("LLM"), "readiness must show LLM family");
+    assert.ok(readiness.includes("Language model"), "readiness must show the language model");
     assert.ok(readiness.includes("Cloud escalation"), "readiness must show Cloud escalation");
     assert.ok(!readiness.includes("Status"), "readiness must not repeat the status fact");
     assert.ok(!readiness.includes("Profile"), "readiness must not include removed Profile fact");
@@ -46,17 +46,15 @@ test("startup must render backend readiness, session, personality, and voice con
     assert.deepEqual(optionValues(app.$("#personality-select")), ["default", "concise"]);
     assert.equal(text(app, "#personality-current"), "default");
     const detail = text(app, "#personality-detail");
-    assert.ok(detail.includes("Locale: en") && detail.includes("Description: Balanced assistant."));
-    assert.ok(detail.includes("Profile diagnostics") && detail.includes("config/personality/broken.yaml: missing locale"),
+    assert.ok(detail.startsWith("Balanced assistant."));
+    assert.ok(detail.includes("Some profiles could not be loaded") && detail.includes("config/personality/broken.yaml: missing locale"),
       "skipped personality profiles must be reported");
 
     assert.deepEqual(optionValues(app.$("#resident-tts-voice")), ["bf_isabella", "am_adam"], "voices must come from the backend");
     assert.equal(app.$("#resident-tts-voice").value, "bf_isabella");
-    assert.equal(text(app, "#resident-tts-voice-hint"), "Selected voice is saved locally and applies to runtime.");
     assert.deepEqual(optionValues(app.$("#resident-mode")), ["ptt-only", "ptt+wake", "hands-free", "continuous"]);
 
-    const log = [...app.document.querySelectorAll("#conversation-log .message.system p")].map((node) => node.textContent);
-    assert.deepEqual(log, ["Backend started and readiness loaded.", "Active personality confirmed: default."]);
+    assert.equal(app.document.querySelectorAll("#conversation-log .message.system").length, 0, "lifecycle facts belong to System State, not the conversation");
 
     const commands = app.commands();
     assert.ok(commands.indexOf("get_resident_voice_status") < commands.indexOf("get_readiness"),
@@ -99,6 +97,32 @@ test("a failed backend start must show its diagnostics and Backend unavailable",
     app.close();
   }
 
+  let backendUp = true;
+  const restarted = await started({
+    responses: {
+      start_backend: () => {
+        if (!backendUp) throw new Error(JSON.stringify(failure));
+        return { session_id: "session-1", turn_count: 0, diagnostics: {} };
+      },
+    },
+  });
+  try {
+    const restart = restarted.$("#retry-start-backend");
+    backendUp = false;
+    restart.click();
+    assert.equal(restart.disabled, true, "a restart in progress must not be started twice");
+    await restarted.until(() => text(restarted, "#startup-state") === "Backend unavailable", "the failed restart");
+    assert.equal(text(restarted, ".turn-status-word"), "Offline");
+    assert.equal(text(restarted, "#error-panel"), "backend exited");
+    assert.equal(restarted.$("#send-button").disabled, true);
+    await restarted.until(() => !restart.disabled, "Restart to be available again");
+    backendUp = true;
+    restart.click();
+    await restarted.until(() => text(restarted, "#startup-state") === "Ready" && !restarted.$("#send-button").disabled, "the recovery");
+  } finally {
+    restarted.close();
+  }
+
   const bridgeless = await bootDesktop({ bridge: false });
   try {
     await bridgeless.until(() => text(bridgeless, "#backend-health") === "error", "the missing bridge");
@@ -111,7 +135,21 @@ test("a failed backend start must show its diagnostics and Backend unavailable",
 
 test("a text turn must render as text with its profile metadata, and a failed turn must not fail System State", async () => {
   let reply = { final_state: "IDLE", response_text: "<b>Hello</b>", active_personality_profile_id: "default", profile_epoch: 2 };
-  const app = await started({ responses: { submit_text: () => reply } });
+  let presenceWhilePending = [];
+  let wordWhilePending = "";
+  const app = await started({ responses: {
+    submit_text: async () => {
+      // An idle status read while the turn is pending must not end it on screen.
+      const read = app.commands().filter((command) => command === "get_desktop_status").length;
+      app.document.dispatchEvent(new app.window.Event("visibilitychange"));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      assert.ok(app.commands().filter((command) => /get_(desktop|session)_status/.test(command)).length > read);
+      wordWhilePending = text(app, ".turn-status-word");
+      presenceWhilePending = presence();
+      return reply;
+    },
+  } });
+  const presence = () => [...app.document.querySelectorAll("#conversation-log .message.presence p")].map((node) => node.textContent);
   try {
     const submit = async (words) => {
       const turnsBefore = app.commands().filter((command) => command === "submit_text").length;
@@ -132,13 +170,17 @@ test("a text turn must render as text with its profile metadata, and a failed tu
     assert.equal(assistant.querySelector("b"), null);
     assert.equal(assistant.dataset.profileId, "default", "turn profile metadata belongs in the dataset");
     assert.ok(!assistant.textContent.includes("[profile:"), "profile metadata must not be appended to the reply");
-    const presence = [...app.document.querySelectorAll("#conversation-log .message.presence p")].map((node) => node.textContent);
-    assert.deepEqual(presence, ["Understood."], "the default profile's reasoning presence must be shown");
+    assert.deepEqual(presenceWhilePending, ["Understood."], "the default profile's reasoning presence must show while the turn runs");
+    assert.equal(wordWhilePending, "Thinking", "the turn status must agree with the pending turn");
+    assert.deepEqual(presence(), [], "presence must leave with the turn");
 
     reply = { final_state: "FAILED", failure_reason: "model timed out", response_text: "" };
     await submit("again");
     await app.until(() => text(app, "#error-panel") === "model timed out", "the turn failure");
     assert.equal(text(app, "#startup-state"), "Ready", "a failed turn must not replace System State");
+    assert.deepEqual(presence(), []);
+    app.$("#error-dismiss").click();
+    assert.ok(app.$("#error-panel").classList.contains("hidden"), "an error must be dismissible");
   } finally {
     app.close();
   }
@@ -226,7 +268,7 @@ test("switching personality must apply through the backend, persist, and hold se
     assert.equal(text(app, "#personality-current"), "concise");
     assert.equal(app.window.localStorage.getItem("jarvisv7_active_personality"), "concise");
     const system = [...app.document.querySelectorAll("#conversation-log .message.system p")].map((node) => node.textContent);
-    assert.ok(system.some((line) => line.startsWith("Personality switched to concise")));
+    assert.ok(system.some((line) => line.startsWith("Personality changed to Concise")));
   } finally {
     app.close();
   }
@@ -262,7 +304,8 @@ test("choosing a voice mode must go through the backend, and a wake outage must 
     mode.dispatchEvent(new app.window.Event("change"));
     await app.until(() => app.window.localStorage.getItem("jarvisv7_active_resident_voice_mode") === "hands-free", "the saved mode");
     assert.deepEqual(app.calls.find((call) => call.command === "set_resident_voice_mode")?.args, { mode: "hands-free" });
-    await app.until(() => text(app, "#wake-indicator").includes("PTT-only fallback"), "the wake fallback");
+    await app.until(() => text(app, "#wake-indicator").includes("Use Talk instead"), "the wake fallback");
+    assert.ok(text(app, "#wake-indicator").includes("wake service down"), "a wake failure must show its reason in the open");
     assert.equal(app.$("#wake-toggle").disabled, true);
   } finally {
     app.close();
@@ -318,6 +361,80 @@ test("Advanced Controls must open one dialog, switch categories through the rail
     await app.until(() => selected().join() === "agents", "reopening on the last category");
     app.$("#advanced-panel-close").click();
     assert.equal(dialog.open, false, "the Close control must close the dialog");
+  } finally {
+    app.close();
+  }
+});
+
+test("the composer must send on Enter, keep new lines, and start voice without losing the draft", async () => {
+  const app = await started({ responses: { invoke_resident_ptt: { session_id: "session-1", state: "IDLE", turn_count: 0 } } });
+  try {
+    const input = app.$("#text-input");
+    const press = (init) => {
+      const event = new app.window.KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+      input.dispatchEvent(event);
+      return event;
+    };
+    const count = (command) => app.commands().filter((name) => name === command).length;
+
+    input.value = "first line";
+    assert.equal(press({ key: "Enter", shiftKey: true }).defaultPrevented, false, "Shift+Enter must insert a line");
+    press({ key: "Enter", isComposing: true });
+    assert.equal(count("submit_text"), 0, "confirming an IME composition must not send");
+
+    app.$("#advanced-controls-trigger").click();
+    press({ code: "Space", key: " ", ctrlKey: true });
+    assert.equal(count("invoke_resident_ptt"), 0, "voice must not start behind an open dialog");
+    app.$("#advanced-panel-close").click();
+
+    press({ code: "Space", key: " ", ctrlKey: true });
+    assert.equal(count("invoke_resident_ptt"), 1, "Ctrl+Space must work from the message box");
+    assert.equal(input.value, "first line", "starting voice must keep the draft");
+
+    press({ key: "Enter" });
+    await app.until(() => count("submit_text") === 1, "Enter to send");
+  } finally {
+    app.close();
+  }
+});
+
+test("status refreshes must leave the voice controls and open details alone", async () => {
+  const app = await started();
+  try {
+    await app.until(() => app.commands().includes("get_desktop_status"), "the first status poll");
+    const voices = [...app.$("#resident-tts-voice").options];
+    const modes = [...app.$("#resident-mode").options];
+    const details = app.$("#resident-voice-fields").closest("details");
+    details.open = true;
+    const polls = app.commands().filter((command) => command === "get_desktop_status").length;
+    app.document.dispatchEvent(new app.window.Event("visibilitychange"));
+    await new Promise((resolve) => setTimeout(resolve, 3100));
+    app.document.dispatchEvent(new app.window.Event("visibilitychange"));
+    await app.until(() => app.commands().filter((command) => command === "get_desktop_status").length > polls, "another status poll");
+    assert.ok([...app.$("#resident-tts-voice").options].every((option, index) => option === voices[index]), "a poll must not rebuild the voice list");
+    assert.ok([...app.$("#resident-mode").options].every((option, index) => option === modes[index]), "a poll must not rebuild the mode list");
+    assert.equal(details.open, true);
+    assert.ok(text(app, "#resident-voice-fields").includes("Audio stream"));
+  } finally {
+    app.close();
+  }
+});
+
+test("a reader who has scrolled up must be told about new messages, not moved", async () => {
+  const app = await started();
+  try {
+    const log = app.$("#conversation-log");
+    const jump = app.$("#new-messages");
+    Object.defineProperties(log, { scrollHeight: { value: 1000 }, clientHeight: { value: 200 } });
+    log.scrollTop = 100;
+    const select = app.$("#personality-select");
+    select.value = "concise";
+    select.dispatchEvent(new app.window.Event("change"));
+    await app.until(() => !jump.hidden, "the new-messages button");
+    assert.equal(log.scrollTop, 100);
+    jump.click();
+    assert.equal(log.scrollTop, 1000);
+    assert.equal(jump.hidden, true);
   } finally {
     app.close();
   }

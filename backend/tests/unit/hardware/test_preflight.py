@@ -167,6 +167,17 @@ def test_preflight_ep_probe_emits_ep_tokens_when_onnxruntime_available(monkeypat
     assert "ep:DmlExecutionProvider" in result.tokens
 
 
+def test_preflight_reports_whether_windows_cuda_provider_has_cudnn(monkeypatch) -> None:
+    monkeypatch.setattr(preflight.importlib, "import_module", lambda name: _make_module("CUDAExecutionProvider"))
+    monkeypatch.setattr(preflight, "_bootstrap_windows_dlls", lambda profile, tokens, log: None)
+
+    for found, expected in ((None, "dll:cudnn:MISSING"), ("C:/cudnn/cudnn64_9.dll", "dll:cudnn")):
+        preflight._CACHE.clear()
+        monkeypatch.setattr(preflight.ctypes.util, "find_library", lambda name, found=found: found)
+        result = preflight.run_preflight(_make_profile(os_name="windows"), ["hw-x64-base"])
+        assert [token for token in result.tokens if "cudnn" in token] == [expected]
+
+
 def test_preflight_probes_linux_openwakeword_import(monkeypatch) -> None:
     preflight._CACHE.clear()
     calls: list[str] = []

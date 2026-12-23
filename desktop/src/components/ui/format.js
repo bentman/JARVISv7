@@ -22,7 +22,7 @@ export function formatTime(value, { timeOnly = false } = {}) {
   if (!value) return "—";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return String(value);
-  return timeOnly ? date.toLocaleTimeString() : date.toLocaleString();
+  return timeOnly ? date.toLocaleTimeString([], { timeStyle: "short" }) : date.toLocaleString();
 }
 
 // Sentence-cases a backend enum ("awaiting_approval" -> "Awaiting approval") unless the map

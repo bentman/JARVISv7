@@ -34,7 +34,7 @@ The committed loop is:
 8. Voice turns synthesize and play TTS when available; text turns return response text directly.
 9. Turn results record transcript, response, final state, runtime context, phase timings, failure phase, search evidence, interruptions, and degradation.
 10. The engine records a `TurnArtifact`, updates working/episodic memory through the shared artifact path, and leaves semantic curation to the governed review pipeline.
-11. Session timelines and turn artifacts preserve enough evidence to inspect what happened.
+11. Session timelines and turn artifacts preserve enough evidence to inspect what happened, including the reason and capture diagnostics of a voice attempt that never became a turn.
 
 ## Consequences
 

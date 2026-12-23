@@ -42,6 +42,7 @@ function now() {
 
 export function createConversation({
   logEl,
+  newMessagesEl = null,
   speakerName = () => "JARVIS",
   openSearchSource = () => undefined,
   onError = () => undefined,
@@ -54,6 +55,8 @@ export function createConversation({
   let feedCursor = null;
   let syncing = null;
   let approvalCard = null;
+  let presenceLine = null;
+  let following = true;
   let pendingKeydownHandler = null;
 
   function removePendingKeydownListener() {
@@ -63,12 +66,56 @@ export function createConversation({
     }
   }
 
-  function place(article) {
-    const isNearBottom = (logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight) < 60;
-    if (approvalCard?.parentNode === logEl) logEl.insertBefore(article, approvalCard);
+  function isNearBottom() {
+    return logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 60;
+  }
+
+  function scrollToEnd() {
+    logEl.scrollTop = logEl.scrollHeight;
+    following = true;
+    if (newMessagesEl) newMessagesEl.hidden = true;
+  }
+
+  newMessagesEl?.addEventListener("click", scrollToEnd);
+  logEl.addEventListener("scroll", () => {
+    following = isNearBottom();
+    if (following && newMessagesEl) newMessagesEl.hidden = true;
+  });
+  // The composer, the error bar, and diagnostics all take height from the log.
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver(() => {
+      if (following) scrollToEnd();
+    }).observe(logEl);
+  }
+
+  // Turns go above the presence line and the approval card, which always close the log. A reader
+  // who has scrolled up is told about new entries instead of being moved to them.
+  function place(article, { follow = false, announce = true } = {}) {
+    const stay = !follow && !isNearBottom();
+    const tail = [presenceLine, approvalCard].find((node) => node && node !== article && node.parentNode === logEl);
+    if (tail) logEl.insertBefore(article, tail);
     else logEl.appendChild(article);
-    if (isNearBottom) logEl.scrollTop = logEl.scrollHeight;
+    if (!stay) scrollToEnd();
+    else if (announce && newMessagesEl) newMessagesEl.hidden = false;
     return article;
+  }
+
+  // What the assistant is doing right now: one line that changes in place and leaves with the turn.
+  function setPresence(text) {
+    if (!text) {
+      presenceLine?.remove();
+      presenceLine = null;
+      return;
+    }
+    if (presenceLine) {
+      const line = presenceLine.querySelector("p");
+      if (line.textContent !== text) line.textContent = text;
+      return;
+    }
+    const line = document.createElement("div");
+    line.className = "message presence";
+    appendText(line, text, "p");
+    presenceLine = place(line, { announce: false });
   }
 
   function entry(kind, { speaker = "", stamp = now(), chips = [], text = "" }) {
@@ -76,8 +123,8 @@ export function createConversation({
     article.className = `message ${kind}`;
     const meta = document.createElement("div");
     meta.className = "message-meta";
-    appendText(meta, stamp, "span", "stamp");
     if (speaker) appendText(meta, speaker, "strong");
+    appendText(meta, stamp, "span", "stamp");
     meta.append(...chips);
     article.appendChild(meta);
     appendText(article, text || "(no text returned)", "p");
@@ -107,10 +154,10 @@ export function createConversation({
     }
   }
 
-  // A system or presence line, or the operator's own words before the turn comes back.
+  // A system line, or the operator's own words before the turn comes back.
   function note(kind, text) {
     const speaker = kind === "system" ? "System" : kind === "user" ? "You" : "";
-    return place(entry(kind, { speaker, text }));
+    return place(entry(kind, { speaker, text }), { follow: kind === "user" });
   }
 
   function renderTurn(turn, { transcriptShown = false } = {}) {
@@ -206,6 +253,7 @@ export function createConversation({
     buttons.append(approveBtn, declineBtn);
     if (onOpenAction) buttons.appendChild(button("Details", { variant: "ghost", onClick: () => onOpenAction(pending.proposal_id) }));
     card.appendChild(buttons);
+    appendText(card, "Outside the message box: Ctrl+Enter approves, Esc declines.", "p", "panel-help");
 
     if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
       pendingKeydownHandler = (event) => {
@@ -230,9 +278,9 @@ export function createConversation({
     }
 
     logEl.appendChild(card);
-    logEl.scrollTop = logEl.scrollHeight;
+    scrollToEnd();
     approvalCard = card;
   }
 
-  return { note, renderTurn, sync, renderPending };
+  return { note, setPresence, renderTurn, sync, renderPending };
 }

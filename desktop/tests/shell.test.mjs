@@ -54,7 +54,7 @@ test("desktop PTT must not capture WebView microphone audio", async () => {
   assert.ok(backend.includes("timeout(Duration::from_millis(700))"), "startup health probes must retain their request timeout");
   assert.ok(backend.includes("/status/wake"), "backend bridge must call /status/wake");
   assert.ok(backend.includes("/status/resident-voice"), "backend bridge must call /status/resident-voice");
-  assert.ok(index.includes("Voice Selector"), "desktop must label resident voice selector");
+  assert.ok(index.includes('for="resident-tts-voice"'), "desktop must label resident voice selector");
   assert.ok(index.indexOf("resident-voice-panel") < index.indexOf("wake-monitor-panel"), "Resident Voice must render above Wake in the operator panel");
   assert.ok(
     index.indexOf("personality-panel") < index.indexOf("resident-voice-panel"),

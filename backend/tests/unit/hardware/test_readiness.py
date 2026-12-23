@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
 from backend.app.core.capabilities import HardwareProfile
 from backend.app.core.settings import Settings
 from backend.app.hardware.preflight import PreflightResult
@@ -57,6 +58,20 @@ def test_stt_readiness_selects_cuda_on_nvidia_when_cuda_ep_proven() -> None:
 
     assert (selected_device, ready) == ("cuda", True)
     assert "ep:CUDAExecutionProvider" in reason
+
+
+@pytest.mark.parametrize(
+    ("derive", "import_token"),
+    [(derive_stt_device_readiness, "import:onnxruntime"), (derive_tts_device_readiness, "import:kokoro_onnx")],
+)
+def test_voice_readiness_selects_cpu_when_cudnn_is_missing(derive, import_token) -> None:
+    device, ready, reason = derive(
+        _preflight(import_token, "ep:CUDAExecutionProvider", "dll:cudnn:MISSING"),
+        _profile(os_name="windows", arch="amd64", gpu_available=True, gpu_vendor="nvidia", cuda_available=True),
+    )
+
+    assert (device, ready) == ("cpu", True)
+    assert "dll:cudnn:MISSING" in reason
 
 
 def test_stt_readiness_selects_cpu_with_reason_when_cuda_ep_missing() -> None:

@@ -1,32 +1,34 @@
-const TURN_STATE_LABELS = {
-  IDLE: "IDLE",
-  LISTENING: "LISTEN",
-  TRANSCRIBING: "TRANSCRIBE",
-  REASONING: "REASON",
-  ACTING: "ACT",
-  RESPONDING: "RESPOND",
-  SPEAKING: "SPEAK",
-  INTERRUPTED: "INTERRUPT",
-  RECOVERING: "RECOVER",
-  FAILED: "FAILED",
-  BOOTSTRAP: "STARTING",
-  STARTING: "STARTING",
-  READY: "READY",
-  DEGRADED: "DEGRADED",
+import { humanize } from "./ui/format.js";
+
+// The word names what the assistant is doing; `step` places it on the track of a normal turn.
+// Interrupted, recovering, and failed turns leave the track, so they have no step.
+const TURN_STATES = {
+  IDLE: { word: "Ready" },
+  LISTENING: { word: "Listening", step: "LISTEN" },
+  TRANSCRIBING: { word: "Transcribing", step: "TRANSCRIBE" },
+  REASONING: { word: "Thinking", step: "REASON" },
+  ACTING: { word: "Acting", step: "ACT" },
+  RESPONDING: { word: "Responding", step: "RESPOND" },
+  SPEAKING: { word: "Speaking", step: "SPEAK" },
+  INTERRUPTED: { word: "Interrupted" },
+  RECOVERING: { word: "Recovering" },
+  FAILED: { word: "Failed" },
+  BOOTSTRAP: { word: "Starting" },
+  STARTING: { word: "Starting" },
+  BACKEND_UNAVAILABLE: { word: "Offline" },
 };
 
-const TURN_RAIL_STATES = [
-  "IDLE",
-  "LISTEN",
-  "TRANSCRIBE",
-  "REASON",
-  "ACT",
-  "RESPOND",
-  "SPEAK",
-  "INTERRUPT",
-  "RECOVER",
-  "FAILED",
+const TURN_STEPS = [
+  ["LISTEN", "Listen"],
+  ["TRANSCRIBE", "Transcribe"],
+  ["REASON", "Think"],
+  ["ACT", "Act"],
+  ["RESPOND", "Respond"],
+  ["SPEAK", "Speak"],
 ];
+
+// Lifecycle states during which no turn can run, so the turn status shows them too.
+const NO_TURN_STATES = new Set(["BOOTSTRAP", "STARTING", "BACKEND_UNAVAILABLE"]);
 
 const SYSTEM_STATES = {
   BOOTSTRAP: { label: "Starting", color: "degraded" },
@@ -41,46 +43,40 @@ function createTurnStatusRail(stateEl) {
   const rail = document.createElement("div");
   rail.className = "turn-status-rail";
   rail.id = "turn-status-card";
-  rail.dataset.state = "IDLE";
 
-  const title = document.createElement("span");
-  title.className = "turn-status-title";
-  title.textContent = "Turn Status";
+  const word = document.createElement("strong");
+  word.className = "turn-status-word";
+  word.setAttribute("role", "status");
 
-  const labelRow = document.createElement("div");
-  labelRow.className = "turn-status-labels";
-
-  TURN_RAIL_STATES.forEach((label, index) => {
+  const track = document.createElement("div");
+  track.className = "turn-status-labels";
+  track.setAttribute("aria-hidden", "true");
+  for (const [step, text] of TURN_STEPS) {
     const labelEl = document.createElement("span");
     labelEl.className = "turn-status-label";
-    labelEl.dataset.label = label;
-    labelEl.textContent = label;
-    labelRow.appendChild(labelEl);
-    if (index < TURN_RAIL_STATES.length - 1) {
-      const bullet = document.createElement("span");
-      bullet.className = "turn-status-separator";
-      bullet.textContent = "•";
-      labelRow.appendChild(bullet);
-    }
-  });
+    labelEl.dataset.label = step;
+    labelEl.textContent = text;
+    track.appendChild(labelEl);
+  }
 
-  rail.append(title, labelRow);
+  rail.append(word, track);
   stateEl.appendChild(rail);
 
-  return {
-    setState: (stateKey) => {
-      const rawState = String(stateKey || "IDLE");
-      const displayLabel = TURN_STATE_LABELS[rawState] || rawState;
-      rail.dataset.state = rawState;
+  let current = "";
+  function setState(stateKey) {
+    const rawState = String(stateKey || "IDLE");
+    if (rawState === current) return;
+    current = rawState;
+    const { word: text, step } = TURN_STATES[rawState] || { word: humanize(rawState.toLowerCase()) };
+    rail.dataset.state = rawState;
+    word.textContent = text;
+    for (const labelEl of track.querySelectorAll(".turn-status-label")) {
+      labelEl.classList.toggle("active", labelEl.dataset.label === step);
+    }
+  }
 
-      for (const labelEl of labelRow.querySelectorAll(".turn-status-label")) {
-        const label = labelEl.dataset.label;
-        labelEl.classList.toggle("active", label === displayLabel);
-      }
-
-      return displayLabel;
-    },
-  };
+  setState("STARTING");
+  return { setState, state: () => current };
 }
 
 export function createDesktopState(containerEl, turnStateContainerEl, errorEl = null) {
@@ -104,6 +100,9 @@ export function createDesktopState(containerEl, turnStateContainerEl, errorEl = 
 
     systemStateEl.dataset.systemState = stateInfo.color;
     systemStateEl.dataset.degraded = degraded ? "true" : "false";
+
+    if (NO_TURN_STATES.has(rawState)) turnStatus.setState(rawState);
+    else if (NO_TURN_STATES.has(turnStatus.state())) turnStatus.setState("IDLE");
   }
 
   return {

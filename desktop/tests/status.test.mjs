@@ -158,20 +158,29 @@ test("search evidence must render source titles as text and refuse unsafe links"
     shellEl.appendChild(systemCard);
     const turnAnchor = createElement("div");
     const desktopState = createDesktopState(shellEl, turnAnchor);
+    const turnWord = findElement(turnAnchor, (node) => String(node.className) === "turn-status-word");
+    assert.equal(turnWord.textContent, "Starting", "the turn status must not claim readiness before the backend answers");
     desktopState.renderTurnStatus("TRANSCRIBING");
-    desktopState.renderSystemState("BACKEND_UNAVAILABLE");
+    assert.equal(turnWord.textContent, "Transcribing");
     const railLabels = findElements(turnAnchor, (node) => String(node.className).split(" ").includes("turn-status-label"));
     assert.deepEqual(
       railLabels.map((node) => node.textContent),
-      ["IDLE", "LISTEN", "TRANSCRIBE", "REASON", "ACT", "RESPOND", "SPEAK", "INTERRUPT", "RECOVER", "FAILED"],
-      "Turn Status rail must render compact text labels",
+      ["Listen", "Transcribe", "Think", "Act", "Respond", "Speak"],
+      "the track must hold only the steps of a normal turn",
     );
     assert.equal(
       railLabels.find((node) => node.dataset.label === "TRANSCRIBE").className.includes("active"),
       true,
       "Turn Status must activate the mapped backend state label",
     );
+    desktopState.renderTurnStatus("FAILED");
+    assert.equal(turnWord.textContent, "Failed");
+    assert.ok(!railLabels.some((node) => node.className.includes("active")), "a failed turn is not a step on the track");
+    desktopState.renderSystemState("BACKEND_UNAVAILABLE");
     assert.equal(systemValue.textContent, "Backend unavailable", "System State must represent backend unavailable");
+    assert.equal(turnWord.textContent, "Offline", "no turn status may outlive the backend");
+    desktopState.renderSystemState("READY");
+    assert.equal(turnWord.textContent, "Ready", "a recovered backend must release the turn status");
   } finally {
     globalThis.document = previousDocument;
   }
@@ -406,12 +415,25 @@ test("resident voice presenter must not append stale wake completion after lates
   assert.equal(appendedMessages.length, 4, "a new voice turn with the same words is still a new completion");
 });
 
+test("a backend that forgot a running capture must release the Talk control", async () => {
+  const pttButton = createElement("button");
+  const presenter = createResidentVoicePresenter({
+    pttButton, voiceStatusEl: createElement("span"), residentModeEl: null, residentStatusEl: null,
+    setState() {}, showError: assert.fail, appendMessage: assert.fail,
+  });
+  presenter.renderResidentVoiceStatus({ state: "LISTENING", invocation_source: "ptt" });
+  assert.deepEqual([pttButton.dataset.captureState, pttButton.disabled], ["recording", true]);
+  presenter.renderResidentVoiceStatus({ state: "IDLE", invocation_source: null });
+  assert.deepEqual([pttButton.dataset.captureState, pttButton.disabled], ["idle", false]);
+});
+
 test("the wake indicator must render backend wake state", async () => {
   const previousDocument = globalThis.document;
   globalThis.document = { createElement };
   try {
     // wake-indicator.js tests
     const container = createElement("div");
+    const fields = createElement("div");
     renderWakeStatus({
       provider: "test-wake",
       available: true,
@@ -422,19 +444,19 @@ test("the wake indicator must render backend wake state", async () => {
       last_detected: "recently",
       last_score: 0.95,
       threshold: 0.5
-    }, container);
+    }, container, fields);
     
     assert.equal(container.dataset.available, "true");
     assert.equal(container.dataset.active, "true");
     assert.equal(container.dataset.monitoring, "true");
     
     const summary = findElement(container, (n) => String(n.className).includes("wake-indicator-summary"));
-    assert.ok(summary.textContent.includes("test-wake"), "summary must include provider name");
+    assert.equal(summary.textContent, "Listening for the wake word.");
     
-    const providerField = findElement(container, (n) => String(n.className).includes("wake-indicator-value") && n.textContent === "test-wake");
+    const providerField = findElement(fields, (n) => String(n.className).includes("wake-indicator-value") && n.textContent === "test-wake");
     assert.ok(providerField, "provider must render in fields");
     
-    const scoreField = findElement(container, (n) => String(n.className).includes("wake-indicator-value") && n.textContent.includes("0.950"));
+    const scoreField = findElement(fields, (n) => String(n.className).includes("wake-indicator-value") && n.textContent.includes("0.950"));
     assert.ok(scoreField, "score and threshold must render formatted");
   } finally {
     globalThis.document = previousDocument;
@@ -458,8 +480,12 @@ test("service status must render each optional service's reachability", async ()
     assert.equal(dots[1].dataset.status, "unavailable", "searxng should be unavailable");
     
     const details = findElements(container, (n) => String(n.className).split(" ").includes("service-status-detail"));
-    assert.ok(details[0].textContent.includes("localhost:6379"), "redis endpoint must render");
-    assert.ok(details[1].textContent.includes("container unavailable"), "searxng reason must render");
+    assert.deepEqual(details.map((node) => node.textContent), ["container unavailable; json not enabled"], "only a service with a problem must explain itself");
+    assert.equal(container.children[0].title, "localhost:6379", "a reachable service must keep its endpoint available");
+
+    renderServiceStatus({ redis: { reachable: true }, searxng: { reachable: true, reason: "container reachable" } }, container);
+    const reachableDetail = findElements(container, (n) => String(n.className).split(" ").includes("service-status-detail"));
+    assert.deepEqual(reachableDetail.map((node) => node.textContent), ["container reachable; json not enabled"], "SearXNG that cannot be searched must say so");
   } finally {
     globalThis.document = previousDocument;
   }
@@ -478,7 +504,8 @@ test("the readiness panel must render family readiness", async () => {
       active_llm_runtime: "llama.cpp",
       families: {
         llm: { family: "llm", ready: true, runtime: "llama", device: "cpu", reason: "ok" },
-        stt: { family: "stt", ready: false, runtime: "whisper", device: "gpu", reason: "missing model" }
+        stt: { family: "stt", ready: false, runtime: "whisper", device: "gpu", reason: "missing model" },
+        tts: { family: "tts", ready: false, runtime: "kokoro", device: "cpu", reason: "voice file unavailable" }
       }
     }, container);
     
@@ -494,7 +521,9 @@ test("the readiness panel must render family readiness", async () => {
     
     const sttRow = familyRows.find(n => n.dataset && n.dataset.family === "stt");
     assert.ok(sttRow, "STT family row must be rendered");
-    assert.ok(sttRow.title.includes("missing model"), "readiness panel must use family reason as title");
+    assert.ok(findElement(sttRow, (n) => n.className === "family-reason" && n.textContent === "missing model"), "an unready family must show its reason");
+    assert.equal(familyRows.find((n) => n.dataset.family === "tts").dataset.readinessState, "failed", "CPU voice output must not hide the backend's readiness");
+    assert.ok(!findElement(familyRows.find((n) => n.dataset.family === "llm"), (n) => n.className === "family-reason"), "a ready family needs no explanation");
   } finally {
     globalThis.document = previousDocument;
   }

@@ -14,6 +14,7 @@ const PRESETS = {
       "--text-md": "0.875rem",
       "--text-lg": "1rem",
       "--text-xl": "1.25rem",
+      "--text-2xl": "1.5rem",
     },
     larger: {
       "--text-xs": "0.8125rem",
@@ -21,6 +22,7 @@ const PRESETS = {
       "--text-md": "0.9375rem",
       "--text-lg": "1.125rem",
       "--text-xl": "1.375rem",
+      "--text-2xl": "1.625rem",
     },
   },
   density: {

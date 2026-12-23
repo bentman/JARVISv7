@@ -68,6 +68,7 @@ Readiness owns selected runtime paths:
 
 - STT can select QNN, CUDA, DirectML, or CPU based on profile and preflight evidence.
 - TTS can select CUDA, DirectML, QNN, or CPU based on the same shared evidence.
+- On Windows, STT and TTS select CUDA only when preflight also finds cuDNN on `PATH`; otherwise they run on CPU and report `dll:cudnn:MISSING`.
 - Wake is CPU-only and reports unavailable when `openwakeword` is missing.
 - LLM local sidecar readiness is catalog/profile driven and reports unavailable or degraded when the selected local runtime path cannot be proven.
 - Startup adopts a healthy server already on the sidecar endpoint and never stops one it adopted. Before adopting, it terminates servers of its own `llama-server` binary whose parent process no longer exists, so a server orphaned by an earlier backend is replaced by an owned one while a server of another binary or a live parent stays untouched.

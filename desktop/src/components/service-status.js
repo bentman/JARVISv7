@@ -1,6 +1,8 @@
+import { appendText } from "./ui/dom.js";
+
 const SERVICE_LABELS = {
-  redis: "Redis Cache (optional)",
-  searxng: "SearXNG Search (optional)",
+  redis: "Redis cache",
+  searxng: "SearXNG search",
 };
 
 function serviceLabel(name) {
@@ -9,10 +11,6 @@ function serviceLabel(name) {
 
 function statusKind(status) {
   return status?.reachable ? "reachable" : "unavailable";
-}
-
-function statusText(status) {
-  return statusKind(status);
 }
 
 function searxngDetail(status) {
@@ -32,35 +30,25 @@ function serviceDetail(name, status) {
   return status?.reason || "unknown";
 }
 
+// A working service needs no explanation; SearXNG without JSON is reachable but cannot be searched.
+function needsAttention(name, status) {
+  return !status?.reachable || (name === "searxng" && !String(status.reason || "").includes("json usable"));
+}
+
 function renderLine(name, status) {
   const row = document.createElement("div");
-  const title = document.createElement("div");
-  const dot = document.createElement("span");
-  const label = document.createElement("strong");
-  const detailLine = document.createElement("div");
-  const state = document.createElement("span");
-  const divider = document.createElement("span");
-  const detail = document.createElement("span");
   const kind = statusKind(status);
-
+  const detail = serviceDetail(name, status);
   row.className = "service-status-row";
-  title.className = "service-status-title";
-  dot.className = "service-status-dot";
+  row.title = detail;
+
+  const dot = appendText(row, "", "span", "service-status-dot");
   dot.dataset.status = kind;
-  detailLine.className = "service-status-detail-line";
-  state.className = "service-status-state";
+  const label = appendText(row, serviceLabel(name), "strong");
+  appendText(label, " optional", "small");
+  const state = appendText(row, kind === "reachable" ? "Reachable" : "Unavailable", "span", "service-status-state");
   state.dataset.status = kind;
-  divider.className = "service-status-divider";
-  detail.className = "service-status-detail";
-
-  label.textContent = `${serviceLabel(name)}:`;
-  state.textContent = statusText(status);
-  divider.textContent = " • ";
-  detail.textContent = serviceDetail(name, status);
-
-  title.append(dot, label);
-  detailLine.append(state, divider, detail);
-  row.append(title, detailLine);
+  if (needsAttention(name, status)) appendText(row, detail, "span", "service-status-detail");
   return row;
 }
 

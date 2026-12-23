@@ -60,6 +60,8 @@ def _cpu_import_state(preflight: PreflightResult, import_token: str) -> str:
 
 
 def _cuda_state(preflight: PreflightResult) -> str:
+    if _has_token(preflight, "dll:cudnn:MISSING"):
+        return "SKIP-no-cudnn"
     if _has_token(preflight, "ep:CUDAExecutionProvider"):
         return "PASS"
     return "SKIP-no-cuda-ep"
@@ -275,7 +277,7 @@ def test_voice_acceleration_matrix_live_smoke(
         pytest.param(SttSmokeCase(runtime_kind="onnx", device="cpu"), id="stt-cpu"),
         pytest.param(
             SttSmokeCase(runtime_kind="onnx", device="cuda"),
-            marks=[pytest.mark.cuda, pytest.mark.x64, pytest.mark.skipif(SKIP_UNLESS_X64, reason="requires x64 host")],
+            marks=[pytest.mark.cuda, pytest.mark.x64, pytest.mark.skipif(SKIP_UNLESS_X64, reason="requires x64 host"), pytest.mark.skipif(SKIP_UNLESS_CUDA, reason="requires CUDA execution provider readiness")],
             id="stt-cuda",
         ),
         pytest.param(

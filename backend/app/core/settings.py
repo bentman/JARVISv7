@@ -149,7 +149,7 @@ class Settings:
     ollama_num_ctx: int | None = 8192
     ollama_keep_alive: str = "5m"
     live_tests: bool = False
-    resident_voice_speech_rms_threshold: float = 0.02
+    resident_voice_speech_rms_threshold: float = 0.012
     resident_voice_no_speech_timeout_seconds: float = 5.0
     resident_voice_silence_end_seconds: float = 0.5
     resident_voice_max_duration_seconds: float = 8.0
@@ -219,7 +219,7 @@ def load_settings() -> Settings:
         ollama_num_ctx=_env_int("OLLAMA_NUM_CTX") or 8192,
         ollama_keep_alive=_env_str("OLLAMA_KEEP_ALIVE", "5m") or "5m",
         live_tests=_env_bool("JARVISV7_LIVE_TESTS", False),
-        resident_voice_speech_rms_threshold=_env_float("RESIDENT_VOICE_SPEECH_RMS_THRESHOLD") or 0.02,
+        resident_voice_speech_rms_threshold=_env_float("RESIDENT_VOICE_SPEECH_RMS_THRESHOLD") or 0.012,
         resident_voice_no_speech_timeout_seconds=_env_float("RESIDENT_VOICE_NO_SPEECH_TIMEOUT_SECONDS") or 5.0,
         resident_voice_silence_end_seconds=_env_float("RESIDENT_VOICE_SILENCE_END_SECONDS") or 0.5,
         resident_voice_max_duration_seconds=_env_float("RESIDENT_VOICE_MAX_DURATION_SECONDS") or 8.0,

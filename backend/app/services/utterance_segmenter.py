@@ -68,6 +68,9 @@ class UtteranceSegmenter:
     no_speech_timeout_s: float = 3.0
     noise_floor_multiplier: float = 3.0
     noise_floor_margin: float = 0.003
+    # Speech trails off below the level that starts it, so an energy VAD keeps the utterance open
+    # down to this share of the start threshold.
+    end_threshold_ratio: float = 0.8
 
     def capture(self, chunks: Iterable[AudioChunk]) -> UtteranceSegment:
         pre_roll_samples = self._seconds_to_samples(self.pre_roll_s)
@@ -176,6 +179,8 @@ class UtteranceSegmenter:
 
             collected.append(samples)
             collected_samples += int(samples.size)
+            if self._base_speech_threshold() > 0:
+                decision_speech = chunk_rms >= effective_speech_threshold * self.end_threshold_ratio
             if decision_speech:
                 speech_chunk_count += 1
                 speech_samples += int(samples.size)

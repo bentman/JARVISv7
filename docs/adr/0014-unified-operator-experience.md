@@ -77,6 +77,9 @@ Backend:
 Desktop:
 - `desktop/src-tauri/src/backend.rs` and `desktop/src-tauri/src/lib.rs` add the `get_session_turns` command and send origin `desktop`; `desktop/src/api-client.js` exposes `getSessionTurns`. `start_backend` resumes the tracked session through `resumable_session`, and an extension invocation outlasts the backend's 60 s operation ceiling so a run waiting on operator input is not reported as a transport failure.
 - The Backend panel carries ARCH and the endpoint with a compact Restart control that starts or restarts the backend; the session id sits in the Conversation header; Readiness lists model families followed by cloud escalation. Settings places Display Language beside Appearance and pairs each search service toggle with its configuration; the Redis cache fields stay out of the Settings panel.
+- `desktop/src/components/desktop-state.js` shows the turn as one state word beside a track of the six steps of a normal turn. Interrupted, recovering, failed, starting, and offline replace the word and highlight no step.
+- The composer in `desktop/src/index.html` is a growing text area with Talk and Send: Enter sends, Shift+Enter adds a line, and Ctrl+Space starts voice from anywhere outside a dialog without touching the draft. Approval shortcuts stay inactive while a field has focus.
+- Presence is one line that follows the session state and leaves with the turn. Startup facts appear in System State and the Personality selector rather than the conversation. The log follows new entries only for a reader at its end; otherwise it offers New messages.
 - `desktop/src/style.css` holds the tokens, control states, generic panel classes, and conversation entry, chip, and approval-card styles.
 - `desktop/src/components/ui/` holds the shared primitives; the Actions, Agents, Extensions, Memory, Settings, and Providers panels are built on them.
 - `desktop/src/components/conversation.js` renders turns, notes, and the approval card; `desktop/src/main.js` feeds it from session status and `get_session_turns`, and opens Advanced Controls on a linked action or agent. `desktop/src/components/resident-voice.js` hands completed voice turns to the same feed. The resident-voice and wake widgets render readable labels and values.
@@ -105,6 +108,9 @@ Implementation files:
 - `desktop/src/index.html`
 - `desktop/src/main.js`
 - `desktop/src/components/conversation.js`
+- `desktop/src/components/desktop-state.js`
+- `desktop/src/components/readiness-panel.js`
+- `desktop/src/components/service-status.js`
 - `desktop/src/components/ui/dom.js`
 - `desktop/src/components/ui/format.js`
 - `desktop/src/components/ui/vocabulary.js`
@@ -125,7 +131,8 @@ Test coverage:
 - `backend/tests/unit/api/test_routes.py` for text-turn origin, `pending_approval` in session status, and `/session/turns` paging after a cursor
 - `backend/tests/unit/artifacts/test_turn_artifact.py` for the artifact fields
 - `backend/tests/unit/services/test_turn_service.py`, `backend/tests/unit/extensions/test_acp_server.py`, and `backend/tests/integration/api/test_headless_client.py` for origin passing
-- `desktop/tests/app.test.mjs` for history at startup, the origin chip, the approval card deciding and clearing, the action chip opening Actions and updating to the settled status, and single rendering across syncs
+- `desktop/tests/app.test.mjs` for history at startup, the origin chip, the approval card deciding and clearing, the action chip opening Actions and updating to the settled status, single rendering across syncs, presence leaving with its turn, the composer keys, and New messages
+- `desktop/tests/status.test.mjs` for the turn word and steps, reasons shown for unready families and services, and Talk being released when the backend forgets a capture
 - `desktop/src-tauri/src/backend.rs` unit tests for resuming only the session the backend still holds
 - `desktop/tests/extensions.test.mjs` for an unanswered invocation counting as live work and a failed action keeping its extension in view
 - `desktop/tests/layout.test.mjs` for defined tokens, the type-scale floor, button variants, and focus-visible

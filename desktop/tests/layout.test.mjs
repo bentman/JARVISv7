@@ -56,7 +56,6 @@ test("desktop markup must not use inline styles", async () => {
     ".conversation-panel",
     ".operator-panel",
     ".panel-section",
-    ".operator-header",
     ".operator-actions",
     ".settings-panel",
     ".appearance-panel",

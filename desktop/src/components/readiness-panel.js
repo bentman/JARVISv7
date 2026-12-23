@@ -1,11 +1,14 @@
+import { appendText } from "./ui/dom.js";
+import { humanize } from "./ui/format.js";
+
 const FAMILY_ORDER = ["llm", "stt", "tts", "wake"];
 
 const FAMILY_LABELS = {
-  stt: "STT",
-  tts: "TTS",
-  llm: "LLM",
-  wake: "Wake",
-  ptt: "PTT",
+  stt: "Speech to text",
+  tts: "Voice output",
+  llm: "Language model",
+  wake: "Wake word",
+  ptt: "Push to talk",
 };
 
 const FAILED_REASON_TOKENS = ["MISSING", "unavailable"];
@@ -20,7 +23,7 @@ function appendCloudEscalation(payload, containerEl) {
   escalationValue.className = "readiness-escalation-value status-value";
   const isEnabled = Boolean(payload?.cloud_escalation_enabled);
   escalationValue.dataset.status = isEnabled ? "positive" : "neutral";
-  escalationValue.textContent = isEnabled ? "enabled" : "disabled";
+  escalationValue.textContent = isEnabled ? "On" : "Off";
   escalation.append(escalationLabel, escalationValue);
   containerEl.appendChild(escalation);
 }
@@ -35,59 +38,32 @@ function orderedFamilies(families) {
   return [...ordered, ...remaining];
 }
 
-function classifyFamily(family, readinessPayload) {
+function classifyFamily(family) {
+  if (family?.ready) return "ready";
   const reason = String(family?.reason || "");
-  if (family?.family === "tts" && family?.runtime && String(family?.device || "").toLowerCase() === "cpu") {
-    return "ready";
-  }
-  if (!family?.ready && FAILED_REASON_TOKENS.some((token) => reason.includes(token))) {
-    return "failed";
-  }
-  return family?.ready ? "ready" : "degraded";
+  return FAILED_REASON_TOKENS.some((token) => reason.includes(token)) ? "failed" : "degraded";
 }
 
-function familyDetail(family, state) {
-  return `${state}: ${family.reason || "no readiness reason supplied"}`;
-}
-
-function appendFamilyRow(family, listEl, readinessPayload) {
+function appendFamilyRow(family, listEl) {
   const item = document.createElement("li");
-  const state = classifyFamily(family, readinessPayload);
+  const state = classifyFamily(family);
+  const reason = family.reason || "No reason was reported.";
   item.className = `family readiness-family ${state}`;
   item.dataset.family = family.family || "unknown";
   item.dataset.readinessState = state;
-  item.title = familyDetail(family, state);
+  item.title = `${state}: ${reason}`;
 
-  const title = document.createElement("strong");
-  title.textContent = FAMILY_LABELS[family.family] || String(family.family || "Unknown").toUpperCase();
-
-  const runtime = document.createElement("span");
-  runtime.textContent = `${family.runtime || "unknown-runtime"} / ${family.device || "unknown-device"}`;
-
-  item.append(title, runtime);
+  appendText(item, FAMILY_LABELS[family.family] || humanize(family.family || "unknown"), "strong");
+  appendText(item, [family.runtime, family.device].filter(Boolean).join(" on ") || "No runtime selected", "span", "family-runtime");
+  if (state !== "ready") appendText(item, reason, "span", "family-reason");
   listEl.appendChild(item);
-}
-
-function appendPttRow(listEl) {
-  appendFamilyRow(
-    {
-      family: "ptt",
-      runtime: "desktop",
-      device: "microphone",
-      ready: true,
-      reason: "Manual push-to-talk capture is available from the desktop voice controls.",
-    },
-    listEl,
-    {},
-  );
 }
 
 function readinessRows(families) {
   const rows = orderedFamilies(families);
   const ptt = {
     family: "ptt",
-    runtime: "desktop",
-    device: "microphone",
+    runtime: "microphone",
     ready: true,
     reason: "Manual push-to-talk capture is available from the desktop voice controls.",
   };
@@ -111,7 +87,7 @@ export function renderReadiness(readinessPayload, containerEl) {
   const list = document.createElement("ul");
   list.className = "families readiness-family-list";
   for (const family of readinessRows(readinessPayload.families)) {
-    appendFamilyRow(family, list, readinessPayload);
+    appendFamilyRow(family, list);
   }
   containerEl.appendChild(list);
   appendCloudEscalation(readinessPayload, containerEl);

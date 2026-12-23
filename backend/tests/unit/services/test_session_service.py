@@ -258,6 +258,11 @@ def test_pre_engine_voice_failure_uses_live_status_without_latest_turn(tmp_path:
     assert status.voice_capture_diagnostics is not None
     assert status.voice_capture_diagnostics["speech_started"] is False
     assert status.failure_phase == "capture"
+    event = service.session_manager.timeline.events[-1]
+    assert (event.event_type, event.source) == ("voice_invocation_failed", "ptt")
+    assert event.metadata["reason"] == "voice capture did not produce speech"
+    assert event.metadata["failure_phase"] == "capture"
+    assert event.metadata["capture_diagnostics"]["reason"] == "no-speech"
 
 
 def test_begin_voice_invocation_clears_stale_completion_fields(tmp_path: Path) -> None:

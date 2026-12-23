@@ -27,8 +27,9 @@ const wakeIndicatorEl = document.querySelector("#wake-indicator");
 const wakeToggleEl = document.querySelector("#wake-toggle");
 const residentModeEl = document.querySelector("#resident-mode");
 const residentTtsVoiceEl = document.querySelector("#resident-tts-voice");
-const residentTtsVoiceHintEl = document.querySelector("#resident-tts-voice-hint");
 const residentStatusEl = document.querySelector("#resident-voice-status");
+const residentFieldsEl = document.querySelector("#resident-voice-fields");
+const wakeFieldsEl = document.querySelector("#wake-fields");
 const personalityCurrentEl = document.querySelector("#personality-current");
 const personalitySelectEl = document.querySelector("#personality-select");
 const personalityDetailEl = document.querySelector("#personality-detail");
@@ -50,6 +51,8 @@ const serviceStatusEl = document.querySelector("#service-status");
 const errorEl = document.querySelector("#error-panel");
 const retryStartButton = document.querySelector("#retry-start-backend");
 const logEl = document.querySelector("#conversation-log");
+const conversationEmptyEl = document.querySelector("#conversation-empty");
+const diagnosticsEl = document.querySelector("#diagnostics");
 const turnStatusAnchorEl = document.querySelector("#turn-status-anchor");
 const formEl = document.querySelector("#text-form");
 const inputEl = document.querySelector("#text-input");
@@ -296,6 +299,7 @@ function clearError() {
 const personalityNames = new Map();
 const conversation = createConversation({
   logEl,
+  newMessagesEl: document.querySelector("#new-messages"),
   speakerName: (profileId) => personalityNames.get(profileId || activePersonalityId) || "JARVIS",
   openSearchSource: (url) => api.openSearchSource(url),
   onError: (error) => showError(errorMessage(error)),
@@ -320,27 +324,39 @@ function setTextEntryEnabled(enabled) {
   inputEl.disabled = !enabled;
 }
 
-function presenceText(stateName) {
+const PRESENCE_BY_STATE = { LISTENING: "listening", TRANSCRIBING: "transcribing", REASONING: "reasoning", ACTING: "reasoning" };
+
+function renderPresence(state) {
+  const stage = PRESENCE_BY_STATE[state];
   const profile = presenceByProfile[activePersonalityId] || presenceByProfile.default;
-  return profile[stateName] || presenceByProfile.default[stateName];
+  conversation.setPresence(stage ? profile[stage] : "");
 }
 
-function appendPresence(stateName) {
-  appendMessage("presence", presenceText(stateName));
+// A text turn this window is waiting on keeps its status and line until the reply arrives, even if
+// a poll reads the session as idle before the backend picks the turn up or after it finishes.
+function renderTurnProgress(state) {
+  if (localTurnPending && (!state || state === "IDLE")) return;
+  desktopState?.renderTurnStatus(state);
+  if (PRESENCE_BY_STATE[state] || !localTurnPending) renderPresence(state);
+}
+
+function setEmptyPrompt(text) {
+  if (conversationEmptyEl && conversationEmptyEl.textContent !== text) conversationEmptyEl.textContent = text;
 }
 
 function updatePersonalityDisplay(profile) {
   activePersonalityId = profile.profile_id || activePersonalityId;
   personalityCurrentEl.textContent = activePersonalityId;
-  personalityDetailEl.textContent = `Locale: ${profile.locale || "—"}  Description: ${profile.description || "—"}`;
+  personalityDetailEl.textContent = profile.description || "";
 }
 
 function renderProfileDiagnostics(profileErrors) {
   if (!Array.isArray(profileErrors) || profileErrors.length === 0) return;
   const heading = document.createElement("div");
-  heading.textContent = "Profile diagnostics";
+  heading.textContent = "Some profiles could not be loaded";
   const rows = profileErrors.map((error) => {
     const row = document.createElement("div");
+    row.className = "status-problem";
     row.textContent = `${error.profile_path || "profile"}: ${error.reason || "load failed"}`;
     return row;
   });
@@ -352,6 +368,7 @@ const residentVoice = createResidentVoicePresenter({
   voiceStatusEl,
   residentModeEl,
   residentStatusEl,
+  residentFieldsEl,
   setState: (state) => desktopState?.renderTurnStatus(state),
   showError,
   appendMessage,
@@ -383,7 +400,7 @@ function renderSessionStatus(status) {
   }
   renderConversationDebug(status, voiceDetailEl);
   residentVoice.renderResidentVoiceStatus(status);
-  if (desktopState) desktopState.renderTurnStatus(status.state);
+  renderTurnProgress(status.state);
   searchStatus.render(status.active_search);
   handoffStatus.render(status);
   return status;
@@ -425,27 +442,22 @@ function renderResidentTtsVoiceSelector(status) {
   if (!residentTtsVoiceEl) return;
   const voices = Array.isArray(status.tts_supported_voices) ? status.tts_supported_voices : [];
   const currentVoice = status.tts_voice || "";
-  residentTtsVoiceEl.replaceChildren();
-  if (voices.length === 0) {
-    const option = document.createElement("option");
-    option.value = "";
-    option.textContent = currentVoice || "unavailable";
-    residentTtsVoiceEl.appendChild(option);
-    residentTtsVoiceEl.disabled = true;
-  } else {
-    for (const voice of voices) {
-      const option = document.createElement("option");
-      option.value = voice;
-      option.textContent = voice;
-      option.selected = voice === currentVoice;
-      residentTtsVoiceEl.appendChild(option);
-    }
-    residentTtsVoiceEl.value = voices.includes(currentVoice) ? currentVoice : voices[0];
-    residentTtsVoiceEl.disabled = false;
+  const choices = voices.length ? voices : [""];
+  // Rebuilding the options would close a dropdown the operator has open.
+  if ([...residentTtsVoiceEl.options].map((option) => option.value).join("\n") !== choices.join("\n")) {
+    residentTtsVoiceEl.replaceChildren(
+      ...choices.map((voice) => {
+        const option = document.createElement("option");
+        option.value = voice;
+        option.textContent = voice;
+        return option;
+      }),
+    );
   }
-  if (residentTtsVoiceHintEl) {
-    residentTtsVoiceHintEl.textContent = "Selected voice is saved locally and applies to runtime.";
-  }
+  if (!voices.length) residentTtsVoiceEl.options[0].textContent = currentVoice || "Unavailable";
+  const selected = voices.includes(currentVoice) ? currentVoice : choices[0];
+  if (residentTtsVoiceEl.value !== selected) residentTtsVoiceEl.value = selected;
+  residentTtsVoiceEl.disabled = !voices.length;
 }
 
 async function setResidentTtsVoice(voice, options = {}) {
@@ -522,12 +534,18 @@ async function setResidentVoiceMode(mode, options = {}) {
 }
 
 function renderWakeStatusPayload(status) {
-  renderWakeStatus(status, wakeIndicatorEl);
+  renderWakeStatus(status, wakeIndicatorEl, wakeFieldsEl);
+  const listening = Boolean(status.active || status.monitoring);
   if (wakeToggleEl) {
     wakeToggleEl.disabled = !status.available;
-    wakeToggleEl.textContent = status.active || status.monitoring ? "Stop" : "Start";
-    wakeToggleEl.setAttribute("aria-pressed", status.active || status.monitoring ? "true" : "false");
+    wakeToggleEl.textContent = listening ? "Stop" : "Start";
+    wakeToggleEl.setAttribute("aria-label", listening ? "Stop wake monitoring" : "Start wake monitoring");
   }
+  setEmptyPrompt(
+    status.available && listening
+      ? "Type a message, press Talk, or say the wake word."
+      : "Type a message, or press Talk to speak.",
+  );
   return status;
 }
 
@@ -538,7 +556,7 @@ function renderWakeUnavailable(error) {
     monitoring: false,
     active: false,
     enabled: false,
-    reason: `Wake status unavailable; PTT-only fallback is active. Reason: ${String(error)}`,
+    reason: `Wake status could not be read: ${errorMessage(error)}`,
   });
 }
 
@@ -569,14 +587,7 @@ async function refreshDesktopStatus() {
 async function startWakeMonitorIfAvailable() {
   const status = await refreshWakeStatus();
   if (!status?.available || status.active || status.monitoring) return status;
-  const started = await api.startWakeMonitor();
-  renderWakeStatus(started, wakeIndicatorEl);
-  if (wakeToggleEl) {
-    wakeToggleEl.disabled = !started.available;
-    wakeToggleEl.textContent = started.active || started.monitoring ? "Stop" : "Start";
-    wakeToggleEl.setAttribute("aria-pressed", started.active || started.monitoring ? "true" : "false");
-  }
-  return started;
+  return renderWakeStatusPayload(await api.startWakeMonitor());
 }
 
 async function refreshPersonalityProfiles() {
@@ -588,7 +599,7 @@ async function refreshPersonalityProfiles() {
     personalityNames.set(profile.profile_id, profile.display_name || profile.profile_id);
     const option = document.createElement("option");
     option.value = profile.profile_id;
-    option.textContent = `${profile.display_name} (${profile.profile_id})`;
+    option.textContent = profile.display_name || profile.profile_id;
     option.selected = profile.profile_id === activePersonalityId;
     personalitySelectEl.appendChild(option);
     if (option.selected) selectedProfile = profile;
@@ -600,17 +611,19 @@ async function refreshPersonalityProfiles() {
   return payload;
 }
 
-async function selectPersonality(profileId) {
+async function selectPersonality(profileId, { announce = true } = {}) {
   personalitySelectionPending = true;
   setTextEntryEnabled(false);
   personalitySelectEl.disabled = true;
   try {
-    const before = await refreshSessionStatus();
     const payload = await api.selectPersonality(profileId);
     updatePersonalityDisplay(payload.active);
     window.localStorage?.setItem(PERSONALITY_STORAGE_KEY, payload.active.profile_id);
-    const after = await refreshSessionStatus();
-    appendMessage("system", `Personality switched to ${payload.active.profile_id}; applies to the next turn. Session preserved: ${before.session_id === after.session_id}.`);
+    await refreshSessionStatus();
+    if (announce) {
+      const name = personalityNames.get(payload.active.profile_id) || payload.active.profile_id;
+      appendMessage("system", `Personality changed to ${name}. It applies from your next message.`);
+    }
   } finally {
     personalitySelectionPending = false;
     personalitySelectEl.disabled = false;
@@ -624,7 +637,7 @@ async function applyStoredPersonalityIfAvailable(profilePayload) {
   if (!storedProfileId || storedProfileId === activePersonalityId) return profilePayload;
   const available = (profilePayload.profiles || []).some((profile) => profile.profile_id === storedProfileId);
   if (!available) return profilePayload;
-  await selectPersonality(storedProfileId);
+  await selectPersonality(storedProfileId, { announce: false });
   setTextEntryEnabled(false);
   return api.getPersonalityList();
 }
@@ -647,10 +660,18 @@ async function completeBackendStart(startPayload) {
   startAllPolling();
 }
 
+function showStartFailure(error) {
+  healthEl.textContent = "error";
+  renderBackendDiagnostics(error.diagnostics || { failure: String(error) }, backendDiagnosticsEl);
+  showError(errorMessage(error), "BACKEND_UNAVAILABLE");
+  setEmptyPrompt("JARVIS did not start. Select Restart under Backend to try again.");
+}
+
 async function startDesktop() {
   clearError();
   clearBackendDiagnostics(backendDiagnosticsEl);
   setState("STARTING");
+  setEmptyPrompt("Starting JARVIS…");
   healthEl.textContent = "starting";
   sendButton.disabled = true;
   inputEl.disabled = true;
@@ -665,19 +686,14 @@ async function startDesktop() {
   try {
     const startPayload = await api.startBackend();
     await completeBackendStart(startPayload);
-    let personalityPayload = await refreshPersonalityProfiles();
-    personalityPayload = await applyStoredPersonalityIfAvailable(personalityPayload);
-    personalityPayload = await refreshPersonalityProfiles();
+    await applyStoredPersonalityIfAvailable(await refreshPersonalityProfiles());
+    await refreshPersonalityProfiles();
     await conversation.sync();
-    appendMessage("system", "Backend started and readiness loaded.");
-    appendMessage("system", `Active personality confirmed: ${personalityPayload.active_profile_id || activePersonalityId}.`);
     setTextEntryEnabled(true);
     pttButton.disabled = false;
     inputEl.focus();
   } catch (error) {
-    healthEl.textContent = "error";
-    renderBackendDiagnostics(error.diagnostics || { failure: String(error) }, backendDiagnosticsEl);
-    showError(error.message || String(error), "BACKEND_UNAVAILABLE");
+    showStartFailure(error);
   }
 }
 
@@ -687,8 +703,16 @@ async function restartBackendForSettings() {
   healthEl.textContent = "starting";
   ttsVoicePreferenceRestored = false;
   residentVoiceModePreferenceRestored = false;
-  const startPayload = await api.startBackend();
-  await completeBackendStart(startPayload);
+  try {
+    const startPayload = await api.startBackend();
+    await completeBackendStart(startPayload);
+  } catch (error) {
+    stopAllPolling();
+    setTextEntryEnabled(false);
+    pttButton.disabled = true;
+    showStartFailure(error);
+    throw error;
+  }
 }
 
 function updateSettingsRestartRequired(required) {
@@ -700,18 +724,19 @@ function updateSettingsRestartRequired(required) {
 }
 
 async function invokeResidentPtt() {
-  if (pttButton.dataset.captureState !== "idle") return;
+  if (pttButton.disabled || pttButton.dataset.captureState !== "idle") return;
   clearError();
   residentVoice.setCaptureState("processing");
-  voiceStatusEl.textContent = "PTT invoked";
+  voiceStatusEl.textContent = "";
   desktopState?.setPendingState("LISTENING");
-  appendPresence("listening");
+  renderPresence("LISTENING");
   try {
     const status = await api.invokeResidentPtt();
     residentVoice.renderResidentVoiceStatus(status);
     await refreshSessionStatus();
   } catch (error) {
     residentVoice.setCaptureState("idle");
+    renderPresence("FAILED");
     voiceStatusEl.textContent = "Voice failed";
     showError(`Resident voice invocation failed: ${String(error)}`);
   }
@@ -726,12 +751,13 @@ async function submitText(text) {
   clearError();
   appendMessage("user", text);
   desktopState?.setPendingState("REASONING");
-  appendPresence("reasoning");
+  renderPresence("REASONING");
   sendButton.disabled = true;
   localTurnPending = true;
 
   try {
     const response = await api.submitText(text);
+    conversation.setPresence("");
     desktopState?.renderTurnStatus(response.failure_reason ? "FAILED" : response.final_state);
     if (response.failure_reason) {
       showError(response.failure_reason);
@@ -748,6 +774,7 @@ async function submitText(text) {
     localTurnPending = false;
     await refreshSessionStatus();
   } catch (error) {
+    conversation.setPresence("");
     desktopState?.renderTurnStatus("FAILED");
     showError(errorMessage(error));
     if (!inputEl.value) {
@@ -765,8 +792,13 @@ let promptHistoryIndex = -1;
 let promptHistoryDraft = "";
 
 inputEl.addEventListener("keydown", (event) => {
-  if (event.key === "ArrowUp") {
+  if (event.key === "Enter") {
+    if (event.shiftKey || event.isComposing) return;
+    event.preventDefault();
+    if (!sendButton.disabled) formEl.requestSubmit();
+  } else if (event.key === "ArrowUp") {
     if (!promptHistory.length) return;
+    if (inputEl.value.slice(0, inputEl.selectionStart).includes("\n")) return;
     if (promptHistoryIndex === -1 && inputEl.selectionStart !== 0 && inputEl.value) return;
     if (promptHistoryIndex === -1) {
       promptHistoryDraft = inputEl.value;
@@ -778,6 +810,7 @@ inputEl.addEventListener("keydown", (event) => {
     event.preventDefault();
   } else if (event.key === "ArrowDown") {
     if (promptHistoryIndex === -1) return;
+    if (inputEl.value.slice(inputEl.selectionEnd).includes("\n")) return;
     if (promptHistoryIndex < promptHistory.length - 1) {
       promptHistoryIndex += 1;
       inputEl.value = promptHistory[promptHistoryIndex];
@@ -836,6 +869,11 @@ if (residentTtsVoiceEl) {
   });
 }
 
+document.querySelector("#error-dismiss").addEventListener("click", () => {
+  clearError();
+  inputEl.focus();
+});
+
 advancedTriggerEl.addEventListener("click", () => {
   advancedDialogEl.showModal();
   updateSettingsRestartRequired(restartRequiredScopes().length > 0);
@@ -869,12 +907,7 @@ advancedRailEl.addEventListener("click", (event) => {
 if (wakeToggleEl) {
   wakeToggleEl.addEventListener("click", () => {
     api.toggleWakeMonitor()
-      .then((status) => {
-        renderWakeStatus(status, wakeIndicatorEl);
-        wakeToggleEl.disabled = !status.available;
-        wakeToggleEl.textContent = status.active || status.monitoring ? "Stop" : "Start";
-        wakeToggleEl.setAttribute("aria-pressed", status.active || status.monitoring ? "true" : "false");
-      })
+      .then(renderWakeStatusPayload)
       .catch((error) => showError(String(error)));
   });
 }
@@ -893,7 +926,12 @@ async function restartOrStartBackend() {
 if (retryStartButton) {
   retryStartButton.addEventListener("click", (event) => {
     event.stopPropagation();
-    restartOrStartBackend().catch((error) => showError(String(error)));
+    retryStartButton.disabled = true;
+    restartOrStartBackend()
+      .catch((error) => showError(errorMessage(error)))
+      .finally(() => {
+        retryStartButton.disabled = false;
+      });
   });
 }
 
@@ -902,7 +940,7 @@ if (settingsRestartRequiredEl) {
   settingsRestartRequiredEl.setAttribute("tabindex", "0");
   settingsRestartRequiredEl.title = "Click to restart backend now";
   const triggerRestart = () => {
-    restartBackendForSettings().catch((error) => showError(String(error)));
+    restartBackendForSettings().catch((error) => showError(errorMessage(error)));
   };
   settingsRestartRequiredEl.addEventListener("click", triggerRestart);
   settingsRestartRequiredEl.addEventListener("keydown", (event) => {
@@ -915,29 +953,18 @@ if (settingsRestartRequiredEl) {
 
 const systemStateCardEl = document.querySelector(".system-state-card");
 if (systemStateCardEl) {
-  systemStateCardEl.title = "View degraded/diagnostic details";
+  systemStateCardEl.title = "Open diagnostics";
   systemStateCardEl.setAttribute("role", "button");
   systemStateCardEl.setAttribute("tabindex", "0");
+  // Opens the section that explains the current state; a ready system opens the group alone.
   const openDiagnostics = () => {
-    const startupState = document.getElementById("startup-state");
-    const stateVal = startupState?.dataset.state;
-    if (stateVal === "DEGRADED" || document.body.dataset.degraded === "true") {
-      const degradedDetail = document.querySelector(".degraded-detail");
-      if (degradedDetail) {
-        degradedDetail.open = true;
-        if (typeof degradedDetail.scrollIntoView === "function") {
-          degradedDetail.scrollIntoView({ behavior: "smooth", block: "start" });
-        }
-      }
-    } else if (stateVal === "FAILED" || stateVal === "BACKEND_UNAVAILABLE") {
-      const backendDiag = document.querySelector(".backend-diagnostics");
-      if (backendDiag) {
-        backendDiag.open = true;
-        if (typeof backendDiag.scrollIntoView === "function") {
-          backendDiag.scrollIntoView({ behavior: "smooth", block: "start" });
-        }
-      }
-    }
+    const stateVal = document.getElementById("startup-state")?.dataset.state;
+    diagnosticsEl.open = true;
+    let detail = null;
+    if (stateVal === "DEGRADED" || document.body.dataset.degraded === "true") detail = document.querySelector(".degraded-detail");
+    else if (stateVal === "FAILED" || stateVal === "BACKEND_UNAVAILABLE") detail = document.querySelector(".backend-diagnostics");
+    if (detail) detail.open = true;
+    (detail || diagnosticsEl).scrollIntoView?.({ block: "nearest" });
   };
   systemStateCardEl.addEventListener("click", openDiagnostics);
   systemStateCardEl.addEventListener("keydown", (event) => {
@@ -952,14 +979,12 @@ if (pttButton) {
   pttButton.title = "Push to talk (Ctrl+Space)";
 }
 
+// Ctrl+Space types nothing, so it starts voice from the message box too and leaves the draft alone.
 window.addEventListener("keydown", (event) => {
-  if (event.ctrlKey && event.code === "Space") {
-    const active = document.activeElement;
-    const tag = (active?.tagName || "").toUpperCase();
-    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || active?.isContentEditable) return;
-    event.preventDefault();
-    invokeResidentPtt();
-  }
+  if (!event.ctrlKey || event.code !== "Space" || event.repeat) return;
+  if (document.querySelector("dialog[open]")) return;
+  event.preventDefault();
+  invokeResidentPtt();
 });
 
 // A reload keeps the backend and its session; closing the window shuts both down natively.
@@ -969,7 +994,9 @@ window.addEventListener("beforeunload", () => {
 
 async function startApp() {
   applyStored();
+  retryStartButton.disabled = true;
   await startDesktop();
+  retryStartButton.disabled = false;
 }
 
 startApp();

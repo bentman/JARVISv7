@@ -1,4 +1,13 @@
+import { appendText } from "./ui/dom.js";
 import { formatValue, humanize } from "./ui/format.js";
+
+const ACTIVE_TEXT = {
+  TRANSCRIBING: "Transcribing",
+  REASONING: "Thinking",
+  ACTING: "Acting",
+  RESPONDING: "Responding",
+  SPEAKING: "Speaking",
+};
 
 export function createResidentVoicePresenter(options) {
   const {
@@ -6,51 +15,32 @@ export function createResidentVoicePresenter(options) {
     voiceStatusEl,
     residentModeEl,
     residentStatusEl,
+    residentFieldsEl = null,
     setState,
     showError,
     appendMessage,
     syncConversation = null,
   } = options;
   let lastRenderedResidentTurnKey = "";
-  const modeLabels = {
-    "ptt-only": "PTT-only",
-    "ptt+wake": "Wake",
-    "hands-free": "Hands-free",
-    continuous: "Continuous",
-  };
-
   function boolText(value) {
     return formatValue(Boolean(value));
   }
 
-  function valueKind(value) {
-    const normalized = String(value ?? "").trim().toLowerCase();
-    if (["yes", "running", "enabled", "ready", "reachable", "wake"].includes(normalized)) return "positive";
-    if (["no", "stopped", "disabled", "unavailable"].includes(normalized)) return "negative";
-    return "neutral";
-  }
-
+  // The options are fixed in the markup; touching the control only on a real change keeps an open
+  // dropdown usable while status polls.
   function setModeControl(status) {
     if (!residentModeEl) return;
-    const mode = status.mode || "ptt-only";
-    const options = [
-      ["ptt-only", true],
-      ["ptt+wake", true],
-      ["hands-free", true],
-      ["continuous", true],
-    ];
-    residentModeEl.replaceChildren();
-    for (const [value, available] of options) {
-      const option = document.createElement("option");
-      option.value = value;
-      option.textContent = modeLabels[value] || value;
-      option.selected = value === mode || (mode === "ptt-only" && value === "ptt-only");
-      option.disabled = value !== mode && !available;
-      residentModeEl.appendChild(option);
-    }
-    residentModeEl.value = modeLabels[mode] ? mode : "ptt-only";
+    const known = [...residentModeEl.options].some((option) => option.value === status.mode);
+    const mode = known ? status.mode : "ptt-only";
+    if (residentModeEl.value !== mode) residentModeEl.value = mode;
     residentModeEl.disabled = !status.ptt_supported;
     residentModeEl.title = status.ptt_supported ? "Resident voice mode" : "Resident voice mode is unavailable.";
+  }
+
+  function voiceSummary(status, stream) {
+    if (status.follow_up_listening) return "Listening for a follow-up.";
+    if (!status.available) return "Voice is unavailable.";
+    return stream.running ? "Microphone on." : "Microphone stream is not running.";
   }
 
   function renderResidentModeStatus(status) {
@@ -75,10 +65,10 @@ export function createResidentVoicePresenter(options) {
     if (status.follow_up_listening) rows.push(["Listening for a follow-up", boolText(status.follow_up_listening)]);
     if (status.continuous_active) rows.push(["Continuous", boolText(status.continuous_active)]);
     if (status.follow_up_listening && status.follow_up_source) rows.push(["Follow-up after", humanize(status.follow_up_source)]);
-    if (degradedReasons.length > 0) {
-      rows.push(["Degraded", degradedReasons.join("; ")]);
-    }
-    residentStatusEl.replaceChildren(
+    residentStatusEl.replaceChildren();
+    appendText(residentStatusEl, voiceSummary(status, stream), "p", "resident-voice-summary");
+    for (const reason of degradedReasons) appendText(residentStatusEl, reason, "p", "status-problem");
+    residentFieldsEl?.replaceChildren(
       ...rows.map(([label, value]) => {
         const row = document.createElement("div");
         row.className = "resident-voice-status-field";
@@ -86,8 +76,7 @@ export function createResidentVoicePresenter(options) {
         const valueEl = document.createElement("span");
         labelEl.className = "resident-voice-status-label";
         labelEl.textContent = label;
-        valueEl.className = "resident-voice-status-value status-value";
-        valueEl.dataset.status = valueKind(value);
+        valueEl.className = "resident-voice-status-value";
         valueEl.textContent = value;
         row.append(labelEl, valueEl);
         return row;
@@ -97,17 +86,13 @@ export function createResidentVoicePresenter(options) {
     residentStatusEl.dataset.streamRunning = stream.running ? "true" : "false";
   }
 
+  const CAPTURE_TEXT = { idle: "Talk", recording: "Listening…", processing: "Working…" };
+
   function setCaptureState(state) {
     pttButton.dataset.captureState = state;
-    if (state === "processing") {
-      pttButton.disabled = true;
-      pttButton.setAttribute("aria-pressed", "false");
-      pttButton.textContent = "Voice Running...";
-      return;
-    }
-    pttButton.disabled = false;
-    pttButton.setAttribute("aria-pressed", "false");
-    pttButton.textContent = "Start Voice";
+    pttButton.disabled = state !== "idle";
+    pttButton.setAttribute("aria-pressed", state === "recording" ? "true" : "false");
+    pttButton.textContent = CAPTURE_TEXT[state] || CAPTURE_TEXT.idle;
   }
 
   function appendResidentVoiceCompletion(status) {
@@ -139,17 +124,24 @@ export function createResidentVoicePresenter(options) {
     const state = status.state || "IDLE";
     const source = status.invocation_source || "";
     const isResidentVoice = source === "ptt" || source === "wake" || source === "barge_in" || source === "hands_free" || source === "continuous";
-    if (!isResidentVoice) return;
+    if (!isResidentVoice) {
+      // A restarted backend forgets the capture it was running, so the control must not wait for it.
+      if (state === "IDLE" && pttButton.dataset.captureState !== "idle") {
+        setCaptureState("idle");
+        voiceStatusEl.textContent = "";
+      }
+      return;
+    }
 
     if (state === "LISTENING") {
-      setCaptureState("processing");
-      voiceStatusEl.textContent = `${source.toUpperCase()} listening`;
+      setCaptureState("recording");
+      voiceStatusEl.textContent = "Speak now";
       setState("LISTENING");
       return;
     }
-    if (["TRANSCRIBING", "REASONING", "ACTING", "RESPONDING", "SPEAKING"].includes(state)) {
+    if (ACTIVE_TEXT[state]) {
       setCaptureState("processing");
-      voiceStatusEl.textContent = `${source.toUpperCase()} ${state.toLowerCase()}`;
+      voiceStatusEl.textContent = ACTIVE_TEXT[state];
       setState(state);
       return;
     }
@@ -162,7 +154,7 @@ export function createResidentVoicePresenter(options) {
     }
     if (state === "IDLE") {
       setCaptureState("idle");
-      voiceStatusEl.textContent = status.last_transcript || status.last_response ? "Voice complete" : "Voice idle";
+      voiceStatusEl.textContent = "";
       appendResidentVoiceCompletion(status);
     }
   }

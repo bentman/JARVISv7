@@ -76,7 +76,7 @@ def llama_cpp_model_name() -> str | None:
 
 SKIP_UNLESS_X64 = _profile_report().profile.arch != "amd64"
 SKIP_UNLESS_ARM64 = _profile_report().profile.arch != "arm64"
-SKIP_UNLESS_CUDA = not _has_token("ep:CUDAExecutionProvider")
+SKIP_UNLESS_CUDA = not _has_token("ep:CUDAExecutionProvider") or _has_token("dll:cudnn:MISSING")
 SKIP_UNLESS_DIRECTML = not _has_token("ep:DmlExecutionProvider")
 SKIP_UNLESS_QNN = not _has_token("ep:QNNExecutionProvider")
 def _is_ollama_running() -> bool:
