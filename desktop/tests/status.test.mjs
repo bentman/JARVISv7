@@ -486,6 +486,11 @@ test("service status must render each optional service's reachability", async ()
     renderServiceStatus({ redis: { reachable: true }, searxng: { reachable: true, reason: "container reachable" } }, container);
     const reachableDetail = findElements(container, (n) => String(n.className).split(" ").includes("service-status-detail"));
     assert.deepEqual(reachableDetail.map((node) => node.textContent), ["container reachable; json not enabled"], "SearXNG that cannot be searched must say so");
+
+    renderServiceStatus({ redis: { reachable: true }, searxng: { reachable: false, reason: "not configured" } }, container);
+    const offState = findElements(container, (n) => String(n.className).split(" ").includes("service-status-state"))[1];
+    assert.deepEqual([offState.textContent, offState.dataset.status], ["Off", "off"], "switched-off SearXNG must not look broken");
+    assert.equal(findElements(container, (n) => String(n.className).split(" ").includes("service-status-detail")).length, 0);
   } finally {
     globalThis.document = previousDocument;
   }

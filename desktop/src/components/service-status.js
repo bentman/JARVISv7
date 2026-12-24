@@ -5,15 +5,19 @@ const SERVICE_LABELS = {
   searxng: "SearXNG search",
 };
 
+const STATE_LABELS = { reachable: "Reachable", unavailable: "Unavailable", off: "Off" };
+
 function serviceLabel(name) {
   return SERVICE_LABELS[name] || name;
 }
 
 function statusKind(status) {
-  return status?.reachable ? "reachable" : "unavailable";
+  if (status?.reachable) return "reachable";
+  return status?.reason === "not configured" ? "off" : "unavailable";
 }
 
 function searxngDetail(status) {
+  if (statusKind(status) === "off") return "not configured";
   const reason = String(status?.reason || "unknown");
   const container = reason.includes("container reachable") || status?.reachable ? "container reachable" : "container unavailable";
   const json = reason.includes("json usable") ? "json usable" : "json not enabled";
@@ -30,8 +34,9 @@ function serviceDetail(name, status) {
   return status?.reason || "unknown";
 }
 
-// A working service needs no explanation; SearXNG without JSON is reachable but cannot be searched.
+// A working or switched-off service needs no explanation; SearXNG without JSON is reachable but cannot be searched.
 function needsAttention(name, status) {
+  if (statusKind(status) === "off") return false;
   return !status?.reachable || (name === "searxng" && !String(status.reason || "").includes("json usable"));
 }
 
@@ -46,7 +51,7 @@ function renderLine(name, status) {
   dot.dataset.status = kind;
   const label = appendText(row, serviceLabel(name), "strong");
   appendText(label, " optional", "small");
-  const state = appendText(row, kind === "reachable" ? "Reachable" : "Unavailable", "span", "service-status-state");
+  const state = appendText(row, STATE_LABELS[kind], "span", "service-status-state");
   state.dataset.status = kind;
   if (needsAttention(name, status)) appendText(row, detail, "span", "service-status-detail");
   return row;
