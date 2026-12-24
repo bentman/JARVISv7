@@ -106,7 +106,7 @@ def _matrix_for_current_host(profile: HardwareProfile, preflight: PreflightResul
         MatrixCell("llm", "cuda", "N/A", "LLM device is runtime, not EP"),
         MatrixCell("llm", "directml", "N/A", "LLM device is runtime, not EP"),
         MatrixCell("llm", "qnn", "N/A", "LLM device is runtime, not EP"),
-        MatrixCell("wake", "cpu", _cpu_import_state(preflight, "import:openwakeword"), "import:openwakeword"),
+        MatrixCell("wake", "cpu", _cpu_import_state(preflight, "import:onnxruntime"), "import:onnxruntime"),
         MatrixCell("wake", "cuda", "N/A", "wake is CPU-only"),
         MatrixCell("wake", "directml", "N/A", "wake is CPU-only"),
         MatrixCell("wake", "qnn", "N/A", "wake is CPU-only"),

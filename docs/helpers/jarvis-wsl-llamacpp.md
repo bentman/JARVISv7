@@ -131,7 +131,7 @@ Before installation, the helper requires:
 - `libcuda.so.1` resolves from `/usr/lib/wsl/lib/libcuda.so.1`;
 - no shared library is unresolved.
 
-## Production model and runtime closeout
+## Verify the model and runtime
 
 The helper verifies only the selected LLM:
 

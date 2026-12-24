@@ -151,7 +151,6 @@ def test_preflight_ep_probe_emits_ep_tokens_when_onnxruntime_available(monkeypat
             "onnxruntime": _make_module("CUDAExecutionProvider", "DmlExecutionProvider"),
             "onnx_asr": SimpleNamespace(__name__=name),
             "kokoro_onnx": SimpleNamespace(__name__=name),
-            "openwakeword": SimpleNamespace(__name__=name),
         }
         if name in modules:
             return modules[name]
@@ -178,25 +177,6 @@ def test_preflight_reports_whether_windows_cuda_provider_has_cudnn(monkeypatch) 
         assert [token for token in result.tokens if "cudnn" in token] == [expected]
         assert any(entry.startswith("cudnn:missing:") for entry in result.dll_discovery_log) == (found is None)
         assert result.probe_errors == {}
-
-
-def test_preflight_probes_linux_openwakeword_import(monkeypatch) -> None:
-    preflight._CACHE.clear()
-    calls: list[str] = []
-
-    def fake_import(name: str):
-        calls.append(name)
-        if name in {"onnxruntime", "onnx_asr", "kokoro_onnx", "openwakeword"}:
-            return _make_module()
-        raise ModuleNotFoundError(name)
-
-    monkeypatch.setattr(preflight.importlib, "import_module", fake_import)
-    monkeypatch.setattr(preflight, "_bootstrap_windows_dlls", lambda profile, tokens, log: None)
-
-    result = preflight.run_preflight(_make_profile(os_name="linux", arch="amd64"), ["hw-x64-base"])
-
-    assert "openwakeword" in calls
-    assert "import:openwakeword" in result.tokens
 
 
 def test_preflight_ep_probe_skipped_when_onnxruntime_not_imported(monkeypatch) -> None:

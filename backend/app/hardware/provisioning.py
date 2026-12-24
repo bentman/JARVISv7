@@ -9,9 +9,9 @@ _REQUIREMENT_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.\-]+")
 
 _EXTRA_REQUIREMENT_SPECS: dict[str, tuple[str, ...]] = {
     "hw-cpu-base": (),
-    "hw-x64-base": ("onnx-asr", "kokoro-onnx", "openwakeword"),
+    "hw-x64-base": ("onnx-asr", "kokoro-onnx"),
     "hw-x64-ort-cpu": ("onnxruntime",),
-    "hw-arm64-base": ("onnx-asr", "kokoro-onnx", "openwakeword"),
+    "hw-arm64-base": ("onnx-asr", "kokoro-onnx"),
     "hw-arm64-ort-cpu": ("onnxruntime",),
     "hw-gpu-nvidia-cuda": ("onnxruntime-gpu",),
     "hw-gpu-amd": ("onnxruntime-directml",),

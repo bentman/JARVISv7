@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import importlib.metadata
-import importlib.util
 import os
 import subprocess
 import sys
@@ -33,7 +32,6 @@ from backend.app.hardware.provisioning import (
 )
 
 REQUIREMENTS_PATH = APP_REPO_ROOT / "backend" / "requirements.txt"
-OPENWAKEWORD_PACKAGE = "openwakeword"
 
 
 def _load_profiler():
@@ -166,42 +164,6 @@ def _build_pip_install_command(extras: list[str]) -> list[str]:
     return [sys.executable, "-m", "pip", "install", "-e", f".[{extras_spec}]"]
 
 
-def _linux_openwakeword_requirement(profile: HardwareProfile) -> str | None:
-    requirements = [
-        requirement.split(";", 1)[0].strip()
-        for requirement in _selected_requirement_specs(profile)
-        if _normalize_requirement_name(requirement) == OPENWAKEWORD_PACKAGE
-    ]
-    if len(requirements) > 1:
-        raise ValueError("Linux OpenWakeWord provisioning requires one declared package")
-    return requirements[0] if requirements else None
-
-
-def _install_commands(
-    profile: HardwareProfile,
-    extras: list[str],
-) -> list[list[str]]:
-    editable_command = _build_pip_install_command(extras)
-    if profile.os_name != "linux":
-        return [editable_command]
-
-    openwakeword_requirement = _linux_openwakeword_requirement(profile)
-    if openwakeword_requirement is None:
-        return [editable_command]
-
-    requirements = [
-        requirement
-        for requirement in _selected_requirement_specs(profile)
-        if _normalize_requirement_name(requirement) != OPENWAKEWORD_PACKAGE
-    ]
-    return [
-        [sys.executable, "-m", "pip", "uninstall", "-y", OPENWAKEWORD_PACKAGE],
-        [*editable_command, "--no-deps"],
-        [sys.executable, "-m", "pip", "install", *requirements],
-        [sys.executable, "-m", "pip", "install", "--no-deps", openwakeword_requirement],
-    ]
-
-
 def _write_requirements_lockfile(path: Path | None = None) -> None:
     if path is None:
         path = REQUIREMENTS_PATH
@@ -234,51 +196,6 @@ def _run_pip_check() -> tuple[int, str]:
         if part
     )
     return completed.returncode, output
-
-
-def _package_importable(name: str) -> bool:
-    return importlib.util.find_spec(name) is not None
-
-
-def _pip_check_line_is_linux_openwakeword_tflite_metadata(line: str) -> bool:
-    normalized = line.strip().lower()
-    return (
-        normalized.startswith("openwakeword ")
-        and " requires tflite-runtime" in normalized
-        and "not installed" in normalized
-    )
-
-
-def _linux_openwakeword_onnxruntime_waiver_applies(profile: HardwareProfile) -> bool:
-    if profile.os_name != "linux":
-        return False
-    if OPENWAKEWORD_PACKAGE not in _expected_distribution_names(profile):
-        return False
-    installed_versions = _installed_distribution_versions()
-    return (
-        OPENWAKEWORD_PACKAGE in installed_versions
-        and "onnxruntime" in installed_versions
-        and _package_importable("openwakeword")
-        and _package_importable("onnxruntime")
-    )
-
-
-def _evaluate_pip_check(
-    profile: HardwareProfile,
-    pip_check_code: int,
-    pip_check_output: str,
-) -> tuple[bool, list[str]]:
-    if pip_check_code == 0:
-        return True, []
-    lines = [line for line in pip_check_output.splitlines() if line.strip()]
-    if not lines or not _linux_openwakeword_onnxruntime_waiver_applies(profile):
-        return False, []
-    waived = [
-        line
-        for line in lines
-        if _pip_check_line_is_linux_openwakeword_tflite_metadata(line)
-    ]
-    return len(waived) == len(lines), waived
 
 
 def _installed_llm_server(profile: HardwareProfile, command: str) -> str:
@@ -374,15 +291,6 @@ def _expected_exact_distribution_versions(
     return expected
 
 
-def _run_install(profile: HardwareProfile, extras: list[str]) -> int:
-    for command in _install_commands(profile, extras):
-        install_rc = _run_pip_install(command)
-        if install_rc != 0:
-            return install_rc
-
-    return 0
-
-
 def _run_verify(profile: HardwareProfile, extras: list[str]) -> int:
     expected_requirements = _expected_distribution_names(profile)
     expected_versions = _expected_exact_distribution_versions(profile)
@@ -410,14 +318,8 @@ def _run_verify(profile: HardwareProfile, extras: list[str]) -> int:
     if unexpected:
         print(f"present={unexpected}")
     pip_check_code, pip_check_output = _run_pip_check()
-    pip_check_passed, waived_pip_check = _evaluate_pip_check(
-        profile,
-        pip_check_code,
-        pip_check_output,
-    )
+    pip_check_passed = pip_check_code == 0
     print(f"pip_check={'PASS' if pip_check_passed else 'FAIL'}")
-    if waived_pip_check:
-        print(f"pip_check_waived={waived_pip_check}")
     if pip_check_output:
         print(pip_check_output)
     return 0 if not missing and not version_mismatches and pip_check_passed else 1
@@ -446,8 +348,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "dry-run":
-        for command in _install_commands(profile, extras):
-            print(" ".join(command))
+        print(" ".join(_build_pip_install_command(extras)))
         for extra, reason in explain_required_extras(profile):
             print(f"{extra}: {reason}")
         _ensure_llm_server(profile, install=False)
@@ -457,12 +358,12 @@ def main(argv: list[str] | None = None) -> int:
         return max(_run_verify(profile, extras), _ensure_llm_server(profile, install=False))
 
     if args.command == "install":
-        for command in _install_commands(profile, extras):
-            print(" ".join(command))
+        command = _build_pip_install_command(extras)
+        print(" ".join(command))
         if args.dry_run:
             _ensure_llm_server(profile, install=False)
             return 0
-        return _run_install(profile, extras) or _ensure_llm_server(profile, install=True)
+        return _run_pip_install(command) or _ensure_llm_server(profile, install=True)
 
     raise ValueError(f"unsupported command: {args.command}")
 

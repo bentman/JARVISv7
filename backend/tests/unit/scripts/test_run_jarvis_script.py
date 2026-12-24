@@ -55,7 +55,7 @@ def _fake_report() -> _Report:
 
 def _fake_preflight() -> PreflightResult:
     return PreflightResult(
-        tokens=["import:onnxruntime", "import:kokoro_onnx", "import:openwakeword"],
+        tokens=["import:onnxruntime", "import:kokoro_onnx"],
         dll_discovery_log=[],
         probe_errors={},
     )
@@ -115,7 +115,7 @@ def test_profile_prints_fingerprint_first_and_readiness_summary_exits_zero(monke
     assert exit_code == 0
     assert output[0].startswith("[fingerprint]")
     assert any("profile_id=profile-test" in line for line in output)
-    assert any("preflight tokens=3" in line for line in output)
+    assert any("preflight tokens=2" in line for line in output)
     assert sum(1 for line in output if line.startswith("readiness ")) == 4
 
 

@@ -26,8 +26,8 @@ _Snapshot = tuple[tuple[str, ...], tuple[str, ...], tuple[tuple[str, str], ...]]
 
 _EXTRA_IMPORTS: dict[str, tuple[str, ...]] = {
     "hw-cpu-base": (),
-    "hw-x64-base": ("onnxruntime", "onnx_asr", "kokoro_onnx", "openwakeword"),
-    "hw-arm64-base": ("onnxruntime", "onnx_asr", "kokoro_onnx", "openwakeword"),
+    "hw-x64-base": ("onnxruntime", "onnx_asr", "kokoro_onnx"),
+    "hw-arm64-base": ("onnxruntime", "onnx_asr", "kokoro_onnx"),
     "hw-gpu-nvidia-cuda": ("onnxruntime",),
     "hw-gpu-amd": ("onnxruntime",),
     "hw-gpu-intel": ("onnxruntime",),

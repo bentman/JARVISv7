@@ -151,7 +151,7 @@ Host-class support means the framework is expected to define the configuration, 
 
 Proven runtime posture:
 
-* Windows AMD64 is the broadest proving target, with CPU fallback and selected CUDA/DirectML paths.
+* Windows AMD64 is the most widely tested target, with CPU fallback and selected CUDA/DirectML paths.
 * Windows ARM64 is a first-class target, including validated Qualcomm QNN voice acceleration where supported.
 * Linux has defined and validated paths where recorded, with unvalidated paths kept explicit rather than implied.
 * All accelerator claims remain bounded by what has actually been proven.

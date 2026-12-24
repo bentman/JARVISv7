@@ -251,24 +251,24 @@ def test_llm_readiness_reports_catalog_error(monkeypatch) -> None:
     assert (selected_device, ready, reason) == ("cpu", False, "llm catalog is misconfigured")
 
 
-def test_wake_readiness_selects_cpu_when_openwakeword_imported() -> None:
+def test_wake_readiness_selects_cpu_when_onnxruntime_imported() -> None:
     selected_device, ready, reason = derive_wake_device_readiness(
-        _preflight("import:openwakeword"),
+        _preflight("import:onnxruntime"),
         _profile(os_name="windows", arch="amd64"),
     )
 
     assert (selected_device, ready) == ("cpu", True)
-    assert "import:openwakeword" in reason
+    assert "import:onnxruntime" in reason
 
 
-def test_linux_wake_readiness_degrades_when_openwakeword_import_is_missing() -> None:
+def test_wake_readiness_degrades_when_onnxruntime_import_is_missing() -> None:
     selected_device, ready, reason = derive_wake_device_readiness(
         _preflight(),
         _profile(os_name="linux", arch="amd64"),
     )
 
     assert (selected_device, ready) == ("cpu", False)
-    assert reason == "import:openwakeword:MISSING; cpu unavailable in slice_a"
+    assert reason == "import:onnxruntime:MISSING; wake word unavailable"
 
 
 def test_readiness_reason_strings_cite_evidence_tokens_verbatim() -> None:

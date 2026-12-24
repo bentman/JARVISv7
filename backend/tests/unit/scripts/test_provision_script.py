@@ -114,25 +114,6 @@ def test_install_composes_correct_pip_command_from_resolver(monkeypatch, capsys)
     assert "pip install -e" in output
 
 
-def test_arm64_qnn_install_uses_only_editable_install(monkeypatch) -> None:
-    commands: list[list[str]] = []
-    profile = _arm64_qnn_profile()
-
-    monkeypatch.setattr(provision, "_run_pip_install", lambda command: commands.append(command) or 0)  # type: ignore[func-returns-value]
-
-    exit_code = provision._run_install(
-        profile,
-        ["hw-cpu-base", "hw-arm64-base", "hw-npu-qualcomm-qnn"],
-    )
-
-    assert exit_code == 0
-    assert commands == [
-        provision._build_pip_install_command(
-            ["hw-cpu-base", "hw-arm64-base", "hw-npu-qualcomm-qnn"]
-        )
-    ]
-
-
 def test_lock_emits_requirements_txt_with_generated_marker_comment(
     monkeypatch,
     tmp_path,
@@ -165,93 +146,23 @@ def test_base_requirements_keep_sounddevice_without_soundfile() -> None:
     assert "soundfile" not in requirement_names
 
 
-def test_openwakeword_requirement_applies_to_linux_x64_and_windows_hosts() -> None:
-    requirement = "openwakeword==0.6.0; sys_platform=='win32' or sys_platform=='linux'"
-
-    assert provision._requirement_applies_to_profile(
-        requirement,
-        HardwareProfile(os_name="windows", arch="amd64"),
-    )
-    assert provision._requirement_applies_to_profile(
-        requirement,
-        HardwareProfile(os_name="windows", arch="arm64"),
-    )
-    assert provision._requirement_applies_to_profile(
-        requirement,
-        HardwareProfile(os_name="linux", arch="amd64"),
-    )
-    assert not provision._requirement_applies_to_profile(
-        requirement,
-        HardwareProfile(os_name="darwin", arch="amd64"),
-    )
-
-
-def test_linux_install_uses_no_deps_only_for_openwakeword(monkeypatch) -> None:
-    commands: list[list[str]] = []
-    profile = HardwareProfile(os_name="linux", arch="amd64")
-    extras = ["hw-cpu-base", "hw-x64-base", "hw-x64-ort-cpu"]
-    requirements = [
-        "fastapi>=0.110",
-        "onnxruntime>=1.17; platform_machine=='AMD64' or platform_machine=='x86_64'",
-        "openwakeword==0.6.0; sys_platform=='win32' or sys_platform=='linux'",
-    ]
-    monkeypatch.setattr(provision, "_selected_requirement_specs", lambda *args: requirements)
-    monkeypatch.setattr(provision, "_run_pip_install", lambda command: commands.append(command) or 0)  # type: ignore[func-returns-value]
-
-    exit_code = provision._run_install(profile, extras)
-
-    assert exit_code == 0
-    assert commands == [
-        [provision.sys.executable, "-m", "pip", "uninstall", "-y", "openwakeword"],
-        [*provision._build_pip_install_command(extras), "--no-deps"],
-        [provision.sys.executable, "-m", "pip", "install", *requirements[:-1]],
-        [provision.sys.executable, "-m", "pip", "install", "--no-deps", "openwakeword==0.6.0"],
-    ]
-
-
-def test_linux_cuda_install_does_not_swap_cpu_ort_for_gpu_ort(monkeypatch) -> None:
-    commands: list[list[str]] = []
-    profile = _linux_cuda_profile()
-    extras = ["hw-cpu-base", "hw-x64-base", "hw-x64-ort-cpu", "hw-gpu-nvidia-cuda"]
-    monkeypatch.setattr(provision, "_run_pip_install", lambda command: commands.append(command) or 0)  # type: ignore[func-returns-value]
-
-    exit_code = provision._run_install(profile, extras)
-
-    assert exit_code == 0
-    assert commands[0] == [provision.sys.executable, "-m", "pip", "uninstall", "-y", "openwakeword"]
-    assert [provision.sys.executable, "-m", "pip", "uninstall", "-y", "onnxruntime"] not in commands
-    assert not any("--force-reinstall" in command for command in commands)
-
-
-def test_linux_arm64_resolves_openwakeword_without_x64_requirements() -> None:
+def test_linux_arm64_resolves_cpu_ort_without_gpu_ort() -> None:
     requirements = provision._selected_requirement_specs(
         HardwareProfile(os_name="linux", arch="arm64")
     )
     names = {provision._normalize_requirement_name(requirement) for requirement in requirements}
 
-    assert {
-        "onnxruntime",
-        "onnx_asr",
-        "kokoro_onnx",
-        "openwakeword",
-        "tqdm",
-        "scipy",
-        "scikit_learn",
-        "requests",
-    } <= names
+    assert {"onnxruntime", "onnx_asr", "kokoro_onnx"} <= names
     assert "onnxruntime_gpu" not in names
-    assert "tflite_runtime" not in names
 
 
-def test_linux_cuda_selected_requirements_keep_cpu_ort_and_openwakeword_without_gpu_ort() -> None:
+def test_linux_cuda_selected_requirements_keep_cpu_ort_without_gpu_ort() -> None:
     requirements = provision._selected_requirement_specs(_linux_cuda_profile())
     names = {provision._normalize_requirement_name(requirement) for requirement in requirements}
 
     assert "onnxruntime" in names
     assert "kokoro_onnx" in names
     assert "onnxruntime_gpu" not in names
-    assert "openwakeword" in names
-    assert "tflite_runtime" not in names
 
 
 def test_windows_cuda_selected_requirements_keep_gpu_ort() -> None:
@@ -260,20 +171,6 @@ def test_windows_cuda_selected_requirements_keep_gpu_ort() -> None:
 
     assert "onnxruntime_gpu" in names
     assert "onnxruntime" not in names
-    assert "openwakeword" in names
-
-
-def test_windows_openwakeword_resolution_keeps_the_editable_install_path() -> None:
-    for arch, extra in (("amd64", "hw-x64-base"), ("arm64", "hw-arm64-base")):
-        profile = HardwareProfile(os_name="windows", arch=arch)
-        requirements = provision._selected_requirement_specs(profile)
-        names = {provision._normalize_requirement_name(requirement) for requirement in requirements}
-
-        assert "openwakeword" in names
-        assert {"scipy", "scikit_learn", "tflite_runtime"} & names == set()
-        assert provision._install_commands(profile, ["hw-cpu-base", extra]) == [
-            provision._build_pip_install_command(["hw-cpu-base", extra])
-        ]
 
 
 def test_verify_reports_drift_when_installed_set_differs(monkeypatch, capsys) -> None:
@@ -336,65 +233,6 @@ def test_verify_reports_pip_check_failure(monkeypatch, capsys) -> None:
     assert "kokoro-onnx" in output
 
 
-def test_verify_waives_only_linux_openwakeword_unused_tflite_metadata(monkeypatch, capsys) -> None:
-    profile = _linux_cuda_profile()
-    expected_names = provision._expected_distribution_names(profile)
-    expected_versions = provision._expected_exact_distribution_versions(profile)
-
-    monkeypatch.setattr(provision, "_load_profiler", lambda: lambda: _report_for(profile))
-    monkeypatch.setattr(
-        provision,
-        "_installed_distribution_versions",
-        lambda: {name: expected_versions.get(name, "1.0.0") for name in expected_names},
-    )
-    monkeypatch.setattr(
-        provision,
-        "_package_importable",
-        lambda name: name in {"openwakeword", "onnxruntime"},
-    )
-    monkeypatch.setattr(
-        provision,
-        "_run_pip_check",
-        lambda: (1, "openwakeword 0.6.0 requires tflite-runtime, which is not installed."),
-    )
-
-    exit_code = provision.main(["verify"])
-    output = capsys.readouterr().out
-
-    assert exit_code == 0
-    assert "pip_check=PASS" in output
-    assert "pip_check_waived" in output
-
-
-def test_verify_does_not_waive_openwakeword_missing_onnxruntime(monkeypatch, capsys) -> None:
-    profile = _linux_cuda_profile()
-
-    monkeypatch.setattr(provision, "_load_profiler", lambda: lambda: _report_for(profile))
-    monkeypatch.setattr(
-        provision,
-        "_expected_distribution_names",
-        lambda selected_profile: {"openwakeword", "onnxruntime"},
-    )
-    monkeypatch.setattr(provision, "_expected_exact_distribution_versions", lambda selected_profile: {})
-    monkeypatch.setattr(
-        provision,
-        "_installed_distribution_versions",
-        lambda: {"openwakeword": "0.6.0", "onnxruntime": "1.28.0"},
-    )
-    monkeypatch.setattr(provision, "_package_importable", lambda name: True)
-    monkeypatch.setattr(
-        provision,
-        "_run_pip_check",
-        lambda: (1, "openwakeword 0.6.0 requires onnxruntime, which is not installed."),
-    )
-
-    exit_code = provision.main(["verify"])
-    output = capsys.readouterr().out
-
-    assert exit_code == 1
-    assert "pip_check=FAIL" in output
-
-
 def test_verify_accepts_linux_cuda_selected_dependency_set(monkeypatch, capsys) -> None:
     profile = _linux_cuda_profile()
     expected_names = provision._expected_distribution_names(profile)
@@ -414,7 +252,6 @@ def test_verify_accepts_linux_cuda_selected_dependency_set(monkeypatch, capsys) 
     assert exit_code == 0
     assert "onnxruntime" in output
     assert "onnxruntime_gpu" not in output
-    assert "openwakeword" in output
     assert "missing" not in output
 
 

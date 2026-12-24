@@ -155,6 +155,6 @@ def derive_wake_device_readiness(
     preflight: PreflightResult,
     profile: HardwareProfile,
 ) -> tuple[str, bool, str]:
-    if _has_token(preflight, "import:openwakeword"):
-        return ("cpu", True, "import:openwakeword present; selecting cpu")
-    return ("cpu", False, "import:openwakeword:MISSING; cpu unavailable in slice_a")
+    if _has_token(preflight, "import:onnxruntime"):
+        return ("cpu", True, "import:onnxruntime present; selecting cpu")
+    return ("cpu", False, "import:onnxruntime:MISSING; wake word unavailable")
