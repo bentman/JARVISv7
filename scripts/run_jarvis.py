@@ -26,7 +26,7 @@ from backend.app.services.llm_provider_service import prepare_llm_providers
 from backend.app.services.local_llm_sidecar import LocalLLMSidecarService
 from backend.app.services.startup_context import load_startup_context, readiness_summary
 
-TEXT_DIAGNOSTIC_PROMPT = "Briefly confirm JARVIS proving-host text path is operational."
+TEXT_DIAGNOSTIC_PROMPT = "Briefly confirm the JARVIS text path is operational."
 
 
 @dataclass(slots=True)
@@ -54,7 +54,6 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--voice-only", action="store_true")
     mode.add_argument("--text-only", action="store_true")
-    parser.add_argument("--policy-override", type=Path)
     args = parser.parse_args(argv)
     if args.turns < 1:
         parser.error("--turns must be >= 1")
@@ -81,17 +80,15 @@ def _family_for(name: str) -> str:
     return {
         "stt": "onnx-whisper",
         "tts": "kokoro-onnx",
-        "llm": "ollama",
+        "llm": "local-llm",
         "wake": "openwakeword",
     }[name]
 
 
 def _print_startup_plan(context: StartupContext, args: argparse.Namespace, out: TextIO) -> None:
     mode = _mode_name(args)
-    print("JARVISv7 proving host startup", file=out)
+    print("JARVISv7 diagnostic startup", file=out)
     print(f"mode={mode}", file=out)
-    if args.policy_override is not None:
-        print(f"policy_override={args.policy_override} status=parsed-not-applied", file=out)
     profile_id = getattr(context.profile, "profile_id", "unknown")
     print(f"profile_id={profile_id}", file=out)
     flags = getattr(context.report, "flags", None)

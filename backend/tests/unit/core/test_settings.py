@@ -8,8 +8,6 @@ import pytest
 ENV_NAMES = (
     "JARVIS_LANGUAGE",
     "USE_LOCAL_MODEL",
-    "LLM_MODEL_MODE",
-    "LLM_MODEL_POLICY",
     "LLM_MODEL_ID",
     "LLM_SERVE_PORT",
     "JARVIS_SECRET_STORE_KEY",
@@ -20,7 +18,6 @@ ENV_NAMES = (
     "OLLAMA_MODEL",
     "OLLAMA_NUM_CTX",
     "OLLAMA_KEEP_ALIVE",
-    "JARVISV7_LIVE_TESTS",
     "RESIDENT_VOICE_SPEECH_RMS_THRESHOLD",
     "RESIDENT_VOICE_NO_SPEECH_TIMEOUT_SECONDS",
     "RESIDENT_VOICE_SILENCE_END_SECONDS",
@@ -54,8 +51,6 @@ ENV_EXAMPLE_REQUIRED_NAMES: set[str] = {
     "LLM_SERVE_PORT",
     "JARVIS_LANGUAGE",
     "USE_LOCAL_MODEL",
-    "LLM_MODEL_MODE",
-    "LLM_MODEL_POLICY",
     "LLM_MODEL_ID",
     "USE_OLLAMA",
     "OLLAMA_MODEL",
@@ -77,7 +72,6 @@ ENV_EXAMPLE_ADVANCED_NAMES: set[str] = {
     "OLLAMA_BASE_URL",
     "OLLAMA_NUM_CTX",
     "OLLAMA_KEEP_ALIVE",
-    "JARVISV7_LIVE_TESTS",
     "RESIDENT_VOICE_SPEECH_RMS_THRESHOLD",
     "RESIDENT_VOICE_NO_SPEECH_TIMEOUT_SECONDS",
     "RESIDENT_VOICE_SILENCE_END_SECONDS",
@@ -109,8 +103,8 @@ def _reload_settings(monkeypatch, tmp_path, env_text: str | None, example_text: 
     return settings_module
 
 
-_ENV_FILE_CONTENT = "OLLAMA_BASE_URL=http://env-file:11434\nOLLAMA_MODEL=env-file-model\nOLLAMA_NUM_CTX=4096\nOLLAMA_KEEP_ALIVE=15m\nJARVISV7_LIVE_TESTS=yes\n"
-_EXAMPLE_FILE_CONTENT = "OLLAMA_BASE_URL=http://example-file:11434\nOLLAMA_MODEL=example-model\nOLLAMA_NUM_CTX=1024\nOLLAMA_KEEP_ALIVE=2m\nJARVISV7_LIVE_TESTS=on\n"
+_ENV_FILE_CONTENT = "OLLAMA_BASE_URL=http://env-file:11434\nOLLAMA_MODEL=env-file-model\nOLLAMA_NUM_CTX=4096\nOLLAMA_KEEP_ALIVE=15m\n"
+_EXAMPLE_FILE_CONTENT = "OLLAMA_BASE_URL=http://example-file:11434\nOLLAMA_MODEL=example-model\nOLLAMA_NUM_CTX=1024\nOLLAMA_KEEP_ALIVE=2m\n"
 
 
 @pytest.mark.parametrize(
@@ -123,22 +117,21 @@ _EXAMPLE_FILE_CONTENT = "OLLAMA_BASE_URL=http://example-file:11434\nOLLAMA_MODEL
                 "OLLAMA_MODEL": "shell-model",
                 "OLLAMA_NUM_CTX": "8192",
                 "OLLAMA_KEEP_ALIVE": "30m",
-                "JARVISV7_LIVE_TESTS": "true",
             },
-            "JARVIS_LANGUAGE=fr\nOLLAMA_BASE_URL=http://env-file:11434\nOLLAMA_MODEL=env-file-model\nOLLAMA_NUM_CTX=2048\nOLLAMA_KEEP_ALIVE=10m\nJARVISV7_LIVE_TESTS=false\n",
-            {"ollama_base_url": "http://shell:11434", "ollama_model": "shell-model", "ollama_num_ctx": 8192, "ollama_keep_alive": "30m", "live_tests": True},
+            "JARVIS_LANGUAGE=fr\nOLLAMA_BASE_URL=http://env-file:11434\nOLLAMA_MODEL=env-file-model\nOLLAMA_NUM_CTX=2048\nOLLAMA_KEEP_ALIVE=10m\n",
+            {"ollama_base_url": "http://shell:11434", "ollama_model": "shell-model", "ollama_num_ctx": 8192, "ollama_keep_alive": "30m"},
             id="shell-env-over-env-file",
         ),
         pytest.param(
             None,
             _ENV_FILE_CONTENT,
-            {"ollama_base_url": "http://env-file:11434", "ollama_model": "env-file-model", "ollama_num_ctx": 4096, "ollama_keep_alive": "15m", "live_tests": True},
+            {"ollama_base_url": "http://env-file:11434", "ollama_model": "env-file-model", "ollama_num_ctx": 4096, "ollama_keep_alive": "15m"},
             id="env-file-over-env-example-when-shell-absent",
         ),
         pytest.param(
             None,
             None,
-            {"ollama_base_url": "http://example-file:11434", "ollama_model": "example-model", "ollama_num_ctx": 1024, "ollama_keep_alive": "2m", "live_tests": True},
+            {"ollama_base_url": "http://example-file:11434", "ollama_model": "example-model", "ollama_num_ctx": 1024, "ollama_keep_alive": "2m"},
             id="env-example-when-env-absent",
         ),
     ],
@@ -154,7 +147,6 @@ def test_settings_precedence_across_shell_env_and_dotenv_files(monkeypatch, tmp_
     assert settings.ollama_model == expected["ollama_model"]
     assert settings.ollama_num_ctx == expected["ollama_num_ctx"]
     assert settings.ollama_keep_alive == expected["ollama_keep_alive"]
-    assert settings.live_tests == expected["live_tests"]
     if shell_env and "JARVIS_LANGUAGE" in shell_env:
         assert settings.jarvis_language == shell_env["JARVIS_LANGUAGE"]
 
@@ -284,8 +276,7 @@ def test_backend_defaults_match_llama_cpp_first_starter_posture(monkeypatch, tmp
     settings = settings_module.load_settings()
 
     assert settings.use_local_model is True
-    assert settings.llm_model_mode == "dev"
-    assert settings.llm_model_policy == "auto"
+    assert settings.llm_model_id is None
     assert settings.use_ollama is False
     assert settings.ollama_base_url == "http://127.0.0.1:11434"
     assert settings.ollama_model == "phi4-mini"
@@ -300,34 +291,18 @@ def test_blank_non_secret_env_values_do_not_mask_defaults(monkeypatch, tmp_path)
     settings_module = _reload_settings(
         monkeypatch,
         tmp_path,
-        "USE_LOCAL_MODEL=\nLLM_MODEL_MODE=\nLLM_MODEL_POLICY=\nOLLAMA_MODEL=\nOLLAMA_NUM_CTX=\nOLLAMA_KEEP_ALIVE=\nUSE_SEARXNG=\n",
+        "USE_LOCAL_MODEL=\nLLM_MODEL_ID=\nOLLAMA_MODEL=\nOLLAMA_NUM_CTX=\nOLLAMA_KEEP_ALIVE=\nUSE_SEARXNG=\n",
         None,
     )
 
     settings = settings_module.load_settings()
 
     assert settings.use_local_model is True
-    assert settings.llm_model_mode == "dev"
-    assert settings.llm_model_policy == "auto"
+    assert settings.llm_model_id is None
     assert settings.ollama_model == "phi4-mini"
     assert settings.ollama_num_ctx == 8192
     assert settings.ollama_keep_alive == "5m"
     assert settings.use_searxng is False
-
-
-def test_llm_model_mode_accepts_prod(monkeypatch, tmp_path):
-    settings_module = _reload_settings(monkeypatch, tmp_path, "LLM_MODEL_MODE=prod\n", None)
-
-    settings = settings_module.load_settings()
-
-    assert settings.llm_model_mode == "prod"
-
-
-def test_llm_model_mode_rejects_invalid_value(monkeypatch, tmp_path):
-    settings_module = _reload_settings(monkeypatch, tmp_path, "LLM_MODEL_MODE=staging\n", None)
-
-    with pytest.raises(ValueError, match="LLM_MODEL_MODE"):
-        settings_module.load_settings()
 
 
 def test_resident_voice_segmenter_settings_read_from_env(monkeypatch, tmp_path):
@@ -380,8 +355,6 @@ def test_env_example_covers_current_settings_env_variables():
     assert advertised_advanced == []
     assert "LLM_MODELS" not in values
     assert values["JARVIS_LANGUAGE"] == "english"
-    assert values["LLM_MODEL_MODE"] == "dev"
-    assert values["LLM_MODEL_POLICY"] == "auto"
     assert values["LLM_MODEL_ID"] == ""
     assert values["OLLAMA_MODEL"] == "phi4-mini"
     assert (RETIRED_SETTING_NAMES - ENV_EXAMPLE_UNIMPLEMENTED_NAMES).isdisjoint(values)
@@ -405,6 +378,6 @@ def test_setting_env_classification_keeps_primary_starter_small():
             continue
         assert classification[name] in {"primary", "services", "secret"}
     for name in ENV_EXAMPLE_ADVANCED_NAMES:
-        assert classification[name] in {"advanced", "derived", "test-only"}
+        assert classification[name] in {"advanced", "derived"}
     for name in ENV_EXAMPLE_COMPATIBILITY_ALIAS_NAMES:
         assert classification[name] == "compatibility"

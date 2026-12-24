@@ -34,7 +34,7 @@ def _patch_startup(monkeypatch) -> None:
         lambda: StartupContext(
             report=report,  # type: ignore[arg-type]
             profile=report.profile,
-            extras=["dev"],
+            extras=["hw-cpu-base"],
             preflight=PreflightResult(tokens=["import:onnxruntime"], dll_discovery_log=[], probe_errors={}),
             readiness={},
         ),

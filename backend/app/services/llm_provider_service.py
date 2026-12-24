@@ -122,10 +122,6 @@ def prepare_llm_providers(
             )
         ),
         degraded_reason=getattr(primary_runtime, "reason", None),
-        model_mode=getattr(managed_resolution, "model_mode", None),
-        model_policy=getattr(managed_resolution, "model_policy", None),
-        model_role=getattr(managed_resolution, "model_role", None),
-        model_selection_reason=getattr(managed_resolution, "model_selection_reason", None),
     )
     return LLMProviderStartup(
         runtime=RoutedLLM(profiles=profiles, runtimes=runtimes, selection=selection),

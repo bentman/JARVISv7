@@ -38,7 +38,7 @@ def _fake_context() -> StartupContext:
     return StartupContext(
         report=report,
         profile=report.profile,
-        extras=["dev"],
+        extras=["hw-cpu-base"],
         preflight=_fake_preflight(),
         readiness={
             "stt": ("cpu", True, "stt ready"),
@@ -128,7 +128,7 @@ def test_regression_report_helpers_emit_structured_rows() -> None:
         report = validate_backend._format_regression_report(
             started_at="2026-04-24T14:50:00Z",
             report_path=Path("reports") / "validation" / "20260424145000-regression.txt",
-            fingerprint_line="[fingerprint] arch=amd64 python=3.12.10 extras=[dev] readiness=ready; tokens=1 profiled=unknown",
+            fingerprint_line="[fingerprint] arch=amd64 python=3.12.10 extras=[hw-cpu-base] readiness=ready; tokens=1 profiled=unknown",
             command=["python", "-m", "pytest", "-q"],
             validator_code=1,
             pytest_return_code=1,

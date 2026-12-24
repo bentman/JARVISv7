@@ -74,10 +74,6 @@ def _llm_runtime_trace(state: ApiState) -> tuple[tuple[str, bool, str], Selectio
         base_url=getattr(state.llm, "base_url", trace.base_url),
         selected_reason=getattr(state.llm, "selected_reason", trace.selected_reason),
         degraded_reason=degraded_reason,
-        model_mode=getattr(state.llm, "model_mode", trace.model_mode),
-        model_policy=getattr(state.llm, "model_policy", trace.model_policy),
-        model_role=getattr(state.llm, "model_role", trace.model_role),
-        model_selection_reason=getattr(state.llm, "model_selection_reason", trace.model_selection_reason),
     )
     return (str(device or "unknown"), available, reason), refreshed
 
@@ -105,10 +101,6 @@ def _family_readiness(
         base_url=trace.base_url if name == "llm" and trace is not None else None,
         selected_reason=trace.selected_reason if name == "llm" and trace is not None else None,
         degraded_reason=trace.degraded_reason if name == "llm" and trace is not None else None,
-        model_mode=trace.model_mode if name == "llm" and trace is not None else None,
-        model_policy=trace.model_policy if name == "llm" and trace is not None else None,
-        model_role=trace.model_role if name == "llm" and trace is not None else None,
-        model_selection_reason=trace.model_selection_reason if name == "llm" and trace is not None else None,
     )
 
 

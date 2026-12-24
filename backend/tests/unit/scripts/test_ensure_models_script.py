@@ -175,12 +175,12 @@ def test_invalid_url_zip_definition_without_handoff_still_fails(tmp_path: Path) 
 
 
 def test_verify_llm_single_file_artifact_reports_present_when_file_exists(tmp_path: Path) -> None:
-    model_file = tmp_path / "models" / "llm" / "assistant-small-q4" / "model-q4.gguf"
+    model_file = tmp_path / "models" / "llm" / "assistant-qwen3-4b-q4-portable" / "model-q4.gguf"
     model_file.parent.mkdir(parents=True)
     model_file.write_bytes(b"gguf")
     entry = ensure_models.ModelEntry(
         family="llm",
-        name="assistant-small-q4",
+        name="assistant-qwen3-4b-q4-portable",
         config={
             "local_path": str(model_file),
             "source": {
@@ -200,12 +200,12 @@ def test_verify_llm_single_file_artifact_reports_present_when_file_exists(tmp_pa
 
 
 def test_ensure_entry_skips_ready_llm_artifact(tmp_path: Path, monkeypatch) -> None:
-    model_file = tmp_path / "models" / "llm" / "assistant-small-q4" / "model-q4.gguf"
+    model_file = tmp_path / "models" / "llm" / "assistant-qwen3-4b-q4-portable" / "model-q4.gguf"
     model_file.parent.mkdir(parents=True)
     model_file.write_bytes(b"gguf")
     entry = ensure_models.ModelEntry(
         family="llm",
-        name="assistant-small-q4",
+        name="assistant-qwen3-4b-q4-portable",
         config={
             "local_path": str(model_file),
             "source": {
@@ -255,10 +255,10 @@ def test_verify_entry_directory_with_dot_in_name_reports_present_files(tmp_path:
 
 
 def test_verify_llm_single_file_artifact_reports_degraded_when_missing(tmp_path: Path) -> None:
-    model_file = tmp_path / "models" / "llm" / "assistant-small-q4" / "model-q4.gguf"
+    model_file = tmp_path / "models" / "llm" / "assistant-qwen3-4b-q4-portable" / "model-q4.gguf"
     entry = ensure_models.ModelEntry(
         family="llm",
-        name="assistant-small-q4",
+        name="assistant-qwen3-4b-q4-portable",
         config={
             "local_path": str(model_file),
             "source": {
@@ -277,10 +277,10 @@ def test_verify_llm_single_file_artifact_reports_degraded_when_missing(tmp_path:
 
 
 def test_ensure_llm_single_file_huggingface_dry_run_uses_catalog_file(tmp_path: Path) -> None:
-    model_file = tmp_path / "models" / "llm" / "assistant-small-q4" / "model-q4.gguf"
+    model_file = tmp_path / "models" / "llm" / "assistant-qwen3-4b-q4-portable" / "model-q4.gguf"
     entry = ensure_models.ModelEntry(
         family="llm",
-        name="assistant-small-q4",
+        name="assistant-qwen3-4b-q4-portable",
         config={
             "local_path": str(model_file),
             "source": {
@@ -294,7 +294,7 @@ def test_ensure_llm_single_file_huggingface_dry_run_uses_catalog_file(tmp_path: 
     result = ensure_models._ensure_entry(entry, dry_run=True)
 
     assert result["family"] == "llm"
-    assert result["model"] == "assistant-small-q4"
+    assert result["model"] == "assistant-qwen3-4b-q4-portable"
     assert result["dry_run"] is True
     assert result["acquired"] == ["model-q4.gguf"]
     assert result["ready"] is True
@@ -395,48 +395,23 @@ def test_verify_family_llm_defaults_to_selected_model(monkeypatch, tmp_path: Pat
     model_file.write_bytes(b"gguf")
     entry = ensure_models.ModelEntry(
         family="llm",
-        name="assistant-small-q4",
+        name="assistant-qwen3-4b-q4-portable",
         config={
             "local_path": str(model_file),
             "source": {"type": "huggingface", "repo_id": "org/m-GGUF", "file": "model.gguf"},
         },
     )
-    selected: list[tuple[str, str | None]] = []
+    selected: list[HardwareProfile] = []
 
     monkeypatch.setattr(ensure_models, "get_model_entry", lambda family, model_name=None: entry)
-    monkeypatch.setattr(
-        ensure_models,
-        "select_llm_model",
-        lambda route, profile, policy=None: selected.append((route, policy)) or type(  # type: ignore[func-returns-value]
-            "Selection",
-            (),
-            {
-                "model_id": "assistant-small-q4",
-                "mode": "prod",
-                "policy": policy or "auto",
-                "role": "balanced",
-                "hardware_selector": "windows_amd64_gpu_nvidia_cuda",
-            },
-        )(),
-    )
+    monkeypatch.setattr(ensure_models, "select_llm_model", lambda profile: selected.append(profile) or entry.name)  # type: ignore[func-returns-value]
+    host = HardwareProfile(os_name="windows", arch="amd64")
 
-    code, result = ensure_models._verify_family(
-        "llm",
-        None,
-        hardware_profile=HardwareProfile(os_name="windows", arch="amd64"),
-        llm_policy="balanced",
-    )
+    code, result = ensure_models._verify_family("llm", None, hardware_profile=host)
 
     assert code == 0
-    assert selected == [("voice_chat", "balanced")]
-    assert result["selection"] == {
-        "policy": "balanced",
-        "model": "assistant-small-q4",
-        "mode": "prod",
-        "role": "balanced",
-        "hardware_selector": "windows_amd64_gpu_nvidia_cuda",
-    }
-    assert [model["model"] for model in result["models"]] == ["assistant-small-q4"]
+    assert selected == [host]
+    assert [model["model"] for model in result["models"]] == ["assistant-qwen3-4b-q4-portable"]
 
 
 def test_verify_family_all_llm_keeps_full_catalog(monkeypatch, tmp_path: Path) -> None:
@@ -444,7 +419,7 @@ def test_verify_family_all_llm_keeps_full_catalog(monkeypatch, tmp_path: Path) -
     model_file.write_bytes(b"gguf")
     entry = ensure_models.ModelEntry(
         family="llm",
-        name="assistant-small-q4",
+        name="assistant-qwen3-4b-q4-portable",
         config={
             "local_path": str(model_file),
             "source": {"type": "huggingface", "repo_id": "org/m-GGUF", "file": "model.gguf"},
@@ -460,5 +435,4 @@ def test_verify_family_all_llm_keeps_full_catalog(monkeypatch, tmp_path: Path) -
     )
 
     assert code == 0
-    assert "selection" not in result
-    assert [model["model"] for model in result["models"]] == ["assistant-small-q4"]
+    assert [model["model"] for model in result["models"]] == ["assistant-qwen3-4b-q4-portable"]

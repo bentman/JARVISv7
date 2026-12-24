@@ -57,8 +57,6 @@ Common starter settings:
 
 ```dotenv
 USE_LOCAL_MODEL=true
-LLM_MODEL_MODE=dev
-LLM_MODEL_POLICY=auto
 LLM_MODEL_ID=
 USE_OLLAMA=false
 OLLAMA_MODEL=phi4-mini
@@ -68,7 +66,7 @@ USE_TAVILY=false
 TAVILY_API_KEY=
 ```
 
-Keep `LLM_MODEL_ID` blank for normal `dev` or `prod` model selection. A nonblank value is an explicit catalog-model override.
+Keep `LLM_MODEL_ID` blank to use the model for this host. A nonblank value names another model in `config/models/llm.yaml`.
 
 ## Bootstrap Checkpoints
 
@@ -160,23 +158,21 @@ backend/.venv/bin/python scripts/ensure_models.py --family wake --verify-only
 
 Remove `--verify-only` to acquire a missing or mismatched artifact.
 
-The default `dev` LLM mode selects the portable Qwen3 4B behavioral model. `prod` selects the host- and policy-matched Qwen3 catalog model.
+AMD64 hosts with NVIDIA CUDA use Qwen3 8B; every other host uses Qwen3 4B. When a CUDA host has to serve on the CPU, JARVIS uses the 4B model if it is downloaded and `LLM_MODEL_ID` is blank.
 
-Preview or acquire production local LLM mode:
+Preview or acquire the local LLM model:
 
 ```powershell
-$env:LLM_MODEL_MODE = "prod"
 .\backend\.venv\Scripts\python scripts\ensure_models.py --family llm --dry-run
 .\backend\.venv\Scripts\python scripts\ensure_models.py --family llm
 ```
 
 ```bash
-export LLM_MODEL_MODE=prod
 backend/.venv/bin/python scripts/ensure_models.py --family llm --dry-run
 backend/.venv/bin/python scripts/ensure_models.py --family llm
 ```
 
-Use `--all-llm` only when intentionally validating the full LLM catalog.
+Use `--all-llm` to include both models.
 
 ## Optional Local Services
 
@@ -217,7 +213,7 @@ docker compose down
 
 ## Backend Diagnostics
 
-Run the backend directly only for API development or diagnosis:
+Run the backend directly only for API work or diagnosis:
 
 ```powershell
 .\backend\.venv\Scripts\python scripts\run_backend.py
@@ -263,7 +259,7 @@ Voice diagnostic requires working STT, TTS, microphone, and audio output:
 backend/.venv/bin/python scripts/run_jarvis.py --voice-only --turns 1
 ```
 
-## Development Validation
+## Validation
 
 Environment and readiness:
 

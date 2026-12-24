@@ -22,14 +22,6 @@ _EXTRA_REQUIREMENT_SPECS: dict[str, tuple[str, ...]] = {
         "onnx>=1.16",
         "transformers>=4.40",
     ),
-    "dev": (
-        "pytest",
-        "pytest-cov",
-        "ruff",
-        "mypy",
-        "types-PyYAML",
-        "types-psutil",
-    ),
 }
 
 
@@ -59,8 +51,6 @@ def _extra_reason(profile: HardwareProfile, extra: str) -> str:
         return "intel gpu present"
     if extra == "hw-npu-qualcomm-qnn":
         return "qualcomm npu present"
-    if extra == "dev":
-        return "developer tooling baseline"
     return "selected by resolver"
 
 
@@ -101,7 +91,6 @@ def resolve_required_extras(profile: HardwareProfile) -> list[str]:
         extras.append("hw-gpu-intel")
     if profile.npu_available and profile.npu_vendor == "qualcomm":
         extras.append("hw-npu-qualcomm-qnn")
-    extras.append("dev")
     return extras
 
 

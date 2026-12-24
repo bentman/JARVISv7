@@ -11,8 +11,6 @@ ENV_EXAMPLE_FILE = REPO_ROOT / ".env.example"
 SETTING_ENV_CLASSIFICATION: dict[str, str] = {
     "JARVIS_LANGUAGE": "primary",
     "USE_LOCAL_MODEL": "primary",
-    "LLM_MODEL_MODE": "primary",
-    "LLM_MODEL_POLICY": "primary",
     "LLM_MODEL_ID": "advanced",
     "LLM_SERVE_PORT": "services",
     "JARVIS_SECRET_STORE_KEY": "secret",
@@ -23,7 +21,6 @@ SETTING_ENV_CLASSIFICATION: dict[str, str] = {
     "OLLAMA_MODEL": "primary",
     "OLLAMA_NUM_CTX": "advanced",
     "OLLAMA_KEEP_ALIVE": "advanced",
-    "JARVISV7_LIVE_TESTS": "test-only",
     "RESIDENT_VOICE_SPEECH_RMS_THRESHOLD": "advanced",
     "RESIDENT_VOICE_NO_SPEECH_TIMEOUT_SECONDS": "advanced",
     "RESIDENT_VOICE_SILENCE_END_SECONDS": "advanced",
@@ -96,24 +93,12 @@ def _env_str(name: str, default: str | None = None) -> str | None:
     return value
 
 
-def _env_choice(name: str, choices: set[str], default: str) -> str:
-    value = _env_str(name, default)
-    assert value is not None
-    selected = value.strip()
-    if selected not in choices:
-        allowed = ", ".join(sorted(choices))
-        raise ValueError(f"{name} must be one of: {allowed}")
-    return selected
-
-
 @dataclass(slots=True)
 class Settings:
     """Static, environment-independent defaults. Use load_settings() to read .env/.env.example."""
 
     jarvis_language: str = "english"
     use_local_model: bool = True
-    llm_model_mode: str = "dev"
-    llm_model_policy: str | None = "auto"
     llm_model_id: str | None = None
     llm_serve_port: int = 8080
     jarvis_secret_store_key: str | None = None
@@ -123,7 +108,6 @@ class Settings:
     ollama_model: str | None = "phi4-mini"
     ollama_num_ctx: int | None = 8192
     ollama_keep_alive: str = "5m"
-    live_tests: bool = False
     resident_voice_speech_rms_threshold: float = 0.012
     resident_voice_no_speech_timeout_seconds: float = 5.0
     resident_voice_silence_end_seconds: float = 0.5
@@ -155,8 +139,6 @@ def load_settings() -> Settings:
     return Settings(
         jarvis_language=_env_str("JARVIS_LANGUAGE", "english") or "english",
         use_local_model=_env_bool("USE_LOCAL_MODEL", True),
-        llm_model_mode=_env_choice("LLM_MODEL_MODE", {"dev", "prod"}, "dev"),
-        llm_model_policy=_env_str("LLM_MODEL_POLICY", "auto"),
         llm_model_id=_env_str("LLM_MODEL_ID"),
         llm_serve_port=_env_int("LLM_SERVE_PORT") or 8080,
         jarvis_secret_store_key=_env_str("JARVIS_SECRET_STORE_KEY"),
@@ -166,7 +148,6 @@ def load_settings() -> Settings:
         ollama_model=_env_str("OLLAMA_MODEL", "phi4-mini"),
         ollama_num_ctx=_env_int("OLLAMA_NUM_CTX") or 8192,
         ollama_keep_alive=_env_str("OLLAMA_KEEP_ALIVE", "5m") or "5m",
-        live_tests=_env_bool("JARVISV7_LIVE_TESTS", False),
         resident_voice_speech_rms_threshold=_env_float("RESIDENT_VOICE_SPEECH_RMS_THRESHOLD") or 0.012,
         resident_voice_no_speech_timeout_seconds=_env_float("RESIDENT_VOICE_NO_SPEECH_TIMEOUT_SECONDS") or 5.0,
         resident_voice_silence_end_seconds=_env_float("RESIDENT_VOICE_SILENCE_END_SECONDS") or 0.5,

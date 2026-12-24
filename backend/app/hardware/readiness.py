@@ -134,14 +134,14 @@ def derive_llm_device_readiness(
 
     resolved_flags = flags or derive_capability_flags(profile)
     try:
-        model_selection = select_llm_model(LLM_DEFAULT_ROUTE, profile, settings=resolved_settings)
+        model_id = select_llm_model(profile, settings=resolved_settings)
         resolution = resolve_llm_serve_profile(
             LLM_DEFAULT_ROUTE,
             profile,
             preflight,
             settings=resolved_settings,
             flags=resolved_flags,
-            model_name=model_selection.model_id,
+            model_name=model_id,
         )
     except ModelCatalogError as exc:
         return ("cpu", False, str(exc))

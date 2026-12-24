@@ -78,10 +78,6 @@ def _live_llama_cpp_runtime(live_llama_cpp_sidecar) -> LlamaCppLLM:
         serve_profile_id=resolution.serve_profile_id,
         accelerator=resolution.accelerator,
         selected_reason=resolution.selected_reason,
-        model_mode=resolution.model_mode,
-        model_policy=resolution.model_policy,
-        model_role=resolution.model_role,
-        model_selection_reason=resolution.model_selection_reason,
     )
     assert runtime.is_available(), runtime.reason
     return runtime
@@ -162,8 +158,6 @@ def test_text_turn_returns_deterministic_response_via_llama_cpp(live_llama_cpp_s
     assert runtime.model == live_llama_cpp_sidecar.resolution.model_id
     assert runtime.serve_profile_id == live_llama_cpp_sidecar.resolution.serve_profile_id
     assert runtime.accelerator == live_llama_cpp_sidecar.resolution.accelerator
-    if runtime.model_mode == "prod":
-        assert runtime.model != "assistant-small-q4"
     assert_llama_cpp_ready_contract(result.response_text, runtime=runtime)
 
 

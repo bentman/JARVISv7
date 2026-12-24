@@ -133,13 +133,13 @@ If only CPU devices appear, stop. Check the Windows GPU driver, OpenCL ICD regis
 Run from the repo root with the repo virtual environment.
 
 ```powershell
-backend\.venv\Scripts\python scripts\ensure_models.py --family llm --model assistant-small-q4 --verify-only
+backend\.venv\Scripts\python scripts\ensure_models.py --family llm --model assistant-qwen3-4b-q4-portable --verify-only
 ```
 
 Then run a managed local-turn proof:
 
 ```powershell
-cmd /c "set JARVISV7_LIVE_TESTS=1&& set USE_LOCAL_MODEL=true&& set LLM_MODEL_MODE=prod&& backend\.venv\Scripts\python -m pytest backend\tests\runtime\voice\test_llm_llama_cpp_live.py backend\tests\runtime\turn -q -m requires_llama_cpp"
+cmd /c "set JARVISV7_LIVE_TESTS=1&& set USE_LOCAL_MODEL=true&& backend\.venv\Scripts\python -m pytest backend\tests\runtime\voice\test_llm_llama_cpp_live.py backend\tests\runtime\turn -q -m requires_llama_cpp"
 ```
 
 Required evidence:
@@ -147,7 +147,7 @@ Required evidence:
 - JARVIS selects the Windows ARM64 Adreno OpenCL llama.cpp profile.
 - The profile reports `gpu.opencl.adreno` or equivalent Adreno OpenCL evidence.
 - llama.cpp logs mention OpenCL and the Qualcomm/Adreno device.
-- The live llama.cpp tests prove the selected prod model/profile metadata and deterministic `ready` response contract.
+- The live llama.cpp tests prove the selected model/profile metadata and deterministic `ready` response contract.
 - The process exits cleanly.
 
 ## Manual recovery path

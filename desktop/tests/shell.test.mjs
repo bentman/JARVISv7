@@ -33,7 +33,7 @@ test("Tauri must enable tray-icon support", async () => {
     assert.ok(lib.includes(label), `tray menu must include ${label}`);
   }
   assert.ok(backend.includes("run_backend.py"), "desktop must launch the backend entrypoint");
-  assert.ok(!`${backend}\n${lib}`.includes("run_jarvis.py"), "desktop must not launch the proving-host entrypoint");
+  assert.ok(!`${backend}\n${lib}`.includes("run_jarvis.py"), "desktop must not launch the diagnostic script");
   assert.ok(backend.includes('join("cache")'), "desktop must read backend daemon metadata under cache/");
   assert.ok(backend.includes("/daemon/status"), "desktop must probe daemon status before spawning");
   assert.ok(backend.includes("/daemon/shutdown"), "desktop daemon stop must use the token-protected backend route");

@@ -75,13 +75,13 @@ def _resolution(
     launch: dict[str, object] | None = None,
 ) -> LLMServeProfileResolution:
     binary_path = tmp_path / "bin" / profile_id / "llama-server.exe"
-    model_path = tmp_path / "models" / "assistant-small-q4" / "model.gguf"
+    model_path = tmp_path / "models" / "assistant-qwen3-4b-q4-portable" / "model.gguf"
     if binary_exists:
         _write_file(binary_path, b"exe")
     if model_exists:
         _write_file(model_path, b"gguf")
     return LLMServeProfileResolution(
-        model_id="assistant-small-q4",
+        model_id="assistant-qwen3-4b-q4-portable",
         route="voice_chat",
         serve_profile_id=profile_id,
         local_model_path=model_path,
@@ -114,7 +114,7 @@ def test_helper_build_command_passes_its_launch_options_and_turn_isolation(tmp_p
     assert command.argv == [
         str(resolution.binary_path),
         "--model", str(resolution.local_model_path),
-        "--alias", "assistant-small-q4",
+        "--alias", "assistant-qwen3-4b-q4-portable",
         "--host", "127.0.0.1",
         "--port", "8080",
         "--ctx-size", "8192",
@@ -144,7 +144,7 @@ def test_lifecycle_start_uses_mocked_process_creation_and_records_status(tmp_pat
     assert status.state == "running"
     assert status.running is True
     assert status.pid == 2468
-    assert status.model_id == "assistant-small-q4"
+    assert status.model_id == "assistant-qwen3-4b-q4-portable"
     assert status.serve_profile_id == "windows_amd64_cpu"
     assert status.last_command == calls[0]
     assert calls[0][0] == str(resolution.binary_path)
@@ -443,7 +443,7 @@ def test_installed_llama_serves_a_preset_fitted_to_the_gpu(
     assert calls[0][calls[0].index("--models-preset") + 1] == str(preset)
     assert "--model" not in calls[0]
     lines = preset.read_text(encoding="utf-8").splitlines()
-    assert "[assistant-small-q4]" in lines
+    assert "[assistant-qwen3-4b-q4-portable]" in lines
     for line in [*expected, "cache-type-k = q8_0", "cache-ram = 0", "parallel = 1", "cont-batching = false"]:
         assert line in lines
     assert not [line for line in lines if line.startswith(tuple(absent))] or not absent

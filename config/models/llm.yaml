@@ -1,59 +1,7 @@
-# Active Qwen3 non-thinking roles follow the family baseline:
-# temperature 0.7, top_p 0.8, top_k 20, repeat_penalty 1.0.
-# The legacy Qwen2.5 diagnostic follows its family baseline with repeat_penalty 1.1.
+# `cuda_model` runs on AMD64 hosts with NVIDIA CUDA, `default_model` everywhere else.
+# LLM_MODEL_ID overrides both.
 default_model: assistant-qwen3-4b-q4-portable
-
-llm_selection:
-  default_policy: auto
-  operator_env:
-    mode: LLM_MODEL_MODE
-    policy: LLM_MODEL_POLICY
-    model_override: LLM_MODEL_ID
-  modes:
-    dev:
-      model: assistant-qwen3-4b-q4-portable
-      role: dev
-      status: active-development-behavioral-default
-    prod:
-      role_mapping: production
-  roles:
-    diagnostic:
-      model: assistant-qwen3-0p6b-q8-diagnostic
-      status: active
-    portable:
-      model: assistant-qwen3-4b-q4-portable
-      status: active
-    balanced:
-      model: assistant-qwen3-8b-q5-balanced
-      status: active
-    quality:
-      model: assistant-qwen3-14b-q4-quality
-      status: active-amd64-cuda
-  policies:
-    auto:
-      linux_amd64_gpu_nvidia_cuda: balanced
-      linux_amd64_cpu: portable
-      windows_amd64_gpu_nvidia_cuda: balanced
-      windows_amd64_cpu: portable
-      windows_arm64_cpu: portable
-      linux_arm64_cpu: portable
-      windows_amd64_gpu_amd: portable
-      windows_amd64_gpu_intel: portable
-      windows_arm64_gpu_qualcomm_adreno_opencl: portable
-      windows_arm64_npu_qualcomm_base: portable
-      windows_arm64_npu_qualcomm_qnn: portable
-    portable:
-      "*": portable
-    balanced:
-      linux_amd64_gpu_nvidia_cuda: balanced
-      windows_amd64_gpu_nvidia_cuda: balanced
-      "*": portable
-    quality:
-      linux_amd64_gpu_nvidia_cuda: quality
-      windows_amd64_gpu_nvidia_cuda: quality
-      "*": portable
-    diagnostic:
-      "*": diagnostic
+cuda_model: assistant-qwen3-8b-q5-balanced
 
 # Tried in this order on a matching host. The CPU profile is the only fallback.
 # `command` names an installed program that `scripts/provision.py install` provides.
@@ -182,49 +130,24 @@ ollama:
   version_note: "Ollama HTTP API validated with local phi4-mini; requests keep the model resident for 5m by default, with OLLAMA_KEEP_ALIVE as the advanced operator override."
 
 models:
-  # Retained for explicit plumbing/startup diagnostics; no mode or policy selects it.
-  assistant-small-q4:
+  assistant-qwen3-4b-q4-portable:
     family: llm
     runtime: llama_cpp
     format: gguf
     quantization: q4_k_m
-    local_path: models/llm/assistant-small-q4/qwen2.5-0.5b-instruct-q4_k_m.gguf
+    local_path: models/llm/assistant-qwen3-4b-q4-portable/Qwen3-4B-Q4_K_M.gguf
     source:
       type: huggingface
-      repo_id: Qwen/Qwen2.5-0.5B-Instruct-GGUF
-      file: qwen2.5-0.5b-instruct-q4_k_m.gguf
-      expected_size_mb: 491
+      repo_id: Qwen/Qwen3-4B-GGUF
+      file: Qwen3-4B-Q4_K_M.gguf
+      expected_size_mb: 2498
     routes: &shared_llm_routes
       - voice_chat
       - text_chat
       - research
       - code_plan
       - tool_plan
-    generation_defaults:
-      temperature: 0.7
-      top_p: 0.8
-      top_k: 20
-      repeat_penalty: 1.1
-      max_tokens: 256
-      stop:
-        - "\nUser:"
-        - "\nAssistant:"
-        - "User:"
-        - "Assistant:"
-    serve_profiles: *serve_profiles
-
-  assistant-qwen3-0p6b-q8-diagnostic:
-    family: llm
-    runtime: llama_cpp
-    format: gguf
-    quantization: q8_0
-    local_path: models/llm/assistant-qwen3-0p6b-q8-diagnostic/Qwen3-0.6B-Q8_0.gguf
-    source:
-      type: huggingface
-      repo_id: Qwen/Qwen3-0.6B-GGUF
-      file: Qwen3-0.6B-Q8_0.gguf
-      expected_size_mb: 640
-    routes: *shared_llm_routes
+    # The Qwen3 non-thinking baseline.
     generation_defaults: &shared_qwen3_generation_defaults
       temperature: 0.7
       top_p: 0.8
@@ -240,21 +163,6 @@ models:
         - "Assistant:"
     serve_profiles: *serve_profiles
 
-  assistant-qwen3-4b-q4-portable:
-    family: llm
-    runtime: llama_cpp
-    format: gguf
-    quantization: q4_k_m
-    local_path: models/llm/assistant-qwen3-4b-q4-portable/Qwen3-4B-Q4_K_M.gguf
-    source:
-      type: huggingface
-      repo_id: Qwen/Qwen3-4B-GGUF
-      file: Qwen3-4B-Q4_K_M.gguf
-      expected_size_mb: 2498
-    routes: *shared_llm_routes
-    generation_defaults: *shared_qwen3_generation_defaults
-    serve_profiles: *serve_profiles
-
   assistant-qwen3-8b-q5-balanced:
     family: llm
     runtime: llama_cpp
@@ -266,21 +174,6 @@ models:
       repo_id: Qwen/Qwen3-8B-GGUF
       file: Qwen3-8B-Q5_K_M.gguf
       expected_size_mb: 5852
-    routes: *shared_llm_routes
-    generation_defaults: *shared_qwen3_generation_defaults
-    serve_profiles: *serve_profiles
-
-  assistant-qwen3-14b-q4-quality:
-    family: llm
-    runtime: llama_cpp
-    format: gguf
-    quantization: q4_k_m
-    local_path: models/llm/assistant-qwen3-14b-q4-quality/Qwen3-14B-Q4_K_M.gguf
-    source:
-      type: huggingface
-      repo_id: Qwen/Qwen3-14B-GGUF
-      file: Qwen3-14B-Q4_K_M.gguf
-      expected_size_mb: 9002
     routes: *shared_llm_routes
     generation_defaults: *shared_qwen3_generation_defaults
     serve_profiles: *serve_profiles

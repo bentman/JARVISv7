@@ -26,10 +26,6 @@ def _live_llama_cpp_runtime(live_llama_cpp_sidecar, *, deterministic: bool = Tru
         serve_profile_id=resolution.serve_profile_id,
         accelerator=resolution.accelerator,
         selected_reason=resolution.selected_reason,
-        model_mode=resolution.model_mode,
-        model_policy=resolution.model_policy,
-        model_role=resolution.model_role,
-        model_selection_reason=resolution.model_selection_reason,
     )
     assert runtime.is_available(), runtime.reason
     return runtime
@@ -50,13 +46,8 @@ def test_llm_llama_cpp_sidecar_is_available(live_llama_cpp_sidecar):
         "llama.cpp health endpoint reachable",
     }
     assert runtime.model == resolution.model_id
-    assert runtime.model_mode == resolution.model_mode
-    assert runtime.model_policy == resolution.model_policy
-    assert runtime.model_role == resolution.model_role
     assert runtime.serve_profile_id == resolution.serve_profile_id
     assert runtime.accelerator == resolution.accelerator
-    if runtime.model_mode == "prod":
-        assert runtime.model != "assistant-small-q4"
 
 
 @pytest.mark.live

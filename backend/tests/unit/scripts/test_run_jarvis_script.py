@@ -79,7 +79,7 @@ def _patch_startup(monkeypatch, *, stt_ready: bool = True) -> None:
         lambda: SimpleNamespace(
             report=report,
             profile=report.profile,
-            extras=["dev"],
+            extras=["hw-cpu-base"],
             preflight=_fake_preflight(),
             readiness={
                 "stt": ("cpu", stt_ready, "stt reason"),
@@ -101,7 +101,7 @@ def test_dry_run_prints_fingerprint_first_and_startup_plan_exits_zero(monkeypatc
 
     assert exit_code == 0
     assert output[0].startswith("[fingerprint]")
-    assert "JARVISv7 proving host startup" in output[1]
+    assert "JARVISv7 diagnostic startup" in output[1]
     assert any("readiness stt" in line for line in output)
     assert calls == []
 
@@ -142,7 +142,7 @@ def test_build_engine_uses_backend_provider_preparation_helper(monkeypatch) -> N
     context = run_jarvis.StartupContext(
         report=_fake_report(),  # type: ignore[arg-type]
         profile=_fake_report().profile,
-        extras=["dev"],
+        extras=["hw-cpu-base"],
         preflight=_fake_preflight(),
         readiness={
             "stt": ("cpu", True, "stt ready"),
@@ -278,17 +278,6 @@ def test_trace_to_writes_trace_through_trace_writer(monkeypatch, capsys, tmp_pat
     trace_path = tmp_path / "20260427000000" / "turn-trace.txt"
     assert trace_path.exists()
     assert "turn_id=turn-trace" in trace_path.read_text(encoding="utf-8")
-
-
-def test_policy_override_is_parsed_and_reported_not_applied(monkeypatch, capsys, tmp_path) -> None:
-    _patch_startup(monkeypatch)
-    policy_path = tmp_path / "policy.yaml"
-
-    exit_code = run_jarvis.main(["--dry-run", "--policy-override", str(policy_path)])
-    output = capsys.readouterr().out
-
-    assert exit_code == 0
-    assert f"policy_override={policy_path} status=parsed-not-applied" in output
 
 
 def test_verbose_dry_run_keeps_fingerprint_first(monkeypatch, capsys) -> None:

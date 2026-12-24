@@ -103,13 +103,13 @@ def test_install_composes_correct_pip_command_from_resolver(monkeypatch, capsys)
     output = capsys.readouterr().out
 
     assert exit_code == 0
-    assert provision._build_pip_install_command(["hw-cpu-base", "hw-x64-base", "hw-x64-ort-cpu", "dev"]) == [
+    assert provision._build_pip_install_command(["hw-cpu-base", "hw-x64-base", "hw-x64-ort-cpu"]) == [
         provision.sys.executable,
         "-m",
         "pip",
         "install",
         "-e",
-        ".[hw-cpu-base,hw-x64-base,hw-x64-ort-cpu,dev]",
+        ".[hw-cpu-base,hw-x64-base,hw-x64-ort-cpu]",
     ]
     assert "pip install -e" in output
 
@@ -122,13 +122,13 @@ def test_arm64_qnn_install_uses_only_editable_install(monkeypatch) -> None:
 
     exit_code = provision._run_install(
         profile,
-        ["hw-cpu-base", "hw-arm64-base", "hw-npu-qualcomm-qnn", "dev"],
+        ["hw-cpu-base", "hw-arm64-base", "hw-npu-qualcomm-qnn"],
     )
 
     assert exit_code == 0
     assert commands == [
         provision._build_pip_install_command(
-            ["hw-cpu-base", "hw-arm64-base", "hw-npu-qualcomm-qnn", "dev"]
+            ["hw-cpu-base", "hw-arm64-base", "hw-npu-qualcomm-qnn"]
         )
     ]
 
@@ -189,7 +189,7 @@ def test_openwakeword_requirement_applies_to_linux_x64_and_windows_hosts() -> No
 def test_linux_install_uses_no_deps_only_for_openwakeword(monkeypatch) -> None:
     commands: list[list[str]] = []
     profile = HardwareProfile(os_name="linux", arch="amd64")
-    extras = ["hw-cpu-base", "hw-x64-base", "hw-x64-ort-cpu", "dev"]
+    extras = ["hw-cpu-base", "hw-x64-base", "hw-x64-ort-cpu"]
     requirements = [
         "fastapi>=0.110",
         "onnxruntime>=1.17; platform_machine=='AMD64' or platform_machine=='x86_64'",
@@ -212,7 +212,7 @@ def test_linux_install_uses_no_deps_only_for_openwakeword(monkeypatch) -> None:
 def test_linux_cuda_install_does_not_swap_cpu_ort_for_gpu_ort(monkeypatch) -> None:
     commands: list[list[str]] = []
     profile = _linux_cuda_profile()
-    extras = ["hw-cpu-base", "hw-x64-base", "hw-x64-ort-cpu", "hw-gpu-nvidia-cuda", "dev"]
+    extras = ["hw-cpu-base", "hw-x64-base", "hw-x64-ort-cpu", "hw-gpu-nvidia-cuda"]
     monkeypatch.setattr(provision, "_run_pip_install", lambda command: commands.append(command) or 0)  # type: ignore[func-returns-value]
 
     exit_code = provision._run_install(profile, extras)
@@ -271,8 +271,8 @@ def test_windows_openwakeword_resolution_keeps_the_editable_install_path() -> No
 
         assert "openwakeword" in names
         assert {"scipy", "scikit_learn", "tflite_runtime"} & names == set()
-        assert provision._install_commands(profile, ["hw-cpu-base", extra, "dev"]) == [
-            provision._build_pip_install_command(["hw-cpu-base", extra, "dev"])
+        assert provision._install_commands(profile, ["hw-cpu-base", extra]) == [
+            provision._build_pip_install_command(["hw-cpu-base", extra])
         ]
 
 

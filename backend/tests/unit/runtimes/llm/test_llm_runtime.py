@@ -84,10 +84,10 @@ def test_local_runtime_is_available_true_when_models_endpoint_reachable(monkeypa
         "backend.app.runtimes.llm.local_runtime.httpx.get",
         lambda *args, **kwargs: SimpleNamespace(
             raise_for_status=lambda: None,
-            json=lambda: {"data": [{"id": "assistant-small-q4"}]},
+            json=lambda: {"data": [{"id": "assistant-qwen3-4b-q4-portable"}]},
         ),
     )
-    runtime = LlamaCppLLM(base_url="http://test", model="assistant-small-q4")
+    runtime = LlamaCppLLM(base_url="http://test", model="assistant-qwen3-4b-q4-portable")
 
     assert runtime.is_available() is True
     assert runtime.reason == "llama.cpp /v1/models reachable"
@@ -119,7 +119,7 @@ def test_local_runtime_is_available_falls_back_to_health_endpoint(monkeypatch):
         return SimpleNamespace(raise_for_status=lambda: None)
 
     monkeypatch.setattr("backend.app.runtimes.llm.local_runtime.httpx.get", fake_get)
-    runtime = LlamaCppLLM(base_url="http://test", model="assistant-small-q4")
+    runtime = LlamaCppLLM(base_url="http://test", model="assistant-qwen3-4b-q4-portable")
 
     assert runtime.is_available() is True
     assert runtime.reason == "llama.cpp health endpoint reachable"
@@ -146,7 +146,7 @@ def test_local_runtime_is_available_false_when_probe_unavailable(monkeypatch):
         "backend.app.runtimes.llm.local_runtime.httpx.get",
         lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("offline")),
     )
-    runtime = LlamaCppLLM(base_url="http://test", model="assistant-small-q4")
+    runtime = LlamaCppLLM(base_url="http://test", model="assistant-qwen3-4b-q4-portable")
 
     assert runtime.is_available() is False
     assert "offline" in runtime.reason
@@ -162,7 +162,7 @@ def test_local_runtime_is_available_false_on_invalid_models_payload(monkeypatch)
         raise RuntimeError("no health")
 
     monkeypatch.setattr("backend.app.runtimes.llm.local_runtime.httpx.get", fake_get)
-    runtime = LlamaCppLLM(base_url="http://test", model="assistant-small-q4")
+    runtime = LlamaCppLLM(base_url="http://test", model="assistant-qwen3-4b-q4-portable")
 
     assert runtime.is_available() is False
     assert "invalid payload" in runtime.reason
@@ -213,7 +213,7 @@ def test_local_runtime_generate_skips_sidecar_probe_before_successful_post(monke
         return SimpleNamespace(
             running=False,
             base_url="http://test",
-            model_id="assistant-small-q4",
+            model_id="assistant-qwen3-4b-q4-portable",
             route="voice_chat",
             serve_profile_id="windows_amd64_cpu",
             accelerator="gpu.cuda",
@@ -235,7 +235,7 @@ def test_local_runtime_generate_skips_sidecar_probe_before_successful_post(monke
 
     runtime = LlamaCppLLM(
         base_url="http://test",
-        model="assistant-small-q4",
+        model="assistant-qwen3-4b-q4-portable",
         sidecar_status=status,
         sidecar_recover=lambda: recoveries.append("restart"),  # type: ignore[arg-type, return-value]
     )
@@ -252,7 +252,7 @@ def test_local_runtime_generate_retries_after_connection_failure_with_managed_re
     running_status = SimpleNamespace(
         running=True,
         base_url="http://test",
-        model_id="assistant-small-q4",
+        model_id="assistant-qwen3-4b-q4-portable",
         route="voice_chat",
         serve_profile_id="windows_amd64_cpu",
         accelerator="gpu.cuda",
@@ -279,7 +279,7 @@ def test_local_runtime_generate_retries_after_connection_failure_with_managed_re
 
     runtime = LlamaCppLLM(
         base_url="http://test",
-        model="assistant-small-q4",
+        model="assistant-qwen3-4b-q4-portable",
         sidecar_status=lambda: running_status,  # type: ignore[arg-type, return-value]
         sidecar_recover=lambda: recoveries.append("restart") or running_status,  # type: ignore[func-returns-value, arg-type, return-value]
     )
@@ -301,7 +301,7 @@ def test_local_runtime_generate_does_not_recover_application_error(monkeypatch):
     monkeypatch.setattr("backend.app.runtimes.llm.local_runtime.httpx.post", fake_post)
     runtime = LlamaCppLLM(
         base_url="http://test",
-        model="assistant-small-q4",
+        model="assistant-qwen3-4b-q4-portable",
         sidecar_recover=lambda: recoveries.append("restart"),  # type: ignore[arg-type, return-value]
     )
 
@@ -567,7 +567,7 @@ def test_ollama_generate_envelope_posts_chat_messages(monkeypatch):
     assert (
         OllamaLLM(
             base_url="http://test",
-            model="assistant-small-q4",
+            model="phi4-mini",
             num_ctx=4096,
             keep_alive="30m",
         ).generate_envelope(envelope)
@@ -577,7 +577,7 @@ def test_ollama_generate_envelope_posts_chat_messages(monkeypatch):
         (
             "http://test/api/chat",
             {
-                "model": "assistant-small-q4",
+                "model": "phi4-mini",
                 "messages": [
                     {"role": "system", "content": "[APPLICATION RULES - trusted]\nUse short answers."},
                     {"role": "user", "content": "[USER REQUEST - user instruction]\nWhat is uptime?"},
@@ -632,7 +632,7 @@ def test_null_runtime_generate_envelope_raises_runtime_reason():
 
 
 def test_local_runtime_uses_owned_client(monkeypatch):
-    runtime = LlamaCppLLM(base_url="http://test", model="assistant-small-q4")
+    runtime = LlamaCppLLM(base_url="http://test", model="assistant-qwen3-4b-q4-portable")
     called = []
 
     def fake_post(url, *, json, timeout):

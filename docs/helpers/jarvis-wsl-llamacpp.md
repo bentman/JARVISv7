@@ -133,7 +133,7 @@ Before installation, the helper requires:
 
 ## Production model and runtime closeout
 
-The helper verifies only the selected production LLM:
+The helper verifies only the selected LLM:
 
 ```bash
 backend/.venv/bin/python scripts/ensure_models.py --family llm --verify-only
@@ -147,7 +147,7 @@ backend/.venv/bin/python scripts/ensure_models.py --family llm --verify-only
 backend/.venv/bin/python scripts/validate_backend.py runtime --families llm --devices cuda
 ```
 
-Managed production validation completed with the selected balanced GGUF: the sidecar started, health and `/v1/models` succeeded, a real completion succeeded with CUDA GPU-layer offload, and cleanup left no `llama-server` process. Reproduce the focused live proof with:
+Managed validation completed with the Qwen3 8B GGUF: the sidecar started, health and `/v1/models` succeeded, a real completion succeeded with CUDA GPU-layer offload, and cleanup left no `llama-server` process. Reproduce the focused live proof with:
 
 ```bash
 JARVISV7_LIVE_TESTS=true backend/.venv/bin/python scripts/validate_backend.py runtime --families llm --devices cuda

@@ -43,7 +43,7 @@ def _fake_preflight_helpers():
 
 def _fake_profile_context() -> ProfileContext:
     report = _fake_report()
-    return ProfileContext(report=report, profile=report.profile, extras=["dev"])  # type: ignore[arg-type]
+    return ProfileContext(report=report, profile=report.profile, extras=["hw-cpu-base"])  # type: ignore[arg-type]
 
 
 def _fake_startup_context() -> StartupContext:

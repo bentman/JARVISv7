@@ -19,16 +19,16 @@ def test_preflight_emits_import_token_for_installed_package(monkeypatch) -> None
     preflight._CACHE.clear()
 
     def fake_import(name: str):
-        if name == "pytest":
+        if name == "onnx_asr":
             return SimpleNamespace(__name__=name)
         raise ModuleNotFoundError(name)
 
     monkeypatch.setattr(preflight.importlib, "import_module", fake_import)
     monkeypatch.setattr(preflight, "_bootstrap_windows_dlls", lambda profile, tokens, log: None)
 
-    result = preflight.run_preflight(_make_profile(os_name="linux"), ["dev"])
+    result = preflight.run_preflight(_make_profile(os_name="linux"), ["hw-x64-base"])
 
-    assert "import:pytest" in result.tokens
+    assert "import:onnx_asr" in result.tokens
 
 
 def test_preflight_emits_missing_token_for_uninstalled_package(monkeypatch) -> None:
@@ -40,10 +40,10 @@ def test_preflight_emits_missing_token_for_uninstalled_package(monkeypatch) -> N
     monkeypatch.setattr(preflight.importlib, "import_module", fake_import)
     monkeypatch.setattr(preflight, "_bootstrap_windows_dlls", lambda profile, tokens, log: None)
 
-    result = preflight.run_preflight(_make_profile(os_name="linux"), ["dev"])
+    result = preflight.run_preflight(_make_profile(os_name="linux"), ["hw-x64-base"])
 
-    assert "import:pytest:MISSING" in result.tokens
-    assert "pytest" in result.probe_errors
+    assert "import:onnx_asr:MISSING" in result.tokens
+    assert "onnx_asr" in result.probe_errors
 
 
 def test_preflight_is_idempotent_in_same_process(monkeypatch) -> None:
@@ -55,14 +55,14 @@ def test_preflight_is_idempotent_in_same_process(monkeypatch) -> None:
 
     def fake_imports(installed_extras, tokens, probe_errors, profile):
         calls["imports"] += 1
-        tokens.append("import:pytest")
+        tokens.append("import:onnx_asr")
 
     monkeypatch.setattr(preflight, "_bootstrap_windows_dlls", fake_bootstrap)
     monkeypatch.setattr(preflight, "_probe_imports", fake_imports)
     monkeypatch.setattr(preflight, "_probe_execution_providers", lambda tokens, errors: None)
 
-    first = preflight.run_preflight(_make_profile(os_name="linux"), ["dev"])
-    second = preflight.run_preflight(_make_profile(os_name="linux"), ["dev"])
+    first = preflight.run_preflight(_make_profile(os_name="linux"), ["hw-x64-base"])
+    second = preflight.run_preflight(_make_profile(os_name="linux"), ["hw-x64-base"])
 
     assert first.tokens == second.tokens
     assert calls == {"bootstrap": 1, "imports": 1}
@@ -207,14 +207,12 @@ def test_preflight_ep_probe_skipped_when_onnxruntime_not_imported(monkeypatch) -
         calls.append(name)
         if name == "onnxruntime":
             raise AssertionError("onnxruntime should not be probed without the import token")
-        if name in {"pytest", "pytest_cov", "httpx2", "ruff", "mypy"}:
-            return SimpleNamespace(__name__=name)
         raise ModuleNotFoundError(name)
 
     monkeypatch.setattr(preflight.importlib, "import_module", fake_import)
     monkeypatch.setattr(preflight, "_bootstrap_windows_dlls", lambda profile, tokens, log: None)
 
-    result = preflight.run_preflight(_make_profile(os_name="linux"), ["dev"])
+    result = preflight.run_preflight(_make_profile(os_name="linux"), ["hw-cpu-base"])
 
     assert "onnxruntime" not in calls
     assert "ep:CUDAExecutionProvider" not in result.tokens

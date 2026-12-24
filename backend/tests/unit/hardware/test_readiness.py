@@ -189,7 +189,7 @@ def test_llm_readiness_reports_custom_when_ollama_configured() -> None:
 def test_llm_readiness_delegates_to_catalog_when_nothing_customized(monkeypatch) -> None:
     monkeypatch.setattr(
         "backend.app.models.llm_selection.select_llm_model",
-        lambda route, profile, settings=None: SimpleNamespace(model_id="fake-model"),
+        lambda profile, settings=None: "fake-model",
     )
     monkeypatch.setattr(
         "backend.app.models.llm_profiles.resolve_llm_serve_profile",
@@ -213,7 +213,7 @@ def test_llm_readiness_delegates_to_catalog_when_nothing_customized(monkeypatch)
 def test_llm_readiness_reports_catalog_degraded_reason(monkeypatch) -> None:
     monkeypatch.setattr(
         "backend.app.models.llm_selection.select_llm_model",
-        lambda route, profile, settings=None: SimpleNamespace(model_id="fake-model"),
+        lambda profile, settings=None: "fake-model",
     )
     monkeypatch.setattr(
         "backend.app.models.llm_profiles.resolve_llm_serve_profile",

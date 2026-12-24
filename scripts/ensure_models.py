@@ -51,7 +51,6 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--verify-only", action="store_true")
     parser.add_argument("--family", choices=ALL_FAMILIES)
     parser.add_argument("--model")
-    parser.add_argument("--llm-policy")
     parser.add_argument("--all-llm", action="store_true")
     return parser.parse_args(argv)
 
@@ -269,19 +268,14 @@ def _verify_family(
     family: str,
     model_name: str | None = None,
     hardware_profile: HardwareProfile | None = None,
-    llm_policy: str | None = None,
     all_llm: bool = False,
 ) -> tuple[int, dict[str, Any]]:
     if model_name:
         entries = [get_model_entry(family, model_name)]
-        selected_policy: str | None = None
     elif family == "llm" and not all_llm and hardware_profile is not None:
-        selection = select_llm_model("voice_chat", hardware_profile, policy=llm_policy)
-        entries = [get_model_entry(family, selection.model_id)]
-        selected_policy = selection
+        entries = [get_model_entry(family, select_llm_model(hardware_profile))]
     else:
         entries = [ModelEntry(family=family, name=name, config=config) for name, config in list_models(family).items()]
-        selected_policy = None
 
     results = [
         _skipped_entry(entry, reason)
@@ -296,14 +290,6 @@ def _verify_family(
         "models": results,
         "ready": all(result["ready"] for result in results),
     }
-    if family == "llm" and selected_policy is not None:
-        payload["selection"] = {
-            "policy": selected_policy.policy,
-            "model": entries[0].name,
-            "mode": selected_policy.mode,
-            "role": selected_policy.role,
-            "hardware_selector": selected_policy.hardware_selector,
-        }
     return (0 if all(result["ready"] for result in results) else 1), payload
 
 
@@ -448,19 +434,14 @@ def _ensure_family(
     model_name: str | None,
     dry_run: bool,
     hardware_profile: HardwareProfile | None = None,
-    llm_policy: str | None = None,
     all_llm: bool = False,
 ) -> tuple[int, dict[str, Any]]:
     if model_name:
         entries = [get_model_entry(family, model_name)]
-        selected_policy: str | None = None
     elif family == "llm" and not all_llm and hardware_profile is not None:
-        selection = select_llm_model("voice_chat", hardware_profile, policy=llm_policy)
-        entries = [get_model_entry(family, selection.model_id)]
-        selected_policy = selection
+        entries = [get_model_entry(family, select_llm_model(hardware_profile))]
     else:
         entries = [ModelEntry(family=family, name=name, config=config) for name, config in list_models(family).items()]
-        selected_policy = None
 
     results = [
         _skipped_entry(entry, reason)
@@ -475,14 +456,6 @@ def _ensure_family(
         "models": results,
         "ready": all(result["ready"] for result in results),
     }
-    if family == "llm" and selected_policy is not None:
-        payload["selection"] = {
-            "policy": selected_policy.policy,
-            "model": entries[0].name,
-            "mode": selected_policy.mode,
-            "role": selected_policy.role,
-            "hardware_selector": selected_policy.hardware_selector,
-        }
     return (0 if all(result["ready"] for result in results) else 1), payload
 
 
@@ -503,7 +476,6 @@ def main(argv: list[str] | None = None) -> int:
                 family,
                 args.model,
                 hardware_profile=report.profile,
-                llm_policy=args.llm_policy,
                 all_llm=args.all_llm,
             )
         else:
@@ -512,7 +484,6 @@ def main(argv: list[str] | None = None) -> int:
                 args.model,
                 args.dry_run,
                 hardware_profile=report.profile,
-                llm_policy=args.llm_policy,
                 all_llm=args.all_llm,
             )
         exit_code = max(exit_code, code)

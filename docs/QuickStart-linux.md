@@ -194,7 +194,7 @@ If `families.llm.ready` is false, read its `reason`. When another program holds 
 - Model providers, Ollama, cloud escalation, and credentials: [OperationsGuide.md](OperationsGuide.md#model-providers)
 - Model artifact repair: [OperationsGuide.md](OperationsGuide.md#model-acquisition)
 - Backend diagnostics: [OperationsGuide.md](OperationsGuide.md#backend-diagnostics)
-- Validation tiers: [OperationsGuide.md](OperationsGuide.md#development-validation)
+- Validation tiers: [OperationsGuide.md](OperationsGuide.md#validation)
 - Linux audio and WSL diagnosis: [OperationsGuide.md](OperationsGuide.md#linux-audio-and-wsl)
 - Ubuntu 22.04 Python setup: [OperationsGuide.md](OperationsGuide.md#ubuntu-2204-python)
 - LLM server port, context, and updates: [OperationsGuide.md](OperationsGuide.md#installed-llm-server)

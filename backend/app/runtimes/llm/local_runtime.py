@@ -45,10 +45,6 @@ class LlamaCppLLM(LLMBase):
         serve_profile_id: str | None = None,
         accelerator: str | None = None,
         selected_reason: str | None = None,
-        model_mode: str | None = None,
-        model_policy: str | None = None,
-        model_role: str | None = None,
-        model_selection_reason: str | None = None,
         context_size: int = 2048,
     ) -> None:
         self.base_url = (base_url or "").rstrip("/")
@@ -62,10 +58,6 @@ class LlamaCppLLM(LLMBase):
         self.serve_profile_id = serve_profile_id
         self.accelerator = accelerator
         self.selected_reason = selected_reason
-        self.model_mode = model_mode
-        self.model_policy = model_policy
-        self.model_role = model_role
-        self.model_selection_reason = model_selection_reason
         self.context_size = context_size
         self.reason = "not probed"
         self.client = httpx.Client()

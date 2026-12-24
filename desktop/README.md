@@ -21,13 +21,13 @@ Use repo-local desktop dependencies. Do not install Tauri globally for this repo
 
 ## Host prerequisites
 
-Desktop development requires Node.js/npm, Rust, the Tauri Windows prerequisites, and the relevant MSVC build tools for the target architecture.
+Building the desktop requires Node.js/npm, Rust, the Tauri Windows prerequisites, and the relevant MSVC build tools for the target architecture.
 
 Windows ARM64 work should prefer native ARM64 tooling when available. Cross-compiling from x64 to ARM64 is an escape hatch; make the target and validation host explicit when using it.
 
 ## Boundary
 
-`scripts/run_jarvis.py` is a developer/proving-host diagnostic tool, not the shipping desktop path.
+`scripts/run_jarvis.py` is a diagnostic tool, not the desktop app.
 
 The desktop shell should call backend APIs through existing client boundaries and display backend-reported status truthfully. If the UI needs state the backend does not expose, add or update the backend API contract rather than scraping logs or duplicating runtime logic.
 

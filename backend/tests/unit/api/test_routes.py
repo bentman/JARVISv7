@@ -83,16 +83,12 @@ class _FakeLLM:
 
 
 class _FakeLocalLLM(_FakeLLM):
-    model = "assistant-small-q4"
+    model = "assistant-qwen3-4b-q4-portable"
     route = "voice_chat"
     serve_profile_id = "windows_amd64_gpu_nvidia_cuda"
     accelerator = "gpu.cuda"
     base_url = "http://127.0.0.1:8080"
     selected_reason = "selected current-host gpu.cuda serve profile windows_amd64_gpu_nvidia_cuda"
-    model_mode = "prod"
-    model_policy = "auto"
-    model_role = "balanced"
-    model_selection_reason = "policy auto mapped windows_amd64_gpu_nvidia_cuda to role balanced"
     reason = "llama.cpp /v1/models reachable"
 
     def runtime_name(self) -> str:
@@ -280,7 +276,7 @@ def _state() -> ApiState:
     state = ApiState(
         report=FullCapabilityReport(profile=profile, flags=flags),
         profile=profile,
-        extras=["dev"],
+        extras=["hw-cpu-base"],
         preflight=PreflightResult(tokens=["import:onnxruntime"], dll_discovery_log=[], probe_errors={}),
         readiness={
             "stt": ("cpu", True, "stt ready"),
@@ -330,7 +326,7 @@ def test_build_startup_state_uses_provider_profile_service(monkeypatch) -> None:
         lambda: StartupContext(
             report=report,
             profile=profile,
-            extras=["dev"],
+            extras=["hw-cpu-base"],
             preflight=preflight,
             readiness={
                 "stt": ("cpu", True, "stt ready"),
@@ -375,7 +371,7 @@ def test_build_startup_state_continues_with_provider_service_degradation(monkeyp
     report = FullCapabilityReport(profile=profile, flags=CapabilityFlags())
     preflight = PreflightResult(tokens=[], dll_discovery_log=[], probe_errors={})
     selected_llm = _FakeLLM()
-    degraded_reason = "LLM model 'assistant-small-q4' has no CPU serve profile for linux/amd64"
+    degraded_reason = "LLM model 'assistant-qwen3-4b-q4-portable' has no CPU serve profile for linux/amd64"
 
     monkeypatch.setattr(
         app_module,
@@ -383,7 +379,7 @@ def test_build_startup_state_continues_with_provider_service_degradation(monkeyp
         lambda: StartupContext(
             report=report,
             profile=profile,
-            extras=["dev"],
+            extras=["hw-cpu-base"],
             preflight=preflight,
             readiness={
                 "stt": ("cpu", True, "stt ready"),
@@ -589,16 +585,12 @@ def test_readiness_returns_llm_selection_trace_for_local_runtime() -> None:
     state.llm_trace = SelectionTrace(
         runtime_name="llama.cpp",
         reason="local llama.cpp available",
-        model_id="assistant-small-q4",
+        model_id="assistant-qwen3-4b-q4-portable",
         route="voice_chat",
         serve_profile_id="windows_amd64_cpu",
         accelerator="cpu",
         base_url="http://127.0.0.1:8080",
         selected_reason="selected current-host CPU serve profile windows_amd64_cpu",
-        model_mode="prod",
-        model_policy="auto",
-        model_role="portable",
-        model_selection_reason="policy auto mapped windows_amd64_cpu to role portable",
     )
 
     response = TestClient(create_app(state)).get("/readiness")
@@ -607,17 +599,13 @@ def test_readiness_returns_llm_selection_trace_for_local_runtime() -> None:
     assert response.status_code == 200
     assert llm["runtime"] == "llama.cpp"
     assert llm["ready"] is True
-    assert llm["model"] == "assistant-small-q4"
+    assert llm["model"] == "assistant-qwen3-4b-q4-portable"
     assert llm["route"] == "voice_chat"
     assert llm["serve_profile_id"] == "windows_amd64_gpu_nvidia_cuda"
     assert llm["accelerator"] == "gpu.cuda"
     assert llm["base_url"] == "http://127.0.0.1:8080"
     assert llm["selected_reason"] == "selected current-host gpu.cuda serve profile windows_amd64_gpu_nvidia_cuda"
     assert llm["degraded_reason"] == "llama.cpp /v1/models reachable"
-    assert llm["model_mode"] == "prod"
-    assert llm["model_policy"] == "auto"
-    assert llm["model_role"] == "balanced"
-    assert "role balanced" in llm["model_selection_reason"]
 
 
 def test_readiness_refreshes_dead_local_llm_instead_of_using_stale_trace() -> None:
@@ -626,7 +614,7 @@ def test_readiness_refreshes_dead_local_llm_instead_of_using_stale_trace() -> No
     state.llm_trace = SelectionTrace(
         runtime_name="llama.cpp",
         reason="local llama.cpp available",
-        model_id="assistant-small-q4",
+        model_id="assistant-qwen3-4b-q4-portable",
         route="voice_chat",
         serve_profile_id="windows_amd64_cpu",
         accelerator="cpu",
@@ -1601,8 +1589,6 @@ def test_operator_config_returns_allowlisted_fields_and_masks_secret(tmp_path: P
     assert "UNRELATED" not in fields
     assert {
         "USE_LOCAL_MODEL",
-        "LLM_MODEL_MODE",
-        "LLM_MODEL_POLICY",
         "LLM_MODEL_ID",
         "USE_OLLAMA",
         "OLLAMA_MODEL",

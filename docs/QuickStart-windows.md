@@ -166,6 +166,6 @@ curl.exe -s -X POST http://127.0.0.1:8730/task/text -H "content-type: applicatio
 - Model providers, Ollama, cloud escalation, and credentials: [OperationsGuide.md](OperationsGuide.md#model-providers)
 - Model artifact repair: [OperationsGuide.md](OperationsGuide.md#model-acquisition)
 - Backend diagnostics: [OperationsGuide.md](OperationsGuide.md#backend-diagnostics)
-- Validation tiers: [OperationsGuide.md](OperationsGuide.md#development-validation)
+- Validation tiers: [OperationsGuide.md](OperationsGuide.md#validation)
 - Windows ARM64/QNN/OpenCL paths: [OperationsGuide.md](OperationsGuide.md#windows-arm64-helpers)
 - Desktop build prerequisites: [OperationsGuide.md](OperationsGuide.md#windows-desktop-build-requirements)

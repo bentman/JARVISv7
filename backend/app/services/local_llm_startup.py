@@ -52,47 +52,37 @@ def prepare_managed_local_llm(
         )
 
     try:
-        model_selection = select_llm_model(route, profile, settings=resolved_settings)
+        model_id = select_llm_model(profile, settings=resolved_settings)
         resolution = resolve_llm_serve_profile(
             route,
             profile,
             preflight,
             settings=resolved_settings,
             flags=flags,
-            model_name=model_selection.model_id,
+            model_name=model_id,
             geniex_unavailable=geniex_unavailable,
         )
-        if (
-            resolution.accelerator == "cpu"
-            and not getattr(model_selection, "override", False)
-            and model_selection.role != "portable"
-        ):
-            model_selection = select_llm_model(
-                route,
-                HardwareProfile(os_name=profile.os_name, arch=profile.arch),
-                settings=resolved_settings,
-            )
-            resolution = resolve_llm_serve_profile(
+        cpu_model_id = select_llm_model(
+            HardwareProfile(os_name=profile.os_name, arch=profile.arch), settings=resolved_settings
+        )
+        if resolution.accelerator == "cpu" and cpu_model_id != model_id:
+            cpu_resolution = resolve_llm_serve_profile(
                 route,
                 profile,
                 preflight,
                 settings=resolved_settings,
                 flags=flags,
-                model_name=model_selection.model_id,
+                model_name=cpu_model_id,
                 geniex_unavailable=geniex_unavailable,
             )
+            # The larger model still answers on the CPU when the smaller one was never downloaded.
+            if resolution.degraded_reason or not cpu_resolution.degraded_reason:
+                resolution = cpu_resolution
     except ModelCatalogError as exc:
         return ManagedLocalLLMStartup(
             runtime=None,
             degraded_reason=str(exc),
         )
-    resolution = replace(
-        resolution,
-        model_mode=model_selection.mode,
-        model_policy=model_selection.policy,
-        model_role=model_selection.role,
-        model_selection_reason=model_selection.reason,
-    )
     if resolution.degraded_reason:
         return ManagedLocalLLMStartup(
             runtime=None,
@@ -183,10 +173,6 @@ def prepare_managed_local_llm(
         serve_profile_id=resolution.serve_profile_id,
         accelerator=resolution.accelerator,
         selected_reason=resolution.selected_reason,
-        model_mode=resolution.model_mode,
-        model_policy=resolution.model_policy,
-        model_role=resolution.model_role,
-        model_selection_reason=resolution.model_selection_reason,
         context_size=context_size,
     )
     return ManagedLocalLLMStartup(

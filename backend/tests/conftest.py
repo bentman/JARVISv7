@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+import os
 import re
 import shutil
-from dataclasses import replace
 from functools import lru_cache
 from types import SimpleNamespace
 
@@ -86,14 +86,14 @@ def _is_llama_cpp_available() -> bool:
         profile = _profile_report().profile
         preflight = _preflight_report()
         flags = _profile_report().flags
-        selection = select_llm_model("voice_chat", profile, settings=settings)
+        model_id = select_llm_model(profile, settings=settings)
         resolution = resolve_llm_serve_profile(
             "voice_chat",
             profile,
             preflight,
             settings=settings,
             flags=flags,
-            model_name=selection.model_id,
+            model_name=model_id,
         )
         return not bool(resolution.degraded_reason)
     except Exception:
@@ -118,7 +118,7 @@ SKIP_UNLESS_REDIS = shutil.which("redis-server") is None
 SKIP_UNLESS_SEARXNG = shutil.which("searxng") is None
 SKIP_UNLESS_DOCKER = shutil.which("docker") is None
 SKIP_UNLESS_QAIRT = not bool(_settings().qairt_sdk_path)
-SKIP_UNLESS_LIVE = not _settings().live_tests
+SKIP_UNLESS_LIVE = os.getenv("JARVISV7_LIVE_TESTS", "").strip().lower() not in {"1", "true", "yes", "on"}
 LLAMA_CPP_READY_PROMPT = "Reply with exactly the single lowercase word: ready"
 _THINK_BLOCK = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
 
@@ -134,7 +134,7 @@ def assert_llama_cpp_ready_contract(response: str, *, runtime: LlamaCppLLM) -> N
     assert normalized == "ready", (
         "llama.cpp deterministic response contract failed; "
         f"normalized={normalized!r}; raw={response!r}; "
-        f"model={runtime.model}; mode={runtime.model_mode}; policy={runtime.model_policy}; "
+        f"model={runtime.model}; "
         f"profile={runtime.serve_profile_id}; accelerator={runtime.accelerator}"
     )
 
@@ -154,26 +154,14 @@ def preflight_fixture():
 @pytest.fixture(scope="session")
 def live_llama_cpp_sidecar(profiler_fixture, preflight_fixture):
     settings = _settings()
-    selection = select_llm_model(
-        "voice_chat",
-        profiler_fixture.profile,
-        settings=settings,
-    )
     resolution = resolve_llm_serve_profile(
         "voice_chat",
         profiler_fixture.profile,
         preflight_fixture,
         settings=settings,
         flags=profiler_fixture.flags,
-        model_name=selection.model_id,
+        model_name=select_llm_model(profiler_fixture.profile, settings=settings),
         geniex_unavailable="the llama.cpp live tests need llama.cpp",
-    )
-    resolution = replace(
-        resolution,
-        model_mode=selection.mode,
-        model_policy=selection.policy,
-        model_role=selection.role,
-        model_selection_reason=selection.reason,
     )
     if resolution.degraded_reason:
         pytest.skip(f"requires selected local llama.cpp artifacts: {resolution.degraded_reason}")
@@ -193,6 +181,6 @@ def live_llama_cpp_sidecar(profiler_fixture, preflight_fixture):
         pytest.fail(f"llama.cpp sidecar failed readiness polling: {reason}")
 
     try:
-        yield SimpleNamespace(resolution=resolution, selection=selection, service=service)
+        yield SimpleNamespace(resolution=resolution, service=service)
     finally:
         service.stop()

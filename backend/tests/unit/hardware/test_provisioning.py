@@ -11,7 +11,7 @@ from backend.app.hardware.provisioning import (
 def test_resolver_returns_base_plus_arch_for_cpu_only_x64() -> None:
     profile = HardwareProfile(arch="amd64")
 
-    assert resolve_required_extras(profile) == ["hw-cpu-base", "hw-x64-base", "hw-x64-ort-cpu", "dev"]
+    assert resolve_required_extras(profile) == ["hw-cpu-base", "hw-x64-base", "hw-x64-ort-cpu"]
 
 
 def test_resolver_returns_base_plus_arch_for_cpu_only_arm64() -> None:
@@ -21,7 +21,6 @@ def test_resolver_returns_base_plus_arch_for_cpu_only_arm64() -> None:
         "hw-cpu-base",
         "hw-arm64-base",
         "hw-arm64-ort-cpu",
-        "dev",
     ]
 
 
@@ -38,7 +37,6 @@ def test_resolver_adds_cuda_for_windows_nvidia_with_cuda() -> None:
         "hw-cpu-base",
         "hw-x64-base",
         "hw-gpu-nvidia-cuda",
-        "dev",
     ]
 
 
@@ -56,7 +54,6 @@ def test_resolver_keeps_cpu_ort_for_linux_nvidia_with_cuda() -> None:
         "hw-x64-base",
         "hw-x64-ort-cpu",
         "hw-gpu-nvidia-cuda",
-        "dev",
     ]
 
 
@@ -72,7 +69,6 @@ def test_resolver_keeps_cuda_extra_for_linux_cuda_when_gpu_probe_is_unavailable(
         "hw-x64-base",
         "hw-x64-ort-cpu",
         "hw-gpu-nvidia-cuda",
-        "dev",
     ]
 
 
@@ -109,19 +105,19 @@ def test_windows_cuda_requirement_names_keep_gpu_ort_without_cpu_ort() -> None:
 def test_resolver_omits_cuda_for_nvidia_without_cuda() -> None:
     profile = HardwareProfile(arch="amd64", gpu_available=True, gpu_vendor="nvidia", cuda_available=False)
 
-    assert resolve_required_extras(profile) == ["hw-cpu-base", "hw-x64-base", "hw-x64-ort-cpu", "dev"]
+    assert resolve_required_extras(profile) == ["hw-cpu-base", "hw-x64-base", "hw-x64-ort-cpu"]
 
 
 def test_resolver_adds_amd_for_amd_gpu() -> None:
     profile = HardwareProfile(arch="amd64", gpu_available=True, gpu_vendor="amd")
 
-    assert resolve_required_extras(profile) == ["hw-cpu-base", "hw-x64-base", "hw-gpu-amd", "dev"]
+    assert resolve_required_extras(profile) == ["hw-cpu-base", "hw-x64-base", "hw-gpu-amd"]
 
 
 def test_resolver_adds_intel_for_intel_gpu() -> None:
     profile = HardwareProfile(arch="amd64", gpu_available=True, gpu_vendor="intel")
 
-    assert resolve_required_extras(profile) == ["hw-cpu-base", "hw-x64-base", "hw-gpu-intel", "dev"]
+    assert resolve_required_extras(profile) == ["hw-cpu-base", "hw-x64-base", "hw-gpu-intel"]
 
 
 def test_resolver_adds_qnn_for_qualcomm_npu() -> None:
@@ -131,7 +127,6 @@ def test_resolver_adds_qnn_for_qualcomm_npu() -> None:
         "hw-cpu-base",
         "hw-arm64-base",
         "hw-npu-qualcomm-qnn",
-        "dev",
     ]
 
 
@@ -164,7 +159,6 @@ def test_resolver_omits_qnn_for_non_qualcomm_npu() -> None:
         "hw-cpu-base",
         "hw-arm64-base",
         "hw-arm64-ort-cpu",
-        "dev",
     ]
 
 
@@ -182,16 +176,3 @@ def test_resolver_deterministic_order_for_same_profile() -> None:
     second = resolve_required_extras(profile)
 
     assert first == second
-
-
-def test_resolver_dev_extra_always_included() -> None:
-    profile = HardwareProfile(arch="amd64")
-
-    assert resolve_required_extras(profile)[-1] == "dev"
-
-
-def test_dev_requirement_names_include_type_stubs() -> None:
-    requirement_names = resolve_required_requirement_names(HardwareProfile(arch="amd64"))
-
-    assert "types-pyyaml" in requirement_names
-    assert "types-psutil" in requirement_names

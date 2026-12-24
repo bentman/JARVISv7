@@ -121,7 +121,7 @@ def _client() -> TestClient:
     state = ApiState(
         report=FullCapabilityReport(profile=profile, flags=flags),
         profile=profile,
-        extras=["dev"],
+        extras=["hw-cpu-base"],
         preflight=PreflightResult(tokens=[], dll_discovery_log=[], probe_errors={}),
         readiness={
             "stt": ("cpu", True, "stt ready"),
@@ -247,7 +247,7 @@ def test_headless_client_drives_three_text_turns_in_one_active_session(new_manag
     state = ApiState(
         report=FullCapabilityReport(profile=profile, flags=flags),
         profile=profile,
-        extras=["dev"],
+        extras=["hw-cpu-base"],
         preflight=PreflightResult(tokens=[], dll_discovery_log=[], probe_errors={}),
         readiness={"stt": ("cpu", True, "stt ready"), "tts": ("cpu", False, "tts unavailable"), "llm": ("cpu", True, "llm ready"), "wake": ("cpu", False, "wake unavailable")},
         personality=PersonalityProfile(
@@ -519,7 +519,7 @@ def test_production_wiring_runs_an_operator_extension_on_the_current_sessions_en
     profile = HardwareProfile(os_name="windows", arch="amd64", profile_id="profile-integration")
     state = ApiState(
         report=FullCapabilityReport(profile=profile, flags=CapabilityFlags()),
-        profile=profile, extras=["dev"],
+        profile=profile, extras=["hw-cpu-base"],
         preflight=PreflightResult(tokens=[], dll_discovery_log=[], probe_errors={}),
         readiness={}, personality=load_default_personality(),
         stt=_FakeRuntime(), tts=_FakeRuntime(), llm=_FakeRuntime(),  # type: ignore[arg-type]

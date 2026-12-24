@@ -25,7 +25,7 @@ class _UnavailableOllama(OllamaLLM):
 
 
 class _AvailableLocal:
-    model = "assistant-small-q4"
+    model = "assistant-qwen3-4b-q4-portable"
     route = "voice_chat"
     serve_profile_id = "windows_amd64_cpu"
     accelerator = "cpu"
@@ -60,7 +60,7 @@ def test_selector_prefers_viable_local_before_ollama():
 
     assert runtime.runtime_name() == "llama.cpp"
     assert trace.runtime_name == "llama.cpp"
-    assert trace.model_id == "assistant-small-q4"
+    assert trace.model_id == "assistant-qwen3-4b-q4-portable"
     assert trace.route == "voice_chat"
     assert trace.serve_profile_id == "windows_amd64_cpu"
     assert trace.accelerator == "cpu"
