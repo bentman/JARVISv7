@@ -1389,7 +1389,8 @@ button.chip:hover:not(:disabled) {
 .actions-panel:not([hidden]),
 .extensions-panel:not([hidden]),
 .agents-panel:not([hidden]),
-.model-provider-settings {
+.model-library:not([hidden]),
+.model-provider-settings:not([hidden]) {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -1402,10 +1403,12 @@ button.chip:hover:not(:disabled) {
 }
 
 .advanced-panel-detail > section > *,
+.model-library > *,
 .model-provider-settings > * {
   flex: none;
 }
 
+.advanced-panel-detail > section > .model-library,
 .advanced-panel-detail > section > .model-provider-settings {
   flex: 1 0 auto;
   min-height: 0;
@@ -1764,6 +1767,59 @@ legend {
 }
 
 /* Models: the order models are tried, drawn as the path a question takes. */
+
+.panel-tabs {
+  display: flex;
+  gap: var(--space-1);
+  border-bottom: var(--border-width) solid var(--color-border);
+}
+
+.model-library .panel-notice:empty {
+  display: none;
+}
+
+.panel-tabs button {
+  color: var(--color-text-secondary);
+  margin-bottom: calc(-1 * var(--border-width));
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+}
+
+.panel-tabs button[aria-selected="true"] {
+  color: var(--color-accent);
+  border-bottom-color: var(--color-accent);
+}
+
+.model-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.model-heading button {
+  flex: none;
+}
+
+.model-temperature {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 480px;
+}
+
+.model-temperature input {
+  flex: 1;
+  accent-color: var(--color-accent);
+}
+
+.model-temperature output {
+  min-width: 4ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-primary);
+}
 
 .model-route {
   display: grid;

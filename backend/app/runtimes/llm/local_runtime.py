@@ -28,8 +28,14 @@ _HEALTH_PATHS = ("/health", "/healthz")
 _GRAMMAR_REPETITION_LIMIT = 2000
 # A GenieX request that fills the context takes about a minute before its first token.
 _GENIEX_READ_TIMEOUT_SECONDS = 90.0
+# A slower server than this is treated as stuck.
+_SLOWEST_TOKENS_PER_SECOND = 10.0
 _REPETITION_BOUNDS = frozenset({"minLength", "maxLength", "minItems", "maxItems"})
 SidecarRecovery = Callable[[], LocalLLMSidecarStatus]
+
+
+def reply_timeout(generation: dict[str, Any]) -> float:
+    return max(30.0, int(generation.get("max_tokens", 0)) / _SLOWEST_TOKENS_PER_SECOND)
 
 
 class LlamaCppLLM(LLMBase):
@@ -61,6 +67,11 @@ class LlamaCppLLM(LLMBase):
         self.context_size = context_size
         self.reason = "not probed"
         self.client = httpx.Client()
+
+    def use_generation(self, generation_defaults: dict[str, Any]) -> None:
+        """Generate every later reply with these settings, allowing longer replies more time."""
+        self.generation_defaults = generation_defaults
+        self.timeout = reply_timeout(generation_defaults)
 
     def is_available(self) -> bool:
         if not self._sidecar_ready():
@@ -264,7 +275,9 @@ class LlamaCppLLM(LLMBase):
         _copy_default(defaults, payload, "temperature")
         _copy_default(defaults, payload, "top_p")
         _copy_default(defaults, payload, "top_k")
+        _copy_default(defaults, payload, "min_p")
         _copy_default(defaults, payload, "repeat_penalty")
+        _copy_default(defaults, payload, "presence_penalty")
         _copy_default(defaults, payload, "max_tokens")
         _copy_default(defaults, payload, "stop")
         _copy_default(defaults, payload, "chat_template_kwargs")

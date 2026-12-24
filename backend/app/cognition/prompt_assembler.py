@@ -120,7 +120,6 @@ def assemble_prompt_envelope(
     return PromptEnvelope(
         segments=tuple(segments),
         example_messages=policy.examples,
-        generation=policy.generation,
     )
 
 

@@ -42,6 +42,8 @@ class LLMServeProfileResolution:
     # The installed command that serves, or "helper" for a llama-server built with docs/helpers.
     server: str = "llama"
     served_model: str | None = None
+    # Launch options the operator set, which fitting the model to memory must not change.
+    fixed_launch: frozenset[str] = frozenset()
     degraded_reasons: list[str] = field(default_factory=list)
 
     @property

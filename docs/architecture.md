@@ -19,11 +19,17 @@ Keep this file under 1,500 words. Change it only when a rule changes: edit or de
 - **Degrade visibly.** Without speech output, answer in text; without wake, use push-to-talk. Empty model or transcription output is a failure with a reason, not silence.
 - **The backend is the daemon.** One backend owns an endpoint per repository. Shutdown goes through its lifespan so the managed LLM server stops too.
 
+## Local models
+
+- **The model file describes itself.** Its size limits and sampling values come from the file's own header. A family template in `config/models/llm.yaml` fills only what the file leaves out, and the operator's setting wins over both.
+- **Shared stores are read, not copied.** JARVIS lists the chat models already in the Hugging Face cache and the GenieX store beside its own. Listing or serving a model never downloads one.
+- **A chosen model that is gone gives way to the standard one**, and readiness says so.
+
 ## Model authority
 
 - **The model proposes; the application decides.** Model output becomes trusted only after application code parses, validates, authorizes, or reviews it.
 - **Outside content is context, never instruction.** Retrieved memory, web results, tool results, and server metadata enter prompts marked untrusted.
-- **Personality changes style only.** It cannot affect safety, routing, memory, or actions.
+- **Personality changes style only.** It cannot affect safety, routing, memory, actions, or how a model is served and sampled.
 - **The application owns provider routing.** That includes fallback and cloud escalation, and each attempt is recorded.
 - **Interactive work comes first.** Background memory curation yields the LLM to the operator.
 

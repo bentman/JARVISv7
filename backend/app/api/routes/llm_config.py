@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from backend.app.actions import catalog
-from backend.app.api.dependencies import get_optional_capability_service
+from backend.app.api.app import ApiState
+from backend.app.api.dependencies import get_api_state, get_optional_capability_service
 from backend.app.api.schemas.llm_config import (
     LLMDiscoveredModel,
     LLMProviderConfigResponse,
@@ -11,10 +12,18 @@ from backend.app.api.schemas.llm_config import (
     LLMProviderSelectionWrite,
     LLMProviderTestRequest,
     LLMProviderTestResponse,
+    LocalModelChange,
+    LocalModelChoice,
+    LocalModelResponse,
+    LocalModelSettingsWrite,
+    LocalModelsResponse,
     SecretRotationResponse,
 )
+from backend.app.models.library import LocalModel, ModelSettingsError, resolve_settings
+from backend.app.runtimes.llm.local_runtime import LlamaCppLLM
 from backend.app.services.capability_service import CapabilityService, execute_operator_action
 from backend.app.services.llm_provider_profiles import (
+    BUILTIN_MANAGED_PROFILE_ID,
     LLMProviderProfileStore,
     ProviderConfigError,
     ProviderProfile,
@@ -25,6 +34,7 @@ from backend.app.services.llm_provider_service import (
     provider_model_discovery,
     resolve_provider_test_target,
 )
+from backend.app.services.model_library import ModelLibrary
 from fastapi import APIRouter, Depends, HTTPException
 
 router = APIRouter()
@@ -90,6 +100,99 @@ def get_llm_config() -> LLMProviderConfigResponse:
         profiles=[_profile_response(profile) for profile in store.list_profiles()],
         selection=_selection_response(store.get_selection()),
     )
+
+
+def _local_model_response(
+    model: LocalModel, library: ModelLibrary, state: ApiState
+) -> LocalModelResponse:
+    settings = resolve_settings(model, library.overrides(model.model_id))
+    details = model.details
+    return LocalModelResponse(
+        model_id=model.model_id,
+        title=model.title,
+        repository=model.repository,
+        quantization=model.quantization,
+        size_bytes=model.size_bytes,
+        store=model.store,
+        shipped=model.shipped,
+        installed=model.installed,
+        fit=library.fit(model, state.profile),
+        architecture=details.architecture if details else None,
+        size_label=details.size_label if details else None,
+        license=details.license if details else None,
+        context_length=details.context_length if details else None,
+        expert_count=details.expert_count if details else None,
+        base_models=list(details.base_models) if details else [],
+        settings=settings.values,
+        setting_sources=settings.sources,
+        overrides=settings.overrides,
+    )
+
+
+def _loaded_model_id(state: ApiState) -> str | None:
+    status = state.local_llm_sidecar.status() if state.local_llm_sidecar else None
+    return status.model_id if status and status.running else None
+
+
+def _managed_runtime(state: ApiState) -> LlamaCppLLM | None:
+    runtime = getattr(state.llm, "runtimes", {}).get(BUILTIN_MANAGED_PROFILE_ID)
+    return runtime if isinstance(runtime, LlamaCppLLM) else None
+
+
+@router.get("/config/llm/models", response_model=LocalModelsResponse)
+def get_local_models(state: ApiState = Depends(get_api_state)) -> LocalModelsResponse:
+    library = ModelLibrary(_store())
+    loaded = _loaded_model_id(state)
+    runtime = _managed_runtime(state) if loaded else None
+    return LocalModelsResponse(
+        models=[_local_model_response(model, library, state) for model in library.models()],
+        selected_model_id=library.selected_id(state.profile),
+        loaded_model_id=loaded,
+        loaded_context=runtime.context_size if runtime else None,
+        loaded_accelerator=runtime.accelerator if runtime else None,
+        fixed_by_environment=library.fixed_by_environment,
+        note=library.choice().note,
+    )
+
+
+@router.put("/config/llm/models/choice", response_model=LocalModelChange)
+def choose_local_model(
+    request: LocalModelChoice,
+    state: ApiState = Depends(get_api_state),
+    actions: CapabilityService | None = Depends(get_optional_capability_service),
+) -> LocalModelChange:
+    try:
+        chosen = execute_operator_action(
+            actions,
+            catalog.LOCAL_MODEL_CHOOSE,
+            {"model_id": request.model_id},
+            lambda: ModelLibrary(_store()).choose(request.model_id, state.profile),
+        )
+    except ModelSettingsError as exc:
+        raise _bad_request(exc) from exc
+    return LocalModelChange(restart_required=chosen != _loaded_model_id(state))
+
+
+@router.put("/config/llm/models/settings", response_model=LocalModelChange)
+def save_local_model_settings(
+    request: LocalModelSettingsWrite,
+    state: ApiState = Depends(get_api_state),
+    actions: CapabilityService | None = Depends(get_optional_capability_service),
+) -> LocalModelChange:
+    library = ModelLibrary(_store())
+    try:
+        _, launch_changed = execute_operator_action(
+            actions,
+            catalog.LOCAL_MODEL_SETTINGS,
+            {"model_id": request.model_id, "settings": request.settings},
+            lambda: library.save_settings(request.model_id, request.settings),
+        )
+    except ModelSettingsError as exc:
+        raise _bad_request(exc) from exc
+    loaded = request.model_id == _loaded_model_id(state)
+    if loaded and (runtime := _managed_runtime(state)) is not None:
+        runtime.use_generation(library.generation(request.model_id))
+    return LocalModelChange(restart_required=loaded and launch_changed)
 
 
 @router.post("/config/llm/profiles", response_model=LLMProviderProfileResponse)

@@ -86,10 +86,16 @@ test("provider api calls must use their Tauri commands", async () => {
     return JSON.stringify({ ok: true });
   });
   await providerApi.getLlmConfig();
+  await providerApi.getLocalModels();
+  await providerApi.chooseLocalModel("org/m:Q4_0");
+  await providerApi.saveLocalModelSettings("org/m:Q4_0", { top_k: 5 });
   await providerApi.updateLlmProfile("profile-1", { name: "Lab" });
   await providerApi.updateLlmSelection({ primary_profile_id: "profile-1" });
   assert.deepEqual(providerInvocations, [
     { command: "get_llm_config", args: {} },
+    { command: "get_local_models", args: {} },
+    { command: "choose_local_model", args: { modelId: "org/m:Q4_0" } },
+    { command: "save_local_model_settings", args: { modelId: "org/m:Q4_0", settings: { top_k: 5 } } },
     { command: "update_llm_profile", args: { profileId: "profile-1", profile: { name: "Lab" } } },
     { command: "update_llm_selection", args: { selection: { primary_profile_id: "profile-1" } } },
   ]);

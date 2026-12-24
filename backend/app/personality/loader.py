@@ -38,14 +38,6 @@ DEFAULT_PERSONALITY = PersonalityProfile(
             ),
         ),
     ),
-    generation={
-        "temperature": 0.6,
-        "top_p": 0.9,
-        "top_k": 40,
-        "repeat_penalty": 1.08,
-        "max_tokens": 180,
-        "stop": ["\nUser:", "\nAssistant:"],
-    },
     enabled=True,
 )
 

@@ -1,11 +1,19 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 from backend.app.actions.catalog import CapabilityObservation
 from backend.app.api.app import install_capability_error_handler
 from backend.app.api.routes import llm_config
-from backend.app.services.capability_service import CapabilityService
+from backend.app.core.capabilities import HardwareProfile
+from backend.app.core.settings import Settings
+from backend.app.models.catalog import ModelEntry
+from backend.app.models.gguf import GgufDetails
+from backend.app.models.library import LocalModel
+from backend.app.runtimes.llm.local_runtime import LlamaCppLLM
+from backend.app.services import model_library
+from backend.app.services.capability_service import CapabilityService, build_capability_handlers
 from backend.app.services.llm_provider_profiles import LLMProviderProfileStore
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -289,3 +297,64 @@ def test_llm_profile_test_supports_draft_payload_for_new_and_override(tmp_path, 
     )
     assert managed.json()["status"] == "configured"
     assert len(discovered) == calls
+
+
+def test_operator_chooses_a_local_model_and_its_settings(tmp_path, monkeypatch):
+    client, store = _client(tmp_path, monkeypatch)
+    entry = ModelEntry("llm", "org/Cached:Q4_K_M", {"source": {"repo_id": "org/Cached"}, "generation_defaults": {}})
+    cached = LocalModel(
+        entry=entry,
+        title="Cached",
+        quantization="Q4_K_M",
+        size_bytes=3 * 1024**3,
+        store="huggingface",
+        details=GgufDetails(context_length=8192, sampling={"temperature": 0.3}),
+    )
+    missing = replace(cached, entry=ModelEntry("llm", "org/Missing:Q8_0", entry.config), installed=False)
+    monkeypatch.setattr(model_library, "list_local_models", lambda: [cached, missing])
+    monkeypatch.setattr(model_library, "load_settings", lambda: Settings(llm_model_id=None))
+    profile = HardwareProfile(os_name="windows", arch="amd64", memory_total_gb=32.0)
+    monkeypatch.setattr("backend.app.hardware.profiler.run_profiler", lambda: SimpleNamespace(profile=profile))
+    runtime = LlamaCppLLM(context_size=8192)
+    loaded = SimpleNamespace(running=True, model_id="org/Cached:Q4_K_M")
+    client.app.state.jarvis_state = SimpleNamespace(  # type: ignore[attr-defined]
+        capability_service=CapabilityService(
+            observe=lambda: CapabilityObservation(provider_store_present=True),
+            handlers=build_capability_handlers(
+                memory_service_provider=lambda: None, provider_store_factory=lambda: store
+            ),
+        ),
+        profile=profile,
+        llm=SimpleNamespace(runtimes={"builtin:managed-llama-cpp": runtime}),
+        local_llm_sidecar=SimpleNamespace(status=lambda: loaded),
+    )
+
+    refused = client.put("/config/llm/models/choice", json={"model_id": "org/Missing:Q8_0"})
+    assert refused.status_code == 400
+    assert "not downloaded" in refused.json()["detail"]["message"]
+    chosen = client.put("/config/llm/models/choice", json={"model_id": "org/Cached:Q4_K_M"})
+    assert chosen.json() == {"restart_required": False}
+
+    path = "/config/llm/models/settings"
+    live = client.put(path, json={"model_id": "org/Cached:Q4_K_M", "settings": {"temperature": 0.9}})
+    assert live.json() == {"restart_required": False}
+    # The server is already running this model, so the next reply uses the new value.
+    assert runtime.generation_defaults["temperature"] == 0.9
+    launch = client.put(path, json={"model_id": "org/Cached:Q4_K_M", "settings": {"context_size": 4096}})
+    assert launch.json() == {"restart_required": True}
+    too_big = client.put(path, json={"model_id": "org/Cached:Q4_K_M", "settings": {"context_size": 9000}})
+    assert too_big.status_code == 400
+
+    body = client.get("/config/llm/models").json()
+    assert body["selected_model_id"] == body["loaded_model_id"] == "org/Cached:Q4_K_M"
+    assert body["loaded_context"] == 8192
+    shown = body["models"][0]
+    assert shown["fit"] == "memory"
+    assert shown["settings"]["temperature"] == 0.3
+    assert shown["setting_sources"] == {"max_tokens": "default", "temperature": "file", "context_size": "you"}
+    assert shown["overrides"] == {"context_size": 4096}
+
+    monkeypatch.setattr(model_library, "load_settings", lambda: Settings(llm_model_id="assistant"))
+    fixed = client.put("/config/llm/models/choice", json={"model_id": "org/Cached:Q4_K_M"})
+    assert fixed.status_code == 400
+    assert "LLM_MODEL_ID" in fixed.json()["detail"]["message"]

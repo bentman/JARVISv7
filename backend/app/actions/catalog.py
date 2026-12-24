@@ -29,6 +29,8 @@ PROVIDER_PROFILE_DELETE = "provider-profile-delete"
 PROVIDER_SELECTION_UPDATE = "provider-selection-update"
 PROVIDER_SECRET_ROTATE = "provider-secret-rotate"
 PROVIDER_CONNECTIVITY_TEST = "provider-connectivity-test"
+LOCAL_MODEL_CHOOSE = "local-model-choose"
+LOCAL_MODEL_SETTINGS = "local-model-settings"
 OPERATOR_CONFIG_WRITE = "operator-config-write"
 EXTENSION_STATE_UPDATE = "extension-state-update"
 EXTENSION_MCP_DISCONNECT = "extension-mcp-disconnect"
@@ -60,6 +62,7 @@ RESULT_BYTES = 16_000
 _REVISION = {"type": "integer", "minimum": 1}
 _REASON = {"type": "string", "maxLength": 256}
 _FACT_ID = {"type": "string", "minLength": 1, "maxLength": 128}
+_MODEL_ID = {"type": "string", "minLength": 1, "maxLength": 300}
 _PROFILE_ID = {"type": "string", "minLength": 1, "maxLength": 128}
 
 
@@ -360,6 +363,33 @@ def _provider(observation: CapabilityObservation) -> tuple[CapabilityDescriptor,
             PROVIDER_CONNECTIVITY_TEST,
             "external_read",
             **{**common, "input_schema": profile_test_schema},
+        ),
+        _capability(
+            LOCAL_MODEL_CHOOSE,
+            "local_write",
+            **{
+                **common,
+                "input_schema": {
+                    "type": "object",
+                    "properties": {"model_id": _MODEL_ID},
+                    "required": ["model_id"],
+                    "additionalProperties": False,
+                },
+            },
+        ),
+        _capability(
+            LOCAL_MODEL_SETTINGS,
+            "local_write",
+            **{
+                **common,
+                "input_schema": {
+                    "type": "object",
+                    # The model library checks each setting against the model's own limits.
+                    "properties": {"model_id": _MODEL_ID, "settings": {"type": "object"}},
+                    "required": ["model_id", "settings"],
+                    "additionalProperties": False,
+                },
+            },
         ),
     )
 

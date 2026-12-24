@@ -11,7 +11,9 @@ from backend.app.hardware.preflight import PreflightResult
 from backend.app.models.catalog import ModelCatalogError
 from backend.app.models.llm_profiles import LLMServeProfileResolution
 from backend.app.services import geniex_server, local_llm_startup
+from backend.app.services.llm_provider_profiles import LLMProviderProfileStore
 from backend.app.services.local_llm_startup import prepare_managed_local_llm
+from backend.app.services.model_library import ModelLibrary
 
 
 class _Response:
@@ -406,3 +408,27 @@ def test_prepare_managed_local_llm_falls_back_to_llama_when_geniex_fails(
         assert set(unavailable[1:]) == {fallback_reason}
         assert startup.runtime is not None
         assert startup.runtime.context_window() == 4096
+
+
+def test_a_chosen_model_that_was_removed_gives_way_to_the_standard_one(monkeypatch, tmp_path: Path) -> None:
+    store = LLMProviderProfileStore(tmp_path / "operator.sqlite", tmp_path / ".env")
+    store.choose_model("org/Removed:Q4_K_M")
+    settings = Settings(use_local_model=True, llm_model_id=None)
+    monkeypatch.setattr(
+        local_llm_startup,
+        "LocalLLMSidecarService",
+        lambda: SimpleNamespace(
+            start=lambda _resolution: SimpleNamespace(running=False, degraded_reason="not started", last_error=None)
+        ),
+    )
+
+    result = prepare_managed_local_llm(
+        HardwareProfile(os_name="windows", arch="amd64"),
+        _preflight(),
+        settings=settings,
+        library=ModelLibrary(store, settings),
+    )
+
+    assert result.resolution is not None
+    assert result.resolution.model_id == "assistant-qwen3-4b-q4-portable"
+    assert "org/Removed:Q4_K_M; using the standard model" in result.resolution.selected_reason

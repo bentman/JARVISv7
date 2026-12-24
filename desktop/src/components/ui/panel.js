@@ -26,13 +26,13 @@ export function closeDisclosure(key) {
 }
 
 // A list beside the item chosen from it. Each side scrolls on its own and keeps its position.
-export function splitView(list, detail) {
+export function splitView(list, detail, scrollPrefix = "") {
   const layout = document.createElement("div");
   layout.className = "panel-split";
   for (const [key, children] of [["list", list], ["detail", detail]]) {
     const column = document.createElement("div");
     column.className = `panel-split-${key}`;
-    column.dataset.scrollKey = key;
+    column.dataset.scrollKey = `${scrollPrefix}${key}`;
     column.append(...children.filter(Boolean));
     layout.appendChild(column);
   }

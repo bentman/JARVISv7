@@ -129,6 +129,39 @@ ollama:
   keep_alive: ${OLLAMA_KEEP_ALIVE}
   version_note: "Ollama HTTP API validated with local phi4-mini; requests keep the model resident for 5m by default, with OLLAMA_KEEP_ALIVE as the advanced operator override."
 
+# Publisher-recommended settings for models found in the Hugging Face cache or the GenieX store.
+# A model uses its own file's settings first and these for whatever the file leaves out. `match` is
+# compared with the repository name, then with the names of the models it was made from.
+# Every reply is generated with thinking off, so these are each publisher's non-thinking values.
+templates:
+  qwen3:
+    match: ["*qwen3-*"]
+    settings: {temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0.0, repeat_penalty: 1.0}
+  qwen3.5:
+    match: ["*qwen3.5-*"]
+    settings: {temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0.0, presence_penalty: 1.5, repeat_penalty: 1.0}
+  gemma-4:
+    match: ["*gemma-4-*"]
+    settings: {temperature: 1.0, top_p: 0.95, top_k: 64}
+  ministral-3:
+    match: ["*ministral-3-*-reasoning*"]
+    settings: {temperature: 0.7, top_p: 0.95}
+  minicpm5:
+    match: ["*minicpm5-*", "*minicpm-5-*"]
+    settings: {temperature: 1.0, top_p: 0.95, min_p: 0.0, repeat_penalty: 1.0}
+  granite-4.2:
+    match: ["*granite-4.2-*"]
+    settings: {temperature: 1.0, top_p: 0.95}
+  lfm2.5:
+    match: ["*lfm2.5-*"]
+    settings: {temperature: 0.1, top_k: 50, repeat_penalty: 1.1}
+  lfm3:
+    match: ["*lfm3-*"]
+    settings: {temperature: 0.1, top_k: 50, repeat_penalty: 1.1}
+  lfm3-vl:
+    match: ["*lfm3-vl-*"]
+    settings: {temperature: 0.1, top_p: 1.0, top_k: 50, min_p: 0.0, repeat_penalty: 1.1}
+
 models:
   assistant-qwen3-4b-q4-portable:
     family: llm
@@ -153,14 +186,12 @@ models:
       top_p: 0.8
       top_k: 20
       repeat_penalty: 1.0
-      max_tokens: 256
+      max_tokens: 512
       chat_template_kwargs:
         enable_thinking: false
       stop:
         - "\nUser:"
         - "\nAssistant:"
-        - "User:"
-        - "Assistant:"
     serve_profiles: *serve_profiles
 
   assistant-qwen3-8b-q5-balanced:

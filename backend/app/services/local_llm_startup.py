@@ -16,9 +16,10 @@ from backend.app.models.llm_profiles import (
     server_origin,
 )
 from backend.app.models.llm_selection import select_llm_model
-from backend.app.runtimes.llm.local_runtime import GenieXLLM, LlamaCppLLM
+from backend.app.runtimes.llm.local_runtime import GenieXLLM, LlamaCppLLM, reply_timeout
 from backend.app.services.geniex_server import load_model
 from backend.app.services.local_llm_sidecar import LocalLLMSidecarService, LocalLLMSidecarStatus
+from backend.app.services.model_library import ModelChoice, ModelLibrary
 
 _ORIGINAL_GET = httpx.get
 
@@ -43,6 +44,7 @@ def prepare_managed_local_llm(
     route: str = "voice_chat",
     readiness_probe: ReadinessProbe | None = None,
     geniex_unavailable: str | None = None,
+    library: ModelLibrary | None = None,
 ) -> ManagedLocalLLMStartup:
     resolved_settings = settings or load_settings()
     if not resolved_settings.use_local_model:
@@ -52,7 +54,8 @@ def prepare_managed_local_llm(
         )
 
     try:
-        model_id = select_llm_model(profile, settings=resolved_settings)
+        choice = library.choice() if library else ModelChoice(None)
+        model_id = choice.model.model_id if choice.model else select_llm_model(profile, settings=resolved_settings)
         resolution = resolve_llm_serve_profile(
             route,
             profile,
@@ -60,12 +63,13 @@ def prepare_managed_local_llm(
             settings=resolved_settings,
             flags=flags,
             model_name=model_id,
+            entry=choice.model.entry if choice.model else None,
             geniex_unavailable=geniex_unavailable,
         )
         cpu_model_id = select_llm_model(
             HardwareProfile(os_name=profile.os_name, arch=profile.arch), settings=resolved_settings
         )
-        if resolution.accelerator == "cpu" and cpu_model_id != model_id:
+        if choice.model is None and resolution.accelerator == "cpu" and cpu_model_id != model_id:
             cpu_resolution = resolve_llm_serve_profile(
                 route,
                 profile,
@@ -78,6 +82,10 @@ def prepare_managed_local_llm(
             # The larger model still answers on the CPU when the smaller one was never downloaded.
             if resolution.degraded_reason or not cpu_resolution.degraded_reason:
                 resolution = cpu_resolution
+        if library:
+            resolution = library.configure(resolution)
+        if choice.note:
+            resolution = replace(resolution, selected_reason=f"{resolution.selected_reason}; {choice.note}")
     except ModelCatalogError as exc:
         return ManagedLocalLLMStartup(
             runtime=None,
@@ -104,6 +112,7 @@ def prepare_managed_local_llm(
             route=route,
             readiness_probe=readiness_probe,
             geniex_unavailable=reason,
+            library=library,
         )
 
     status = sidecar.start(resolution)
@@ -167,6 +176,7 @@ def prepare_managed_local_llm(
         base_url=resolution.base_url,
         model=resolution.served_model or resolution.model_id,
         generation_defaults=resolution.generation_defaults,
+        timeout=reply_timeout(resolution.generation_defaults),
         sidecar_status=sidecar.status,
         sidecar_recover=recover_sidecar,
         route=resolution.route,

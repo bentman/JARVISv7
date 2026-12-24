@@ -13,7 +13,6 @@ _ALLOWED_FIELDS = {
     "style",
     "traits",
     "examples",
-    "generation",
     "enabled",
 }
 
@@ -89,7 +88,6 @@ class PersonalityProfile:
     style: PersonalityStyle
     traits: PersonalityTraits
     examples: tuple[PersonalityExample, ...]
-    generation: dict[str, Any]
     enabled: bool = True
 
     def __post_init__(self) -> None:
@@ -108,7 +106,6 @@ class PersonalityProfile:
             raise ValueError("examples must contain user/assistant mappings")
         if not isinstance(self.enabled, bool):
             raise ValueError("enabled must be a boolean")
-        _validate_generation(self.generation)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -129,7 +126,6 @@ class PersonalityProfile:
             style=_coerce_style(data["style"]),
             traits=_coerce_traits(data["traits"]),
             examples=_coerce_examples(data["examples"]),
-            generation=_coerce_generation(data["generation"]),
             enabled=_coerce_enabled(data.get("enabled", True)),
         )
 
@@ -244,29 +240,3 @@ def _coerce_examples(value: Any) -> tuple[PersonalityExample, ...]:
             )
         )
     return tuple(examples)
-
-
-def _coerce_generation(value: Any) -> dict[str, Any]:
-    if not isinstance(value, dict):
-        raise ValueError("generation must be a mapping")
-    coerced = dict(value)
-    _validate_generation(coerced)
-    return coerced
-
-
-def _validate_generation(value: dict[str, Any]) -> None:
-    allowed = {"temperature", "top_p", "top_k", "repeat_penalty", "max_tokens", "stop"}
-    unexpected = set(value) - allowed
-    if unexpected:
-        raise ValueError(f"generation contains unknown fields: {', '.join(sorted(unexpected))}")
-    for key in ("temperature", "top_p", "repeat_penalty"):
-        if key not in value or not isinstance(value[key], int | float):
-            raise ValueError(f"generation.{key} must be numeric")
-    for key in ("top_k", "max_tokens"):
-        if key not in value or not isinstance(value[key], int) or value[key] <= 0:
-            raise ValueError(f"generation.{key} must be a positive integer")
-    if "stop" not in value:
-        raise ValueError("generation.stop must be a list of strings")
-    stop = value["stop"]
-    if not isinstance(stop, list | tuple) or any(not isinstance(item, str) or not item for item in stop):
-        raise ValueError("generation.stop must be a list of strings")

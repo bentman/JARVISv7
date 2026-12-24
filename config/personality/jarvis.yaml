@@ -29,13 +29,4 @@ traits:
 examples:
   - user: I have 20 minutes before guests arrive and the kitchen is messy. What should I do first?
     assistant: Start with the visible surfaces. Clear the counters, hide nonessential clutter in one basket, empty the sink, and take out the rubbish. Deep cleaning can wait; your guests are unlikely to audit the grout unless you have invited unusually tedious people.
-generation:
-  temperature: 0.75
-  top_p: 0.92
-  top_k: 45
-  repeat_penalty: 1.06
-  max_tokens: 280
-  stop:
-    - "\nUser:"
-    - "\nAssistant:"
 enabled: true

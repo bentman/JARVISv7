@@ -425,10 +425,9 @@ def test_llama_cpp_payload_contains_selected_profile_system_instruction(monkeypa
     assert calls[0][0] == "http://test/v1/chat/completions"
     assert payload["messages"][0]["role"] == "system"
     assert "Default maximum answer length: 50 words" in system_text
-    assert payload["max_tokens"] <= 100
 
 
-def test_profile_generation_payloads_are_distinct_for_avery_and_jarvis(monkeypatch):
+def test_personality_instructions_are_distinct_for_avery_and_jarvis(monkeypatch):
     calls = []
 
     def fake_post(url, *, json, timeout):
@@ -447,7 +446,6 @@ def test_profile_generation_payloads_are_distinct_for_avery_and_jarvis(monkeypat
     avery_system = calls[0]["messages"][0]["content"]
     jarvis_system = calls[1]["messages"][0]["content"]
     assert "fuller explanations" in avery_system
-    assert calls[0]["max_tokens"] >= 350
     assert "British spelling" in jarvis_system
     assert "one dry aside" in jarvis_system
 
@@ -622,7 +620,7 @@ def test_ollama_payload_contains_selected_profile_system_instruction(monkeypatch
     assert payload["keep_alive"] == "5m"
     assert "British spelling" in system_text
     assert "one dry aside" in system_text
-    assert payload["options"]["num_predict"] == 280
+    assert payload["options"]["num_predict"] == 512
 
 
 def test_null_runtime_generate_envelope_raises_runtime_reason():

@@ -80,14 +80,6 @@ class _Engine:
             warmth="medium", assertiveness="medium", detail="medium", humor="light"
         ),
         examples=(PersonalityExample(user="Status?", assistant="Ready."),),
-        generation={
-            "temperature": 0.5,
-            "top_p": 0.9,
-            "top_k": 40,
-            "repeat_penalty": 1.08,
-            "max_tokens": 120,
-            "stop": ["\nUser:", "\nAssistant:"],
-        },
     )
 
     def run_text_turn(self, text: str, *, origin: str) -> TurnResult:
@@ -145,14 +137,6 @@ def _client() -> TestClient:
                 warmth="medium", assertiveness="medium", detail="medium", humor="light"
             ),
             examples=(PersonalityExample(user="Status?", assistant="Ready."),),
-            generation={
-                "temperature": 0.5,
-                "top_p": 0.9,
-                "top_k": 40,
-                "repeat_penalty": 1.08,
-                "max_tokens": 120,
-                "stop": ["\nUser:", "\nAssistant:"],
-            },
         ),
         stt=runtime,  # type: ignore[arg-type]
         tts=runtime,  # type: ignore[arg-type]
@@ -222,14 +206,6 @@ def test_headless_client_drives_three_text_turns_in_one_active_session(new_manag
                     warmth="medium", assertiveness="medium", detail="medium", humor="light"
                 ),
                 examples=(PersonalityExample(user="Status?", assistant="Ready."),),
-                generation={
-                    "temperature": 0.5,
-                    "top_p": 0.9,
-                    "top_k": 40,
-                    "repeat_penalty": 1.08,
-                    "max_tokens": 120,
-                    "stop": ["\nUser:", "\nAssistant:"],
-                },
             ),
             session_manager=session_manager,
         )
@@ -266,14 +242,6 @@ def test_headless_client_drives_three_text_turns_in_one_active_session(new_manag
                 warmth="medium", assertiveness="medium", detail="medium", humor="light"
             ),
             examples=(PersonalityExample(user="Status?", assistant="Ready."),),
-            generation={
-                "temperature": 0.5,
-                "top_p": 0.9,
-                "top_k": 40,
-                "repeat_penalty": 1.08,
-                "max_tokens": 120,
-                "stop": ["\nUser:", "\nAssistant:"],
-            },
         ),
         stt=runtime,  # type: ignore[arg-type]
         tts=runtime,  # type: ignore[arg-type]

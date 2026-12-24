@@ -449,16 +449,22 @@ def _fit_installed_launch(resolution: LLMServeProfileResolution) -> LLMServeProf
     """Shrink the target context to what the GPU can hold now.
 
     When the whole model does not fit, layer count and context are left unset so llama.cpp
-    splits the model between GPU and system memory itself.
+    splits the model between GPU and system memory itself. Options the operator set are kept.
     """
     launch = dict(resolution.launch)
-    if resolution.accelerator == "cpu" or "ctx_size" not in launch:
+    fixed = resolution.fixed_launch
+    if resolution.accelerator == "cpu" or "ctx_size" not in launch or "gpu_layers" in fixed:
         return resolution
     probe_launch = {key: value for key, value in launch.items() if key not in {"ctx_size", "gpu_layers"}}
     options = _option_flags(
         {_LAUNCH_OPTIONS[key]: value for key, value in probe_launch.items() if key in _FIT_KEYS}
     )
     fitted = fitted_context(resolution.binary_path, resolution.local_model_path, options)
+    if "ctx_size" in fixed:
+        if fitted is None or fitted < int(launch["ctx_size"]):
+            # Without a layer count llama.cpp moves layers to system memory until the context fits.
+            launch.pop("gpu_layers", None)
+        return replace(resolution, launch=launch)
     if fitted is None:
         return replace(resolution, launch=probe_launch)
     launch["ctx_size"] = min(int(launch["ctx_size"]), fitted)

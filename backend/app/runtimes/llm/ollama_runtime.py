@@ -8,6 +8,7 @@ from backend.app.cognition.prompt_chat_renderer import render_chat_prompt
 from backend.app.cognition.prompt_envelope import PromptEnvelope
 from backend.app.core.settings import load_settings
 from backend.app.runtimes.llm.base import (
+    DEFAULT_REPLY_TOKENS,
     LLMBase,
     ToolCall,
     ToolCallResult,
@@ -19,8 +20,6 @@ _ORIGINAL_POST = httpx.post
 
 
 DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434"
-# Bounded compatibility fallback for callers without prompt-level generation policy.
-DEFAULT_OLLAMA_NUM_PREDICT = 220
 
 
 class OllamaLLM(LLMBase):
@@ -116,7 +115,7 @@ class OllamaLLM(LLMBase):
             "keep_alive": self.keep_alive,
             "options": {
                 "stop": ["\nUser:", "\nAssistant:", "User:", "Assistant:"],
-                "num_predict": DEFAULT_OLLAMA_NUM_PREDICT,
+                "num_predict": DEFAULT_REPLY_TOKENS,
             },
         }
         if self.num_ctx is not None:
@@ -161,7 +160,7 @@ class OllamaLLM(LLMBase):
     def _chat_payload(self, messages: list[dict[str, str]], generation: dict[str, object]) -> dict[str, Any]:
         options: dict[str, Any] = {
             "stop": ["\nUser:", "\nAssistant:", "User:", "Assistant:"],
-            "num_predict": DEFAULT_OLLAMA_NUM_PREDICT,
+            "num_predict": DEFAULT_REPLY_TOKENS,
         }
         if self.num_ctx is not None:
             options["num_ctx"] = self.num_ctx

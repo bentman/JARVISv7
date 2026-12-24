@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import ipaddress
+import json
 import os
 import secrets
 import sqlite3
@@ -10,6 +11,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from backend.app.core.paths import DATA_DIR, REPO_ROOT
@@ -31,7 +33,7 @@ OPENAI_ENDPOINT = "https://api.openai.com/v1"
 ANTHROPIC_ENDPOINT = "https://api.anthropic.com/v1"
 SECRET_KEY_NAME = "JARVIS_SECRET_STORE_KEY"
 PREVIOUS_SECRET_KEY_NAME = "JARVIS_SECRET_STORE_PREVIOUS_KEY"
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 class ProviderConfigError(ValueError):
@@ -214,10 +216,24 @@ CREATE TABLE IF NOT EXISTS mcp_discovery_snapshot (
 );
 """
 
+_MODEL_LIBRARY_SCHEMA = """
+CREATE TABLE IF NOT EXISTS local_model_choice (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    model_id TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS local_model_settings (
+    model_id TEXT PRIMARY KEY,
+    settings TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+"""
+
 _MIGRATIONS: dict[int, str] = {
     1: _EXTENSION_SCHEMA,
     2: _EXTENSION_SECRET_SCHEMA,
     3: _MCP_SNAPSHOT_SCHEMA,
+    4: _MODEL_LIBRARY_SCHEMA,
 }
 
 
@@ -246,7 +262,11 @@ class LLMProviderProfileStore:
                     self._migrate(connection, int(version[0]))
                     return
             connection.executescript(
-                _BASE_SCHEMA + _EXTENSION_SCHEMA + _EXTENSION_SECRET_SCHEMA + _MCP_SNAPSHOT_SCHEMA
+                _BASE_SCHEMA
+                + _EXTENSION_SCHEMA
+                + _EXTENSION_SECRET_SCHEMA
+                + _MCP_SNAPSHOT_SCHEMA
+                + _MODEL_LIBRARY_SCHEMA
             )
             connection.execute(
                 "UPDATE operator_schema SET version = ? WHERE singleton = 1", (SCHEMA_VERSION,)
@@ -417,6 +437,34 @@ class LLMProviderProfileStore:
             cursor = connection.execute("DELETE FROM llm_provider_profile WHERE profile_id = ?", (profile_id,))
             if cursor.rowcount != 1:
                 raise ProviderConfigError("provider profile not found")
+
+    def chosen_model(self) -> str | None:
+        """The local model the operator picked, or None for this host's standard one."""
+        with self._connect() as connection:
+            row = connection.execute("SELECT model_id FROM local_model_choice WHERE singleton = 1").fetchone()
+        return str(row["model_id"]) if row else None
+
+    def choose_model(self, model_id: str | None) -> None:
+        with self._connect() as connection:
+            connection.execute("DELETE FROM local_model_choice")
+            if model_id is not None:
+                connection.execute("INSERT INTO local_model_choice VALUES (1, ?, ?)", (model_id, _now()))
+
+    def model_settings(self, model_id: str) -> dict[str, Any]:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT settings FROM local_model_settings WHERE model_id = ?", (model_id,)
+            ).fetchone()
+        return dict(json.loads(row["settings"])) if row else {}
+
+    def save_model_settings(self, model_id: str, settings: dict[str, Any]) -> None:
+        with self._connect() as connection:
+            connection.execute("DELETE FROM local_model_settings WHERE model_id = ?", (model_id,))
+            if settings:
+                connection.execute(
+                    "INSERT INTO local_model_settings VALUES (?, ?, ?)",
+                    (model_id, json.dumps(settings, sort_keys=True), _now()),
+                )
 
     def selection_persisted(self) -> bool:
         with self._connect() as connection:

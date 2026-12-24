@@ -104,6 +104,10 @@ export function createApiClient(invoke) {
     getOperatorConfig: async () => parseJson(await invoke("get_operator_config")),
     writeOperatorConfig: async (fields) => parseJson(await invoke("write_operator_config", { fields })),
     getLlmConfig: () => invokeMemory(invoke, "get_llm_config"),
+    getLocalModels: () => invokeMemory(invoke, "get_local_models"),
+    chooseLocalModel: (modelId) => invokeMemory(invoke, "choose_local_model", { modelId }),
+    saveLocalModelSettings: (modelId, settings) =>
+      invokeMemory(invoke, "save_local_model_settings", { modelId, settings }),
     createLlmProfile: (profile) => invokeMemory(invoke, "create_llm_profile", { profile }),
     updateLlmProfile: (profileId, profile) =>
       invokeMemory(invoke, "update_llm_profile", { profileId, profile }),

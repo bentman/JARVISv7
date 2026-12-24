@@ -97,6 +97,19 @@ backend/.venv/bin/python scripts/provision.py dry-run
 
 Open **Advanced Controls -> Models** in the desktop app.
 
+### Your Models
+
+This tab lists the chat models on this computer: the ones JARVIS ships with, GGUF files in the Hugging Face cache (`~/.cache/huggingface`, or `HF_HOME`), and the GenieX store. Each entry shows its size, whether it fits the GPU, NPU, or memory, and what its file says about it.
+
+1. Choose a model and select **Use this model**, then **Restart now**.
+2. Change its settings if you want to; they save as you change them. The line under each setting says where its value comes from. Clear a field, or use **Reset to standard**, to bring the model's own value back.
+
+Temperature, reply length, and the sampling settings apply to the next reply. Context, GPU layers, and context memory apply after a restart. Agent and web search answers are held to 384 tokens. Models answer without a thinking step.
+
+A value in `LLM_MODEL_ID` overrides the choice made here.
+
+### Connections
+
 1. Choose a profile from the list, or create one with **New profile**.
 2. Enter endpoint, model ID, and API key when applicable. Context window and time limit are under **More options**.
 3. Use **Test connection** to discover models, or enter a model manually, then save the profile.

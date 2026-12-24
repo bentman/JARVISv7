@@ -80,9 +80,9 @@ def test_catalog_encodes_qwen3_sampling_and_host_contexts() -> None:
             "top_p": 0.8,
             "top_k": 20,
             "repeat_penalty": 1.0,
-            "max_tokens": 256,
+            "max_tokens": 512,
             "chat_template_kwargs": {"enable_thinking": False},
-            "stop": ["\nUser:", "\nAssistant:", "User:", "Assistant:"],
+            "stop": ["\nUser:", "\nAssistant:"],
         }
         profiles = model["serve_profiles"]
         assert {

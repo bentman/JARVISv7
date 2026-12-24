@@ -34,15 +34,6 @@ def _valid_yaml(profile_id: str = "test") -> str:
             "examples:",
             "  - user: Status?",
             "    assistant: Ready.",
-            "generation:",
-            "  temperature: 0.5",
-            "  top_p: 0.9",
-            "  top_k: 40",
-            "  repeat_penalty: 1.08",
-            "  max_tokens: 120",
-            "  stop:",
-            "    - \"\\nUser:\"",
-            "    - \"\\nAssistant:\"",
             "enabled: true",
         ]
     )
@@ -70,7 +61,6 @@ def test_valid_target_profiles_load():
         assert profile.style.do
         assert profile.style.avoid
         assert profile.examples
-        assert profile.generation["max_tokens"] > 0
         assert profile.enabled is True
 
 
@@ -207,7 +197,6 @@ def test_compile_personality_policy_is_deterministic_and_strong():
     assert "Humor guidance: Use at most one dry aside or slightly snarky observation when it sharpens or softens the answer; never force jokes or theatrics." in first.system_text
     assert first.locale == "en_GB"
     assert first.examples
-    assert first.generation["max_tokens"] == 280
     assert first.forbidden_overrides
     for legacy in ("Tone:", "Brevity:", "Warmth:", "Voice pacing:"):
         assert legacy not in first.system_text

@@ -1,3 +1,4 @@
+import { createModelLibrary } from "./model-library.js";
 import { createRenderStateKeeper } from "./render-state.js";
 import { confirmDestructive } from "./ui/confirm.js";
 import { button, buttonRow, field, listRow, option, statusBadge } from "./ui/dom.js";
@@ -685,6 +686,8 @@ let providerGeneration = 0;
 let providerHandlers = null;
 let providerOptions = {};
 let preferredProfileId = null;
+let activeView = "library";
+let shownModelId = null;
 
 function providerHeader() {
   return renderPanelHeader("Models", { purpose: "Choose which model answers you, and what happens when it can't." });
@@ -694,7 +697,51 @@ function providerUnavailable(containerEl, message) {
   containerEl.replaceChildren(providerHeader(), element("p", message, "panel-error"));
 }
 
-function renderProviderPanel(containerEl, payload) {
+// Both views stay mounted, so a half-filled connection survives a look at the models.
+function viewTabs(views) {
+  const tabs = element("div", "", "panel-tabs");
+  tabs.setAttribute("role", "tablist");
+  const buttons = views.map(({ id, label }) => {
+    const tab = button(label, { variant: "ghost", focusKey: `models:view:${id}` });
+    tab.setAttribute("role", "tab");
+    return tab;
+  });
+  const show = (index) => {
+    activeView = views[index].id;
+    views.forEach(({ node }, position) => {
+      node.hidden = position !== index;
+      buttons[position].setAttribute("aria-selected", String(position === index));
+      buttons[position].tabIndex = position === index ? 0 : -1;
+    });
+  };
+  buttons.forEach((tab, index) => {
+    tab.addEventListener("click", () => show(index));
+    tab.addEventListener("keydown", (event) => {
+      if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+      const next = (index + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
+      show(next);
+      buttons[next].focus();
+    });
+  });
+  tabs.append(...buttons);
+  show(Math.max(0, views.findIndex(({ id }) => id === activeView)));
+  return tabs;
+}
+
+function firstAnswerName(payload) {
+  const primary = selectedProfile(payload?.profiles || [], payload?.selection?.primary_profile_id);
+  return primary && primary.kind !== "managed_llama_cpp" ? primary.name : null;
+}
+
+function renderProviderPanel(containerEl, payload, models) {
+  const library = models.error
+    ? element("p", models.error, "panel-error")
+    : createModelLibrary(models, providerHandlers, {
+      shownModelId,
+      firstAnswer: firstAnswerName(payload),
+      onShown: (modelId) => { shownModelId = modelId; },
+      onRestartRequired: () => providerOptions.markRestartRequired?.("model"),
+    });
   const scopes = providerOptions.restartRequiredScopes?.() || [];
   const settings = createLlmProviderSettings(payload, providerHandlers, {
     preferredProfileId,
@@ -712,7 +759,11 @@ function renderProviderPanel(containerEl, payload) {
     },
   });
 
-  const children = [providerHeader(), settings];
+  const tabs = viewTabs([
+    { id: "library", label: "Your models", node: library },
+    { id: "connections", label: "Connections", node: settings },
+  ]);
+  const children = [providerHeader(), tabs, library, settings];
   if (providerKeeper?.container === containerEl) providerKeeper.render(...children);
   else containerEl.replaceChildren(...children);
 }
@@ -724,15 +775,21 @@ async function loadProviderSettings(containerEl) {
     return;
   }
   let payload;
+  let models;
   try {
-    payload = await providerHandlers.getLlmConfig();
+    [payload, models] = await Promise.all([
+      providerHandlers.getLlmConfig(),
+      providerHandlers.getLocalModels().catch((error) => ({
+        error: `The models on this computer could not be listed: ${errorMessage(error)}`,
+      })),
+    ]);
   } catch (error) {
     if (request !== providerGeneration || activeProviderContainer !== containerEl) return;
     providerUnavailable(containerEl, `Models could not be loaded: ${errorMessage(error)}`);
     return;
   }
   if (request !== providerGeneration || activeProviderContainer !== containerEl) return;
-  renderProviderPanel(containerEl, payload);
+  renderProviderPanel(containerEl, payload, models);
 }
 
 export async function openProviderSettings(containerEl, options = {}) {
@@ -760,6 +817,7 @@ export function closeProviderSettings() {
   activeProviderContainer.replaceChildren();
   activeProviderContainer = null;
   preferredProfileId = null;
+  shownModelId = null;
   providerOptions.onClose?.();
 }
 

@@ -128,6 +128,21 @@ def require_installed_geniex(*, device: str) -> InstalledGeniex:
     return _probe_geniex(selected, stat.st_mtime_ns, stat.st_size)
 
 
+def memory_fit(profile: HardwareProfile, model_bytes: int) -> str:
+    """Where a model of this size should sit here: "gpu", "split", "memory", or "too_large".
+
+    An estimate from total memory, for display only. The server fits the model to free memory.
+    """
+    gibibyte = 1024**3
+    needed = model_bytes * 1.05 / gibibyte
+    gpu = (profile.gpu_vram_gb or 0.0) if uses_cuda(profile) else 0.0
+    if gpu and needed + 1.5 <= gpu:
+        return "gpu"
+    if needed + 4.0 <= (profile.memory_total_gb or 0.0) + gpu:
+        return "split" if gpu else "memory"
+    return "too_large"
+
+
 def fitted_context(binary: Path, model: Path, options: list[str]) -> int | None:
     """Largest context that keeps the whole model on the GPU now, or None when it does not fit."""
     try:

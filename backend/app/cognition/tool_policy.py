@@ -27,7 +27,7 @@ def tool_offer_budget(
     under-counts them. A truncated schema would let the model call something with
     arguments the registry then refuses, so tools are dropped whole rather than trimmed.
     """
-    output_tokens = min(int(str(envelope.generation.get("max_tokens", 256))), 384)
+    output_tokens = min(int(str(envelope.generation.get("max_tokens", 384))), 384)
     available = llm.context_window() - llm.prompt_token_bound(envelope) - output_tokens
     offered: list[ToolDefinition] = []
     for tool in tools:
@@ -59,7 +59,7 @@ def ground_tool_prompt(
     if not required:
         return None
     instruction = PromptSegment("application", "instruction", True, _GROUNDING_INSTRUCTION)
-    output_tokens = min(int(str(envelope.generation.get("max_tokens", 256))), 384)
+    output_tokens = min(int(str(envelope.generation.get("max_tokens", 384))), 384)
     generation = {**envelope.generation, "max_tokens": output_tokens}
     for width in (4000, 2000, 1000, 500, 200):
         body = json.dumps({"tool": tool_name, "result": result}, ensure_ascii=False, default=str)

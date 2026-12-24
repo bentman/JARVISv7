@@ -1,6 +1,52 @@
 from __future__ import annotations
 
+from typing import Any
+
 from pydantic import BaseModel, Field, model_validator
+
+
+class LocalModelResponse(BaseModel):
+    model_id: str
+    title: str
+    repository: str
+    quantization: str
+    size_bytes: int
+    store: str
+    shipped: bool
+    installed: bool
+    fit: str
+    architecture: str | None
+    size_label: str | None
+    license: str | None
+    context_length: int | None
+    expert_count: int | None
+    base_models: list[str]
+    settings: dict[str, Any]
+    setting_sources: dict[str, str]
+    overrides: dict[str, Any]
+
+
+class LocalModelsResponse(BaseModel):
+    models: list[LocalModelResponse]
+    selected_model_id: str
+    loaded_model_id: str | None
+    loaded_context: int | None
+    loaded_accelerator: str | None
+    fixed_by_environment: bool
+    note: str | None
+
+
+class LocalModelChoice(BaseModel):
+    model_id: str
+
+
+class LocalModelSettingsWrite(BaseModel):
+    model_id: str
+    settings: dict[str, Any]
+
+
+class LocalModelChange(BaseModel):
+    restart_required: bool
 
 
 class LLMProviderProfileWrite(BaseModel):

@@ -44,7 +44,9 @@ use backend::{
     get_memory_curation_status as backend_memory_curation_status,
     get_memory_detail as backend_memory_detail, get_memory_layers as backend_memory_layers,
     get_memory_policy as backend_memory_policy,
-    get_llm_config as backend_llm_config,
+    choose_local_model as backend_choose_local_model, get_llm_config as backend_llm_config,
+    get_local_models as backend_local_models,
+    save_local_model_settings as backend_save_local_model_settings,
     get_operator_config as backend_operator_config,
     get_personality_list as backend_personality_list,
     get_resident_voice_status as backend_resident_voice_status,
@@ -334,6 +336,28 @@ fn required_profile_id(profile_id: String) -> Result<String, String> {
 fn get_llm_config(state: State<'_, DesktopState>) -> Result<String, String> {
     let base_url = backend_base_url(&state)?;
     backend_llm_config(&state.http_client, &base_url)
+}
+
+#[tauri::command]
+fn get_local_models(state: State<'_, DesktopState>) -> Result<String, String> {
+    let base_url = backend_base_url(&state)?;
+    backend_local_models(&state.http_client, &base_url)
+}
+
+#[tauri::command]
+fn choose_local_model(model_id: String, state: State<'_, DesktopState>) -> Result<String, String> {
+    let base_url = backend_base_url(&state)?;
+    backend_choose_local_model(&state.http_client, &base_url, &model_id)
+}
+
+#[tauri::command]
+fn save_local_model_settings(
+    model_id: String,
+    settings: Value,
+    state: State<'_, DesktopState>,
+) -> Result<String, String> {
+    let base_url = backend_base_url(&state)?;
+    backend_save_local_model_settings(&state.http_client, &base_url, &model_id, settings)
 }
 
 #[tauri::command]
@@ -1048,6 +1072,9 @@ pub fn run() {
             get_operator_config,
             write_operator_config,
             get_llm_config,
+            get_local_models,
+            choose_local_model,
+            save_local_model_settings,
             create_llm_profile,
             update_llm_profile,
             delete_llm_profile,

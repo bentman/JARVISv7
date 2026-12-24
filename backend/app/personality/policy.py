@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 
 from backend.app.personality import schema as schema_module
 from backend.app.personality.schema import PersonalityProfile
@@ -48,7 +47,6 @@ class PersonalityPolicy:
     locale: str
     system_text: str
     examples: tuple[dict[str, str], ...]
-    generation: dict[str, Any]
     traits: dict[str, str]
     max_words_default: int
     forbidden_overrides: tuple[str, ...] = _FORBIDDEN_OVERRIDE_CATEGORIES
@@ -86,7 +84,6 @@ def compile_personality_policy(profile: PersonalityProfile, role_overlay_id: str
         locale=profile.locale,
         system_text=system_text,
         examples=tuple(examples),
-        generation=dict(profile.generation),
         traits={
             "warmth": profile.traits.warmth,
             "assertiveness": profile.traits.assertiveness,

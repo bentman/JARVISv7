@@ -195,14 +195,6 @@ def _personality() -> PersonalityProfile:
         ),
         traits=PersonalityTraits(warmth="medium", assertiveness="medium", detail="medium", humor="light"),
         examples=(PersonalityExample(user="Status?", assistant="Ready."),),
-        generation={
-            "temperature": 0.5,
-            "top_p": 0.9,
-            "top_k": 40,
-            "repeat_penalty": 1.08,
-            "max_tokens": 120,
-            "stop": ["\nUser:", "\nAssistant:"],
-        },
     )
 
 

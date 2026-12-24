@@ -42,6 +42,10 @@ class ToolCallingUnavailableError(RuntimeError):
         super().__init__(f"native tool calling is unavailable on {runtime_name}")
 
 
+# The reply limit for providers whose requests carry none of their own.
+DEFAULT_REPLY_TOKENS = 512
+
+
 class LLMBase(ABC):
     @abstractmethod
     def generate(self, prompt: str, **kwargs: object) -> str:

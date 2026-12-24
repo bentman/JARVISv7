@@ -660,6 +660,44 @@ pub fn get_llm_config(client: &Client, base_url: &str) -> Result<String, String>
     memory_response(operation, response)
 }
 
+pub fn get_local_models(client: &Client, base_url: &str) -> Result<String, String> {
+    let operation = "GET /config/llm/models";
+    let response = client
+        .get(format!("{base_url}/config/llm/models"))
+        .send()
+        .map_err(|error| memory_transport_error(operation, error))?;
+    memory_response(operation, response)
+}
+
+pub fn choose_local_model(
+    client: &Client,
+    base_url: &str,
+    model_id: &str,
+) -> Result<String, String> {
+    let operation = "PUT /config/llm/models/choice";
+    let response = client
+        .put(format!("{base_url}/config/llm/models/choice"))
+        .json(&json!({ "model_id": model_id }))
+        .send()
+        .map_err(|error| memory_transport_error(operation, error))?;
+    memory_response(operation, response)
+}
+
+pub fn save_local_model_settings(
+    client: &Client,
+    base_url: &str,
+    model_id: &str,
+    settings: Value,
+) -> Result<String, String> {
+    let operation = "PUT /config/llm/models/settings";
+    let response = client
+        .put(format!("{base_url}/config/llm/models/settings"))
+        .json(&json!({ "model_id": model_id, "settings": settings }))
+        .send()
+        .map_err(|error| memory_transport_error(operation, error))?;
+    memory_response(operation, response)
+}
+
 pub fn create_llm_profile(
     client: &Client,
     base_url: &str,

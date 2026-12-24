@@ -531,3 +531,62 @@ test("prompt draft must be restored on submit_text failure, and prompt history r
     app.close();
   }
 });
+
+test("Your models must save a changed setting, bring back the model's value, and mark a restart only when one is needed", async () => {
+  const model = {
+    model_id: "org/Small-GGUF:Q4_K_M", title: "Small", repository: "org/Small-GGUF", quantization: "Q4_K_M",
+    size_bytes: 5e9, store: "huggingface", shipped: false, installed: true, fit: "gpu", base_models: [],
+    settings: { temperature: 0.7, top_k: 20 }, setting_sources: { temperature: "file", top_k: "template" }, overrides: {},
+  };
+  const other = { ...model, model_id: "org/Big-GGUF:Q8_0", title: "Big" };
+  const saved = [];
+  const listing = () => ({
+    models: [model, other], selected_model_id: model.model_id, loaded_model_id: model.model_id,
+    loaded_context: 8192, loaded_accelerator: "cuda", fixed_by_environment: false, note: null,
+  });
+  const app = await started({ responses: {
+    get_local_models: listing,
+    save_local_model_settings: (args) => {
+      if (args.settings.top_k > 500) throw JSON.stringify({ status: 400, body: { detail: { message: "top_k must be between 0 and 500" } } });
+      saved.push(args.settings);
+      model.overrides = args.settings;
+      model.settings = { temperature: 0.7, top_k: 20, ...args.settings };
+      model.setting_sources = { temperature: "file", top_k: "template", ...Object.fromEntries(Object.keys(args.settings).map((key) => [key, "you"])) };
+      return { restart_required: "context_size" in args.settings };
+    },
+    choose_local_model: { restart_required: true },
+  } });
+  try {
+    app.$("#advanced-controls-trigger").click();
+    const setting = (key) => app.$(`[data-focus-key="model:setting:${key}"]`);
+    await app.until(() => setting("top_k"), "the model settings");
+    const change = (key, value) => {
+      setting(key).value = value;
+      setting(key).dispatchEvent(new app.window.Event("change"));
+    };
+    const source = (key) => setting(key).closest("label").lastElementChild.textContent;
+    assert.equal(source("top_k"), "Usual for this model family");
+    change("top_k", "900");
+    await app.until(() => app.$(".model-library").textContent.includes("Not saved: Top-k must be between 0 and 500"), "the refusal");
+    change("top_p", "0.9");
+    await app.until(() => source("top_p") === "Your setting", "a later change despite the refused one");
+    change("top_p", "");
+    await app.until(() => source("top_p") !== "Your setting", "the cleared setting");
+    change("top_k", "5");
+    await app.until(() => source("top_k") === "Your setting", "the saved setting");
+    change("context_size", "4096");
+    await app.until(() => app.$(".advanced-restart") && !app.$(".advanced-restart").hidden, "the restart notice");
+    app.$('[data-focus-key="model:reset"]').click();
+    await app.until(() => source("top_k") === "Usual for this model family", "the model's own value");
+    assert.equal(setting("top_k").value, "20");
+    assert.deepEqual(saved, [{ top_p: 0.9 }, {}, { top_k: 5 }, { top_k: 5, context_size: 4096 }, {}]);
+
+    assert.equal(app.$('[data-focus-key="model:use"]').disabled, true, "the model in use needs no choosing");
+    app.$(`[data-focus-key="model:row:${other.model_id}"]`).click();
+    app.$('[data-focus-key="model:use"]').click();
+    await app.until(() => app.calls.some((call) => call.command === "choose_local_model"), "the choice");
+    assert.deepEqual(app.calls.find((call) => call.command === "choose_local_model").args, { modelId: other.model_id });
+  } finally {
+    app.close();
+  }
+});

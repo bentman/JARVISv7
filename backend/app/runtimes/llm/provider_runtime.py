@@ -7,6 +7,7 @@ import httpx
 from backend.app.cognition.prompt_chat_renderer import render_chat_prompt
 from backend.app.cognition.prompt_envelope import PromptEnvelope
 from backend.app.runtimes.llm.base import (
+    DEFAULT_REPLY_TOKENS,
     LLMBase,
     ToolCall,
     ToolCallResult,
@@ -170,6 +171,7 @@ class OpenAICompatibleLLM(HTTPProviderLLM):
             "model": self.model,
             "messages": prompt.messages,
             "stream": False,
+            "max_tokens": DEFAULT_REPLY_TOKENS,
         }
         payload.update(prompt.generation)
         payload.update(kwargs)
@@ -216,6 +218,7 @@ class OpenAICompatibleLLM(HTTPProviderLLM):
             "stream": False,
             "tools": _openai_tool_payload(tools),
             "tool_choice": "auto",
+            "max_tokens": DEFAULT_REPLY_TOKENS,
         }
         payload.update(prompt.generation)
         payload.update(kwargs)
@@ -327,8 +330,7 @@ class OpenAIResponsesLLM(HTTPProviderLLM):
             "input": [message for message in prompt.messages if message.get("role") != "system"],
         }
         generation = dict(prompt.generation)
-        if "max_tokens" in generation:
-            payload["max_output_tokens"] = generation["max_tokens"]
+        payload["max_output_tokens"] = generation.get("max_tokens", DEFAULT_REPLY_TOKENS)
         for key in ("temperature", "top_p"):
             if key in generation:
                 payload[key] = generation[key]
@@ -445,8 +447,8 @@ class AnthropicMessagesLLM(HTTPProviderLLM):
         overrides: dict[str, object],
     ) -> dict[str, Any]:
         prompt = render_chat_prompt(envelope)
-        configured_max_tokens = prompt.generation.get("max_tokens", 512)
-        max_tokens = configured_max_tokens if isinstance(configured_max_tokens, int) else 512
+        configured_max_tokens = prompt.generation.get("max_tokens", DEFAULT_REPLY_TOKENS)
+        max_tokens = configured_max_tokens if isinstance(configured_max_tokens, int) else DEFAULT_REPLY_TOKENS
         payload: dict[str, object] = {
             "model": self.model,
             "system": prompt.system_text,

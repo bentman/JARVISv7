@@ -182,6 +182,9 @@ const advancedPanel = createAdvancedPanelCoordinator({
         openProviderSettings(providersPanelEl, {
           handlers: {
             getLlmConfig: api.getLlmConfig,
+            getLocalModels: api.getLocalModels,
+            chooseLocalModel: api.chooseLocalModel,
+            saveLocalModelSettings: api.saveLocalModelSettings,
             createLlmProfile: api.createLlmProfile,
             updateLlmProfile: api.updateLlmProfile,
             deleteLlmProfile: api.deleteLlmProfile,

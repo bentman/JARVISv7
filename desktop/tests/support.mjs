@@ -192,6 +192,7 @@ export function desktopResponses() {
     stop_wake_monitor: "",
     submit_text: { final_state: "IDLE", response_text: "Hello.", active_personality_profile_id: "default", profile_epoch: 1 },
     get_llm_config: { profiles: [], selection: {} },
+    get_local_models: { models: [], selected_model_id: "", loaded_model_id: null, fixed_by_environment: false, note: null },
     list_agents: { agents: [] },
     list_agent_runs: { records: [] },
     list_agent_tools: { tools: [] },

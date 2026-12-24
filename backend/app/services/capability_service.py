@@ -1141,6 +1141,26 @@ def build_capability_handlers(
             models = provider_model_discovery(store, profile, api_key=api_key)
             return {"status": "ready", "models": [item.get("id") for item in models]}
 
+        def choose_local_model(
+            arguments: dict[str, Any], _operation: ActionOperation
+        ) -> dict[str, Any]:
+            from backend.app.hardware.profiler import run_profiler
+            from backend.app.services.model_library import ModelLibrary
+
+            library = ModelLibrary(provider_store_factory())
+            return {"model_id": library.choose(arguments["model_id"], run_profiler().profile)}
+
+        def save_local_model_settings(
+            arguments: dict[str, Any], _operation: ActionOperation
+        ) -> dict[str, Any]:
+            from backend.app.services.model_library import ModelLibrary
+
+            library = ModelLibrary(provider_store_factory())
+            settings, _ = library.save_settings(arguments["model_id"], arguments["settings"])
+            return {"model_id": arguments["model_id"], "settings": settings}
+
+        handlers[catalog.LOCAL_MODEL_CHOOSE] = choose_local_model
+        handlers[catalog.LOCAL_MODEL_SETTINGS] = save_local_model_settings
         handlers[catalog.PROVIDER_PROFILE_WRITE] = profile_write
         handlers[catalog.PROVIDER_PROFILE_DELETE] = profile_delete
         handlers[catalog.PROVIDER_SELECTION_UPDATE] = selection_update

@@ -25,6 +25,7 @@ from backend.app.services.llm_provider_profiles import (
 )
 from backend.app.services.local_llm_sidecar import LocalLLMSidecarService
 from backend.app.services.local_llm_startup import prepare_managed_local_llm
+from backend.app.services.model_library import ModelLibrary
 
 
 class UnavailableProviderLLM(LLMBase):
@@ -91,6 +92,7 @@ def prepare_llm_providers(
                 preflight,
                 flags=flags,
                 settings=managed_settings,
+                library=ModelLibrary(profile_store, managed_settings),
             )
             sidecar = startup.sidecar
             managed_resolution = startup.resolution

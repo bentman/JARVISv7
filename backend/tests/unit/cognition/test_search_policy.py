@@ -124,6 +124,8 @@ def test_invalid_citations_use_deterministic_evidence(answer):
 
 def test_valid_citations_and_citation_free_speech():
     assert grounded_response("Claim [S1].", evidence()) == "Claim [S1]."
+    assert grounded_response("Claim [S1, S1].", evidence()) == "Claim [S1][S1]."
+    assert grounded_response("Claim [S1, S9].", evidence()).startswith("I couldn't safely synthesize")
     assert search_speech("Claim [S1]. https://example.com/") == "Claim . "
 
 
