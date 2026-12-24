@@ -116,18 +116,9 @@ Cloud behavior is explicit:
 * explicit requests such as `use cloud`, `escalate this`, or `ask Claude` require the configured cloud target and that authorization
 * authentication, invalid-request, context-limit, and safety failures do not trigger automatic escalation
 
-By default JARVIS serves its own model: `.env.example` leaves `LLAMA_CPP_MANAGED` blank so the managed sidecar follows `USE_LOCAL_MODEL`, starting llama.cpp against the model named by `LLM_MODEL_ID`. Provisioning installs the server when it is missing: `llama` from https://llama.app, or GenieX on Windows ARM64 with a Snapdragon NPU. Nothing outside the app needs to be running.
+By default JARVIS serves its own model: with `USE_LOCAL_MODEL=true` it starts a local LLM server on `LLM_SERVE_PORT` and loads the model chosen for the host. Provisioning installs the server when it is missing: `llama` from https://llama.app, or GenieX on Windows ARM64 with a Snapdragon NPU. Nothing outside the app needs to be running.
 
-Before a profile selection has been saved, existing `.env` settings remain the bootstrap authority. Set `LLAMA_CPP_MANAGED=false` only when an externally owned llama.cpp or Unsloth server is actually listening at `LLAMA_CPP_BASE_URL`; it opts out of the managed sidecar:
-
-```dotenv
-LLAMA_CPP_MANAGED=false
-LLAMA_CPP_BASE_URL=http://127.0.0.1:8888/v1
-LLAMA_CPP_MODEL_NAME=unsloth-model
-LLAMA_CPP_CONTEXT_SIZE=32768
-```
-
-The base URL may include `/v1`; JARVIS normalizes either form. After selection is saved in Model Providers, the profile database becomes selection authority and `.env` remains unchanged.
+To use an externally owned llama.cpp or Unsloth server, add it as an OpenAI-compatible profile in Model Providers. The base URL may include `/v1`; JARVIS normalizes either form. Once a selection is saved, the profile database is the selection authority.
 
 * * *
 

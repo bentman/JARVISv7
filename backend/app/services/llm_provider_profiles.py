@@ -27,7 +27,6 @@ LOCAL_PROFILE_KINDS = {"managed_llama_cpp", "ollama", "openai_compatible"}
 CLOUD_PROFILE_KINDS = {"openai", "anthropic", "openai_compatible"}
 BUILTIN_MANAGED_PROFILE_ID = "builtin:managed-llama-cpp"
 LEGACY_OLLAMA_PROFILE_ID = "legacy:ollama"
-LEGACY_EXTERNAL_PROFILE_ID = "legacy:external-llama-cpp"
 OPENAI_ENDPOINT = "https://api.openai.com/v1"
 ANTHROPIC_ENDPOINT = "https://api.anthropic.com/v1"
 SECRET_KEY_NAME = "JARVIS_SECRET_STORE_KEY"
@@ -435,10 +434,7 @@ class LLMProviderProfileStore:
                 persisted=True,
             )
         resolved = settings or load_settings()
-        external = self._legacy_external_profile(resolved)
-        if external:
-            primary = external.profile_id
-        elif resolved.use_local_model:
+        if resolved.use_local_model:
             primary = BUILTIN_MANAGED_PROFILE_ID
         elif resolved.use_ollama:
             primary = LEGACY_OLLAMA_PROFILE_ID
@@ -795,9 +791,6 @@ class LLMProviderProfileStore:
 
     def _legacy_profiles(self, settings: Settings) -> list[ProviderProfile]:
         profiles: list[ProviderProfile] = []
-        external = self._legacy_external_profile(settings)
-        if external:
-            profiles.append(external)
         if settings.use_ollama:
             profiles.append(
                 ProviderProfile(
@@ -812,23 +805,3 @@ class LLMProviderProfileStore:
                 )
             )
         return profiles
-
-    @staticmethod
-    def _legacy_external_profile(settings: Settings) -> ProviderProfile | None:
-        if not (
-            settings.llama_cpp_managed_explicit
-            and not settings.llama_cpp_managed
-            and settings.llama_cpp_base_url_explicit
-            and settings.llama_cpp_base_url.strip()
-        ):
-            return None
-        return ProviderProfile(
-            profile_id=LEGACY_EXTERNAL_PROFILE_ID,
-            name="External llama.cpp (.env)",
-            kind="openai_compatible",
-            endpoint=_normalize_endpoint("openai_compatible", settings.llama_cpp_base_url),
-            model=settings.llama_cpp_model_name or "local-llama-cpp",
-            context_window=settings.llama_cpp_context_size,
-            timeout_seconds=settings.llama_cpp_timeout_seconds,
-            builtin=True,
-        )

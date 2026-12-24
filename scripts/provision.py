@@ -281,13 +281,13 @@ def _evaluate_pip_check(
     return len(waived) == len(lines), waived
 
 
-def _installed_llm_server(profile: HardwareProfile, command: str, version: str | None) -> str:
+def _installed_llm_server(profile: HardwareProfile, command: str) -> str:
     if command == "geniex":
         return f"GenieX {require_installed_geniex(device='npu').version}"
-    llama = require_installed_llama(version=version)
+    llama = require_installed_llama()
     if uses_cuda(profile):
         try:
-            require_installed_llama(llama.path, device="CUDA")
+            require_installed_llama(device="CUDA")
         except LlamaRuntimeError as exc:
             return f"llama.cpp b{llama.build}, CPU only: {exc}"
     return f"llama.cpp b{llama.build}"
@@ -301,27 +301,24 @@ def _ensure_llm_server(profile: HardwareProfile, *, install: bool) -> int:
     """Install the host's LLM server when it is missing, trying llama.cpp when GenieX cannot be installed."""
     # The dotenv package may have been installed by this same run.
     importlib.invalidate_caches()
-    settings = load_settings()
-    # A saved provider selection can use the managed server even when .env sets LLAMA_CPP_MANAGED=false.
-    if not settings.use_local_model:
+    if not load_settings().use_local_model:
         print("llm_server=not required (USE_LOCAL_MODEL=false)")
         return 0
-    version = settings.llama_cpp_version
     for command in host_servers(profile):
         try:
-            print(f"llm_server={_installed_llm_server(profile, command, version)}")
+            print(f"llm_server={_installed_llm_server(profile, command)}")
             return 0
         except LlamaRuntimeError as exc:
             print(f"llm_server_missing={exc}")
         argv = install_argv(command, profile.os_name)
-        environment = llama_install_env(profile, version) if command == "llama" else {}
+        environment = llama_install_env(profile) if command == "llama" else {}
         print(" ".join([*(f"{key}={value}" for key, value in environment.items()), *argv]), flush=True)
         if not install:
             continue
         try:
             # The installers' exit codes also cover "already current", so the installed command decides.
             _run_server_install(argv, environment)
-            print(f"llm_server={_installed_llm_server(profile, command, version)}")
+            print(f"llm_server={_installed_llm_server(profile, command)}")
             return 0
         except (OSError, LlamaRuntimeError) as exc:
             print(f"llm_server_install_failed={command}: {exc}")

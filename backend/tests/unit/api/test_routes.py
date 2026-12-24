@@ -1608,7 +1608,7 @@ def test_operator_config_returns_allowlisted_fields_and_masks_secret(tmp_path: P
         "OLLAMA_MODEL",
         "OLLAMA_BASE_URL",
         "OLLAMA_KEEP_ALIVE",
-        "LLAMA_CPP_BASE_URL",
+        "LLM_SERVE_PORT",
     }.isdisjoint(fields)
 
 
@@ -1709,35 +1709,3 @@ def test_operator_config_write_treats_masked_secret_as_unchanged(tmp_path: Path,
     assert response.status_code == 200
     assert response.json() == {"written": ["USE_DDGS"], "rejected": []}
     assert env_file.read_text(encoding="utf-8") == "USE_OLLAMA=true\nTAVILY_API_KEY=real-secret\nUSE_DDGS=false\n"
-
-
-def test_operator_config_omits_llama_cpp_sidecar_controls(tmp_path: Path, monkeypatch) -> None:
-    env_file = tmp_path / ".env"
-    env_file.write_text(
-        "LLAMA_CPP_MODEL_PATH=models/llm/assistant-small-q4/qwen2.5-0.5b-instruct-q4_k_m.gguf\n"
-        "LLAMA_CPP_BASE_URL=http://127.0.0.1:8080\n"
-        "LLAMA_CPP_HOST=127.0.0.1\n"
-        "LLAMA_CPP_PORT=8080\n"
-        "LLAMA_CPP_BINARY_PATH=\n"
-        "LLAMA_CPP_MANAGED=false\n"
-        "LLAMA_CPP_MODEL_NAME=assistant-small-q4\n"
-        "LLAMA_CPP_TIMEOUT_SECONDS=30\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(config_route, "ENV_FILE", env_file)
-
-    response = _client().get("/config/operator")
-    fields = {field["key"]: field for field in response.json()["fields"]}
-
-    assert response.status_code == 200
-    for key in (
-        "LLAMA_CPP_MODEL_PATH",
-        "LLAMA_CPP_BASE_URL",
-        "LLAMA_CPP_HOST",
-        "LLAMA_CPP_PORT",
-        "LLAMA_CPP_BINARY_PATH",
-        "LLAMA_CPP_MANAGED",
-        "LLAMA_CPP_MODEL_NAME",
-        "LLAMA_CPP_TIMEOUT_SECONDS",
-    ):
-        assert key not in fields

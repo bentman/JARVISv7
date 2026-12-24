@@ -72,11 +72,11 @@ def test_llama_tool_offer_drops_repetition_bounds_its_grammar_cannot_compile(mon
     assert (result.call.name, result.call.arguments) == ("agent-invoke-notes", {"prompt": "tidy"})
 
 
-def test_local_runtime_is_available_returns_false():
-    runtime = LlamaCppLLM(managed=False)
+def test_local_runtime_is_unavailable_without_a_server():
+    runtime = LlamaCppLLM()
 
     assert runtime.is_available() is False
-    assert "disabled" in runtime.reason
+    assert runtime.reason == "no llama.cpp server was started"
 
 
 def test_local_runtime_is_available_true_when_models_endpoint_reachable(monkeypatch):
@@ -238,7 +238,6 @@ def test_local_runtime_generate_skips_sidecar_probe_before_successful_post(monke
         model="assistant-small-q4",
         sidecar_status=status,
         sidecar_recover=lambda: recoveries.append("restart"),  # type: ignore[arg-type, return-value]
-        managed=True,
     )
 
     assert runtime.generate("hello") == "ready"
@@ -283,7 +282,6 @@ def test_local_runtime_generate_retries_after_connection_failure_with_managed_re
         model="assistant-small-q4",
         sidecar_status=lambda: running_status,  # type: ignore[arg-type, return-value]
         sidecar_recover=lambda: recoveries.append("restart") or running_status,  # type: ignore[func-returns-value, arg-type, return-value]
-        managed=True,
     )
 
     assert runtime.generate("hello") == "ready after restart"
@@ -305,7 +303,6 @@ def test_local_runtime_generate_does_not_recover_application_error(monkeypatch):
         base_url="http://test",
         model="assistant-small-q4",
         sidecar_recover=lambda: recoveries.append("restart"),  # type: ignore[arg-type, return-value]
-        managed=True,
     )
 
     with pytest.raises(RuntimeError, match="bad request"):
@@ -341,7 +338,6 @@ def test_local_runtime_generate_envelope_sends_role_separated_chat_payload(monke
         },
         sidecar_status=lambda: SimpleNamespace(running=True),  # type: ignore[arg-type, return-value]
         sidecar_recover=lambda: recoveries.append("restart"),  # type: ignore[arg-type, return-value]
-        managed=True,
     )
     envelope = PromptEnvelope(
         segments=(

@@ -17,9 +17,6 @@ from backend.app.hardware.readiness import (
 def _llm_settings(**overrides) -> Settings:
     defaults = dict(
         use_local_model=True,
-        llama_cpp_managed_explicit=False,
-        llama_cpp_managed=False,
-        llama_cpp_base_url_explicit=False,
         use_ollama=False,
     )
     defaults.update(overrides)
@@ -175,23 +172,6 @@ def test_llm_readiness_reports_disabled_when_local_model_disabled() -> None:
 
     assert (selected_device, ready) == ("disabled", False)
     assert "llm.yaml catalog not applicable" in reason
-
-
-def test_llm_readiness_reports_custom_when_external_llama_cpp_configured() -> None:
-    selected_device, ready, reason = derive_llm_device_readiness(
-        _preflight(),
-        _profile(os_name="linux", arch="amd64"),
-        settings=_llm_settings(
-            llama_cpp_managed_explicit=True,
-            llama_cpp_managed=False,
-            llama_cpp_base_url_explicit=True,
-            llama_cpp_base_url="http://localhost:9000",
-        ),
-    )
-
-    assert selected_device == "custom"
-    assert ready is False
-    assert "external llama.cpp" in reason
 
 
 def test_llm_readiness_reports_custom_when_ollama_configured() -> None:

@@ -12,7 +12,7 @@ Known unfinished work. Delete an entry in the change that finishes it.
 ## Local LLM runtime
 
 - The installed `llama` on the CPU has not run with JARVIS on Windows ARM64 or Linux ARM64.
-- Windows ARM64 serves the NPU through GenieX. Only the portable model (`Qwen3-4B-Q4_K_M`) has run there, on `v0.13.0`; provisioning installs the current `winget` version, which is newer.
+- Windows ARM64 serves the NPU through GenieX. Only the portable model (`Qwen3-4B-Q4_K_M`) has run there.
 - GenieX uses a fixed 8,192-token context, because 16,384 left under 1 GB of a 16 GB machine available. Fit it to free memory, as Windows x64 does.
 - AMD and Intel GPUs are detected, but the LLM runs on the CPU there. The llama.app installer also offers ROCm and Vulkan builds.
 - In `prod` mode an NVIDIA host that falls back to the CPU switches to the portable model, which `scripts/ensure_models.py` does not acquire there.

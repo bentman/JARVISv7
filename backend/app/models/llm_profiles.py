@@ -73,22 +73,16 @@ def resolve_llm_serve_profile(
         raise ModelCatalogError(f"route '{route}' is not declared for LLM model '{selected_entry.name}'")
 
     resolved_settings = settings or load_settings()
-    override = _override_path(resolved_settings.llama_cpp_binary_path)
     geniex_model = stored_model(selected_entry)
     # The GenieX copy is a plain GGUF, so llama.cpp can read it too.
     model_path = selected_entry.local_path
     if geniex_model is not None and not model_path.is_file():
         model_path = geniex_model
-    model_path = _override_path(resolved_settings.llama_cpp_model_path) or model_path
-    geniex_unavailable = geniex_unavailable or _geniex_model_unavailable(
-        selected_entry, geniex_model, resolved_settings
-    )
+    geniex_unavailable = geniex_unavailable or _geniex_model_unavailable(selected_entry, geniex_model)
 
-    candidates = _host_profiles(config, selected_entry.name, profile, override)
+    candidates = _host_profiles(config, selected_entry.name, profile)
     selected = _select_server(
         [item for item in candidates if _hardware_ready(str(item[1]["accelerator"]), profile, preflight, flags)],
-        resolved_settings,
-        override,
         geniex_unavailable,
     )
     serve_profile, skipped = selected.serve_profile, selected.skipped
@@ -100,8 +94,6 @@ def resolve_llm_serve_profile(
         degraded_reasons.append("Degraded-no-local-model-artifact")
     if not _is_file(selected.binary_path):
         degraded_reasons.append(f"Degraded-no-sidecar-binary: {'; '.join(skipped)}")
-    if override is not None and not _names_server(serve_profile, override):
-        skipped.append(f"LLAMA_CPP_BINARY_PATH names no server usable here: {override}")
     reason = f"selected current-host {accelerator} serve profile {selected.profile_id} with {selected.version}"
 
     return LLMServeProfileResolution(
@@ -110,7 +102,7 @@ def resolve_llm_serve_profile(
         serve_profile_id=selected.profile_id,
         local_model_path=model_path,
         binary_path=selected.binary_path,
-        base_url=f"http://{resolved_settings.llama_cpp_host}:{resolved_settings.llama_cpp_port}",
+        base_url=f"http://127.0.0.1:{resolved_settings.llm_serve_port}",
         accelerator=accelerator,
         launch=dict(serve_profile.get("launch", {})),
         generation_defaults=dict(config.get("generation_defaults", {})),
@@ -123,8 +115,6 @@ def resolve_llm_serve_profile(
 
 def _select_server(
     candidates: list[tuple[str, dict[str, Any]]],
-    settings: Settings,
-    override: Path | None,
     geniex_unavailable: str | None,
 ) -> _SelectedServer:
     skipped: list[str] = []
@@ -133,7 +123,7 @@ def _select_server(
         if command is None and not _is_file(_repo_path(Path(serve_profile["binary_path"]))):
             continue
         try:
-            binary_path, version = _find_server(serve_profile, settings, override, geniex_unavailable)
+            binary_path, version = _find_server(serve_profile, geniex_unavailable)
         except LlamaRuntimeError as exc:
             if str(exc) not in skipped:
                 skipped.append(str(exc))
@@ -147,9 +137,9 @@ def _select_server(
 
 
 def _host_profiles(
-    config: dict[str, Any], model_name: str, profile: HardwareProfile, override: Path | None
+    config: dict[str, Any], model_name: str, profile: HardwareProfile
 ) -> list[tuple[str, dict[str, Any]]]:
-    """This host's profiles in catalog order, except that one naming the operator's server goes first."""
+    """This host's profiles in catalog order, ending at the CPU."""
     raw_profiles = config.get("serve_profiles")
     if not isinstance(raw_profiles, dict):
         raise ModelCatalogError(f"LLM model '{model_name}' has invalid serve_profiles metadata")
@@ -163,16 +153,7 @@ def _host_profiles(
         raise ModelCatalogError(
             f"LLM model '{model_name}' has no CPU serve profile for {profile.os_name}/{profile.arch}"
         )
-    if override is not None:
-        matching.sort(key=lambda pair: not _names_server(pair[1], override))
     return matching
-
-
-def _names_server(serve_profile: dict[str, Any], path: Path) -> bool:
-    command = serve_profile.get("command")
-    if command is None:
-        return _repo_path(Path(serve_profile["binary_path"])) == path
-    return path.stem.lower() == command
 
 
 def _hardware_ready(
@@ -207,46 +188,28 @@ def _hardware_ready(
     raise ModelCatalogError(f"unknown LLM accelerator '{accelerator}'")
 
 
-def _find_server(
-    serve_profile: dict[str, Any],
-    settings: Settings,
-    override: Path | None,
-    geniex_unavailable: str | None,
-) -> tuple[Path, str]:
+def _find_server(serve_profile: dict[str, Any], geniex_unavailable: str | None) -> tuple[Path, str]:
     """The proven server for a profile and how to name it, or the reason it cannot be used."""
     command = serve_profile.get("command")
     if command is None:
         return _repo_path(Path(serve_profile["binary_path"])), "a docs/helpers build"
-    selected = override if override is not None and _names_server(serve_profile, override) else None
     if command == "geniex":
         device = str(serve_profile["launch"]["device"])
-        geniex = require_installed_geniex(selected, device=device)
+        geniex = require_installed_geniex(device=device)
         if geniex_unavailable:
             raise LlamaRuntimeError(geniex_unavailable)
         return geniex.path, f"installed GenieX {geniex.version} on {device}"
-    llama = require_installed_llama(
-        selected,
-        device="CUDA" if serve_profile["accelerator"] == "gpu.cuda" else None,
-        version=settings.llama_cpp_version,
-    )
+    llama = require_installed_llama(device="CUDA" if serve_profile["accelerator"] == "gpu.cuda" else None)
     return llama.path, f"installed llama.cpp b{llama.build}"
 
 
-def _geniex_model_unavailable(entry: ModelEntry, stored: Path | None, settings: Settings) -> str | None:
-    if (settings.llama_cpp_model_path or "").strip():
-        return "GenieX serves only models in its own store, and LLAMA_CPP_MODEL_PATH names a file"
+def _geniex_model_unavailable(entry: ModelEntry, stored: Path | None) -> str | None:
     if stored is None:
         return (
             f"GenieX does not have {served_name(entry) or entry.name}; "
             "run scripts/ensure_models.py --family llm"
         )
     return None
-
-
-def _override_path(raw_path: str | None) -> Path | None:
-    if raw_path is None or not raw_path.strip():
-        return None
-    return _repo_path(Path(raw_path))
 
 
 def _is_file(path: Path) -> bool:

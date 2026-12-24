@@ -186,9 +186,8 @@ curl -s -X POST http://127.0.0.1:8730/task/text -H 'content-type: application/js
   -d '{"text":"Reply with one word: WORKING"}'     # response_text must come back
 ```
 
-If `families.llm.ready` is false, read its `reason`. `LLAMA_CPP_MANAGED=false` in `.env` with no
-external server listening at `LLAMA_CPP_BASE_URL` is the usual cause; leave the key blank to use
-the managed sidecar.
+If `families.llm.ready` is false, read its `reason`. When another program holds port
+8080, set `LLM_SERVE_PORT` in `.env` to a free port.
 
 ## When You Need More
 
@@ -198,5 +197,5 @@ the managed sidecar.
 - Validation tiers: [OperationsGuide.md](OperationsGuide.md#development-validation)
 - Linux audio and WSL diagnosis: [OperationsGuide.md](OperationsGuide.md#linux-audio-and-wsl)
 - Ubuntu 22.04 Python setup: [OperationsGuide.md](OperationsGuide.md#ubuntu-2204-python)
-- LLM server version, context, and updates: [OperationsGuide.md](OperationsGuide.md#installed-llm-server)
+- LLM server port, context, and updates: [OperationsGuide.md](OperationsGuide.md#installed-llm-server)
 - Optional Linux CUDA llama.cpp build: [OperationsGuide.md](OperationsGuide.md#linux-amd64-nvidia-cuda-helper)

@@ -74,7 +74,6 @@ def _live_llama_cpp_runtime(live_llama_cpp_sidecar) -> LlamaCppLLM:
         model=resolution.model_id,
         sidecar_status=live_llama_cpp_sidecar.service.status,
         generation_defaults=generation_defaults,
-        managed=True,
         route=resolution.route,
         serve_profile_id=resolution.serve_profile_id,
         accelerator=resolution.accelerator,

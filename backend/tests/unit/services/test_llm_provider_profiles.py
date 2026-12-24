@@ -7,10 +7,8 @@ import stat
 from pathlib import Path
 
 import pytest
-from backend.app.core.settings import Settings
 from backend.app.services.llm_provider_profiles import (
     BUILTIN_MANAGED_PROFILE_ID,
-    LEGACY_EXTERNAL_PROFILE_ID,
     SCHEMA_VERSION,
     LLMProviderProfileStore,
     ProviderConfigError,
@@ -241,61 +239,6 @@ def test_profile_bound_authenticated_metadata_rejects_ciphertext_swap(tmp_path, 
 
     with pytest.raises(SecretStoreLockedError, match="cannot decrypt"):
         store.read_secret(first.profile_id, "api_key")
-
-
-def test_legacy_external_env_profile_uses_model_name_context_and_persists_selection(tmp_path, monkeypatch):
-    store = _store(tmp_path, monkeypatch)
-    settings = Settings(
-        use_local_model=True,
-        llama_cpp_managed_explicit=True,
-        llama_cpp_managed=False,
-        llama_cpp_base_url_explicit=True,
-        llama_cpp_base_url="http://127.0.0.1:8888/v1",
-        llama_cpp_model_name="unsloth-model",
-        llama_cpp_context_size=65536,
-    )
-
-    profile = store.get_profile(LEGACY_EXTERNAL_PROFILE_ID, settings)
-    assert (profile.model, profile.context_window, profile.endpoint) == (
-        "unsloth-model",
-        65536,
-        "http://127.0.0.1:8888/v1",
-    )
-    selection = store.set_selection(
-        primary_profile_id=LEGACY_EXTERNAL_PROFILE_ID,
-        local_fallback_profile_id=None,
-        cloud_escalation_enabled=False,
-        cloud_profile_id=None,
-        settings=settings,
-    )
-    assert selection.primary_profile_id == LEGACY_EXTERNAL_PROFILE_ID
-    assert store.get_profile(LEGACY_EXTERNAL_PROFILE_ID).model == "unsloth-model"
-
-
-def test_persisted_selection_overrides_legacy_external_env(tmp_path, monkeypatch):
-    store = _store(tmp_path, monkeypatch)
-    store.set_selection(
-        primary_profile_id=BUILTIN_MANAGED_PROFILE_ID,
-        local_fallback_profile_id=None,
-        cloud_escalation_enabled=False,
-        cloud_profile_id=None,
-    )
-    settings = Settings(
-        use_local_model=True,
-        llama_cpp_managed_explicit=True,
-        llama_cpp_managed=False,
-        llama_cpp_base_url_explicit=True,
-        llama_cpp_base_url="http://127.0.0.1:8888/v1",
-        llama_cpp_model_name="unsloth-model",
-        llama_cpp_context_size=65536,
-    )
-
-    profiles = {profile.profile_id: profile for profile in store.list_profiles(settings)}
-    selection = store.get_selection(settings)
-
-    assert LEGACY_EXTERNAL_PROFILE_ID not in profiles
-    assert selection.primary_profile_id == BUILTIN_MANAGED_PROFILE_ID
-    assert selection.persisted is True
 
 
 def _v1_database(db_path: Path) -> None:

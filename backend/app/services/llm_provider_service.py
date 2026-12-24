@@ -84,12 +84,7 @@ def prepare_llm_providers(
         if profile.kind == "managed_llama_cpp":
             managed_settings = resolved_settings
             if selection.persisted:
-                managed_settings = replace(
-                    resolved_settings,
-                    use_local_model=True,
-                    llama_cpp_managed=True,
-                    llama_cpp_managed_explicit=True,
-                )
+                managed_settings = replace(resolved_settings, use_local_model=True)
             startup = prepare_managed_local_llm(
                 hardware_profile,
                 preflight,

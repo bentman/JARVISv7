@@ -7,7 +7,6 @@ from typing import Any
 import httpx
 from backend.app.cognition.prompt_chat_renderer import render_chat_prompt
 from backend.app.cognition.prompt_envelope import PromptEnvelope
-from backend.app.core.settings import load_settings
 from backend.app.models.llm_profiles import openai_api_base, server_origin
 from backend.app.runtimes.llm.base import (
     LLMBase,
@@ -22,7 +21,6 @@ _ORIGINAL_GET = httpx.get
 _ORIGINAL_POST = httpx.post
 
 
-DEFAULT_LLAMA_CPP_BASE_URL = "http://127.0.0.1:8080"
 _HEALTH_PATHS = ("/health", "/healthz")
 # llama.cpp compiles offered tool schemas into a sampling grammar and rejects the whole
 # request when a repetition bound reaches its limit. The application still validates the
@@ -40,10 +38,9 @@ class LlamaCppLLM(LLMBase):
         base_url: str | None = None,
         model: str | None = None,
         generation_defaults: dict[str, Any] | None = None,
-        timeout: float | None = None,
+        timeout: float = 30.0,
         sidecar_status: Callable[[], LocalLLMSidecarStatus] | None = None,
         sidecar_recover: SidecarRecovery | None = None,
-        managed: bool | None = None,
         route: str | None = None,
         serve_profile_id: str | None = None,
         accelerator: str | None = None,
@@ -54,16 +51,13 @@ class LlamaCppLLM(LLMBase):
         model_selection_reason: str | None = None,
         context_size: int = 2048,
     ) -> None:
-        settings = load_settings()
-        self._explicit_base_url = base_url is not None
-        self.base_url = (base_url or settings.llama_cpp_base_url or DEFAULT_LLAMA_CPP_BASE_URL).rstrip("/")
+        self.base_url = (base_url or "").rstrip("/")
         self.api_base_url = openai_api_base(self.base_url)
-        self.model = model or settings.llama_cpp_model_name or "local-llama-cpp"
+        self.model = model or "local-llama-cpp"
         self.generation_defaults = generation_defaults or {}
-        self.timeout = timeout if timeout is not None else settings.llama_cpp_timeout_seconds
+        self.timeout = timeout
         self.sidecar_status = sidecar_status
         self.sidecar_recover = sidecar_recover
-        self.managed = settings.llama_cpp_managed if managed is None else managed
         self.route = route
         self.serve_profile_id = serve_profile_id
         self.accelerator = accelerator
@@ -198,9 +192,9 @@ class LlamaCppLLM(LLMBase):
             self._apply_sidecar_status(status)
             return True
 
-        if self._explicit_base_url or self.managed:
+        if self.base_url:
             return True
-        self.reason = "managed llama.cpp sidecar is disabled"
+        self.reason = "no llama.cpp server was started"
         return False
 
     def _apply_sidecar_status(self, status: LocalLLMSidecarStatus) -> None:

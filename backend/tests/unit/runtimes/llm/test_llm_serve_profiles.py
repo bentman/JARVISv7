@@ -14,7 +14,6 @@ from backend.app.models.catalog import ModelCatalogError, ModelEntry, get_model_
 from backend.app.models.llm_profiles import LLMServeProfileResolution, resolve_llm_serve_profile
 from backend.app.services.local_llm_sidecar import build_server_command
 
-_SETTINGS = Settings(llama_cpp_model_path=None, llama_cpp_binary_path=None, llama_cpp_version=None)
 _FLAGS = CapabilityFlags(supports_cuda_llm=True, qnn_available=True)
 _CUDA = "  CUDA0: GPU (1 MiB)"
 _WINDOWS = HardwareProfile(os_name="windows", arch="amd64")
@@ -50,7 +49,7 @@ class _Host:
     def _run(self, binary: Path, name: str, *_arguments: str) -> str:
         if binary == self.geniex:
             return "\x1b[32mGenieX CLI Version:     v0.13.0"
-        return self.devices if name == "serve" else "version: 1.2 (build 13499, commit 79513e8fb)"
+        return self.devices if name == "serve" else "version: 1.2 (build 13499, commit 0)"
 
     def helper(self, profile_id: str) -> Path:
         return self.root / "helpers" / profile_id / "llama-server"
@@ -65,7 +64,7 @@ class _Host:
         profile: HardwareProfile,
         *,
         tokens: tuple[str, ...] = (),
-        settings: Settings = _SETTINGS,
+        settings: Settings | None = None,
         route: str = "voice_chat",
         geniex_unavailable: str | None = None,
     ) -> LLMServeProfileResolution:
@@ -73,7 +72,7 @@ class _Host:
             route,
             profile,
             PreflightResult(tokens=list(tokens), dll_discovery_log=[], probe_errors={}),
-            settings=settings,
+            settings=settings or Settings(),
             flags=_FLAGS,
             entry=self.entry,
             geniex_unavailable=geniex_unavailable,
@@ -140,19 +139,6 @@ def test_a_helper_build_is_used_only_when_present_and_its_hardware_is_ready(
 
 
 @pytest.mark.parametrize(
-    ("version", "reason"),
-    [("b13499", None), ("g79513e8fb", None), ("b9999", "LLAMA_CPP_VERSION is b9999; run scripts/provision.py install")],
-)
-def test_a_requested_llama_version_must_match(host: _Host, version: str, reason: str | None) -> None:
-    host.write(host.llama)
-
-    resolution = host.resolve(_WINDOWS, settings=replace(_SETTINGS, llama_cpp_version=version))
-
-    assert (reason or "") in (resolution.degraded_reason or "")
-    assert (resolution.degraded_reason is None) is (reason is None)
-
-
-@pytest.mark.parametrize(
     ("installed", "library", "stored", "unavailable", "served", "reason"),
     [
         (True, "ggml-hexagon.dll", True, None, True, "installed GenieX v0.13.0 on npu"),
@@ -193,24 +179,6 @@ def test_geniex_serves_the_npu_only_when_it_can_and_otherwise_says_why(
     assert reason in resolution.selected_reason
 
 
-def test_the_operator_binary_path_puts_the_profile_it_names_first(host: _Host) -> None:
-    host.write(host.llama)
-    host.devices = _CUDA
-    nvidia = replace(_LINUX, **_NVIDIA)
-    helper = host.write(host.helper("linux_amd64_gpu_nvidia_cuda_helper"))
-    other = host.write(host.root / "elsewhere" / "llama.exe")
-
-    def resolve(path: Path) -> LLMServeProfileResolution:
-        return host.resolve(nvidia, settings=replace(_SETTINGS, llama_cpp_binary_path=str(path)))
-
-    assert host.resolve(nvidia).binary_path == host.llama
-    assert resolve(helper).binary_path == helper
-    assert resolve(other).binary_path == other
-    unknown = resolve(host.root / "old" / "llama-server")
-    assert unknown.binary_path == host.llama
-    assert "LLAMA_CPP_BINARY_PATH names no server usable here" in unknown.selected_reason
-
-
 def test_missing_server_and_model_are_reported_together(host: _Host) -> None:
     host.entry.local_path.unlink()
 
@@ -223,11 +191,11 @@ def test_missing_server_and_model_are_reported_together(host: _Host) -> None:
     ]
 
 
-def test_managed_endpoint_ignores_the_external_server_url(host: _Host) -> None:
+def test_the_server_listens_on_the_configured_port(host: _Host) -> None:
     host.write(host.llama)
-    settings = replace(_SETTINGS, llama_cpp_base_url="http://127.0.0.1:8888", llama_cpp_port=18080)
 
-    assert host.resolve(_WINDOWS, settings=settings).base_url == "http://127.0.0.1:18080"
+    assert host.resolve(_WINDOWS).base_url == "http://127.0.0.1:8080"
+    assert host.resolve(_WINDOWS, settings=Settings(llm_serve_port=18080)).base_url == "http://127.0.0.1:18080"
 
 
 def test_resolve_rejects_routes_not_declared_in_catalog(host: _Host) -> None:

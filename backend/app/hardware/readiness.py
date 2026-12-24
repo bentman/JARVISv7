@@ -104,17 +104,6 @@ def _custom_llm_provider_reason(settings: Settings) -> tuple[str, str] | None:
     """
     if not settings.use_local_model:
         return ("disabled", "local model disabled (USE_LOCAL_MODEL=false); llm.yaml catalog not applicable")
-    if (
-        settings.llama_cpp_managed_explicit
-        and not settings.llama_cpp_managed
-        and settings.llama_cpp_base_url_explicit
-        and settings.llama_cpp_base_url.strip()
-    ):
-        return (
-            "custom",
-            f"external llama.cpp endpoint configured ({settings.llama_cpp_base_url}); "
-            "llm.yaml catalog not applicable, reported as custom",
-        )
     if settings.use_ollama:
         return (
             "custom",

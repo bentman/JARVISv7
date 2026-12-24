@@ -12,7 +12,7 @@ from pathlib import Path
 from backend.app.core.capabilities import HardwareProfile
 
 _PROBE_TIMEOUT_SECONDS = 15.0
-_BUILD = re.compile(r"build (\d+), commit ([0-9a-f]+)")
+_BUILD = re.compile(r"build (\d+)")
 _FITTED = re.compile(r"-c (\d+) -ngl (-?\d+)")
 _GENIEX_VERSION = re.compile(r"GenieX CLI Version:\s*(v?[\d.]+[\w.-]*)")
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -29,7 +29,6 @@ class LlamaRuntimeError(RuntimeError):
 class InstalledLlama:
     path: Path
     build: str
-    commit: str
     devices: str
 
 
@@ -55,23 +54,13 @@ def find_installed_llama() -> Path | None:
     return None
 
 
-def require_installed_llama(
-    path: Path | None = None,
-    *,
-    device: str | None = None,
-    version: str | None = None,
-) -> InstalledLlama:
-    """Prove the installed command runs, sees the device, and matches a requested version."""
-    selected = path or find_installed_llama()
+def require_installed_llama(*, device: str | None = None) -> InstalledLlama:
+    """Prove the installed command runs and sees the device."""
+    selected = find_installed_llama()
     if selected is None or not selected.is_file():
         raise LlamaRuntimeError(f"llama.cpp is not installed; {_INSTALL_HINT}")
     stat = selected.stat()
     installed = _probe(selected, stat.st_mtime_ns, stat.st_size)
-    if version and not _matches_version(installed, version):
-        raise LlamaRuntimeError(
-            f"installed llama.cpp is b{installed.build} but LLAMA_CPP_VERSION is {version}; "
-            f"{_INSTALL_HINT}"
-        )
     if device and not re.search(rf"^\s*{re.escape(device)}\d+:", installed.devices, re.MULTILINE):
         raise LlamaRuntimeError(f"installed llama.cpp b{installed.build} reports no {device} device")
     return installed
@@ -100,13 +89,11 @@ def install_argv(command: str, os_name: str) -> list[str]:
     return ["sh", "-c", "curl -fsSL https://llama.app/install.sh | sh"]
 
 
-def llama_install_env(profile: HardwareProfile, version: str | None = None) -> dict[str, str]:
+def llama_install_env(profile: HardwareProfile) -> dict[str, str]:
     """Have the llama.app installer pick its CUDA build on x64 NVIDIA hosts and its CPU build elsewhere."""
     env = {"SKIP_ROCM": "1", "SKIP_VULKAN": "1"}
     if not uses_cuda(profile):
         env["SKIP_CUDA"] = "1"
-    if version:
-        env["LLAMA_VERSION"] = version
     return env
 
 
@@ -127,9 +114,9 @@ def find_installed_geniex() -> Path | None:
     return None
 
 
-def require_installed_geniex(path: Path | None = None, *, device: str) -> InstalledGeniex:
+def require_installed_geniex(*, device: str) -> InstalledGeniex:
     """Prove the installed command runs and ships the backend for the requested device."""
-    selected = path or find_installed_geniex()
+    selected = find_installed_geniex()
     if selected is None or not selected.is_file():
         raise LlamaRuntimeError(f"GenieX is not installed; {_INSTALL_HINT}")
     library = _GENIEX_DEVICE_LIBRARIES.get(device)
@@ -161,7 +148,6 @@ def _probe(path: Path, _modified_ns: int, _size: int) -> InstalledLlama:
     return InstalledLlama(
         path=path,
         build=match.group(1),
-        commit=match.group(2),
         devices=_run(path, "serve", "--list-devices"),
     )
 
@@ -172,14 +158,6 @@ def _probe_geniex(path: Path, _modified_ns: int, _size: int) -> InstalledGeniex:
     if match is None:
         raise LlamaRuntimeError(f"{path} did not report a GenieX version")
     return InstalledGeniex(path=path, version=match.group(1))
-
-
-def _matches_version(installed: InstalledLlama, version: str) -> bool:
-    requested = version.strip().lower()
-    if requested.startswith("g"):
-        commit = requested[1:]
-        return bool(commit) and (installed.commit.startswith(commit) or commit.startswith(installed.commit))
-    return requested.removeprefix("b") == installed.build
 
 
 def _run(binary: Path, *arguments: str) -> str:

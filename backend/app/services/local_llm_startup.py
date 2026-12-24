@@ -51,26 +51,6 @@ def prepare_managed_local_llm(
             degraded_reason="local model disabled",
         )
 
-    if (
-        resolved_settings.llama_cpp_managed_explicit
-        and not resolved_settings.llama_cpp_managed
-        and resolved_settings.llama_cpp_base_url_explicit
-        and resolved_settings.llama_cpp_base_url.strip()
-    ):
-        return ManagedLocalLLMStartup(
-            runtime=LlamaCppLLM(
-                base_url=resolved_settings.llama_cpp_base_url,
-                model=resolved_settings.llama_cpp_model_name or "local-llama-cpp",
-                timeout=resolved_settings.llama_cpp_timeout_seconds,
-                managed=False,
-                route=route,
-                serve_profile_id="external",
-                accelerator="external",
-                selected_reason="operator-configured external llama.cpp endpoint",
-                context_size=resolved_settings.llama_cpp_context_size,
-            )
-        )
-
     try:
         model_selection = select_llm_model(route, profile, settings=resolved_settings)
         resolution = resolve_llm_serve_profile(
@@ -120,13 +100,12 @@ def prepare_managed_local_llm(
             degraded_reason=resolution.degraded_reason,
         )
 
-    sidecar: LocalLLMSidecarService | None = None
+    sidecar = LocalLLMSidecarService()
     context_size = int(resolution.launch.get("ctx_size", 2048))
     geniex = resolution.server == "geniex"
 
     def fall_back_from_geniex(reason: str) -> ManagedLocalLLMStartup:
-        if sidecar is not None:
-            sidecar.stop()
+        sidecar.stop()
         return prepare_managed_local_llm(
             profile,
             preflight,
@@ -137,48 +116,44 @@ def prepare_managed_local_llm(
             geniex_unavailable=reason,
         )
 
-    if resolved_settings.effective_llama_cpp_managed:
-        sidecar = LocalLLMSidecarService()
-        status = sidecar.start(resolution)
-        if not status.running:
-            # A held endpoint blocks llama.cpp too, so only GenieX's own failures fall back.
-            if geniex and (status.last_error or "").startswith("Degraded-sidecar-start-failed"):
-                return fall_back_from_geniex(str(status.last_error))
-            return ManagedLocalLLMStartup(
-                runtime=None,
-                sidecar=sidecar,
-                resolution=resolution,
-                degraded_reason=status.degraded_reason or status.last_error or "managed llama.cpp sidecar did not start",
-            )
-
-        ready, reason = _probe_startup_readiness(
-            resolution.base_url,
-            90.0,
+    status = sidecar.start(resolution)
+    if not status.running:
+        # A held endpoint blocks llama.cpp too, so only GenieX's own failures fall back.
+        if geniex and (status.last_error or "").startswith("Degraded-sidecar-start-failed"):
+            return fall_back_from_geniex(str(status.last_error))
+        return ManagedLocalLLMStartup(
+            runtime=None,
             sidecar=sidecar,
-            readiness_probe=readiness_probe,
+            resolution=resolution,
+            degraded_reason=status.degraded_reason or status.last_error or "managed llama.cpp sidecar did not start",
         )
-        if ready:
-            served_context, reason = _load_model(resolution, sidecar)
-            ready = served_context is not None
-            context_size = served_context or context_size
-        if not ready:
-            if geniex:
-                return fall_back_from_geniex(reason)
-            sidecar.stop()
-            return ManagedLocalLLMStartup(
-                runtime=None,
-                resolution=resolution,
-                degraded_reason=f"Degraded-sidecar-unreachable: {reason}",
-            )
+
+    ready, reason = _probe_startup_readiness(
+        resolution.base_url,
+        90.0,
+        sidecar=sidecar,
+        readiness_probe=readiness_probe,
+    )
+    if ready:
+        served_context, reason = _load_model(resolution, sidecar)
+        ready = served_context is not None
+        context_size = served_context or context_size
+    if not ready:
         if geniex:
-            # Readiness shows this reason, so it states the context the server allocated.
-            resolution = replace(
-                resolution, selected_reason=f"{resolution.selected_reason}, {context_size}-token context"
-            )
+            return fall_back_from_geniex(reason)
+        sidecar.stop()
+        return ManagedLocalLLMStartup(
+            runtime=None,
+            resolution=resolution,
+            degraded_reason=f"Degraded-sidecar-unreachable: {reason}",
+        )
+    if geniex:
+        # Readiness shows this reason, so it states the context the server allocated.
+        resolution = replace(
+            resolution, selected_reason=f"{resolution.selected_reason}, {context_size}-token context"
+        )
 
     def recover_sidecar() -> LocalLLMSidecarStatus:
-        if sidecar is None:
-            raise RuntimeError("managed llama.cpp sidecar recovery requested without a sidecar service")
         status = sidecar.restart(resolution)
         if not status.running:
             return status
@@ -202,9 +177,8 @@ def prepare_managed_local_llm(
         base_url=resolution.base_url,
         model=resolution.served_model or resolution.model_id,
         generation_defaults=resolution.generation_defaults,
-        sidecar_status=sidecar.status if sidecar is not None else None,
-        sidecar_recover=recover_sidecar if sidecar is not None else None,
-        managed=resolved_settings.effective_llama_cpp_managed,
+        sidecar_status=sidecar.status,
+        sidecar_recover=recover_sidecar,
         route=resolution.route,
         serve_profile_id=resolution.serve_profile_id,
         accelerator=resolution.accelerator,

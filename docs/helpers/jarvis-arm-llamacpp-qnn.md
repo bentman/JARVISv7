@@ -338,7 +338,7 @@ backend\.venv\Scripts\python scripts\validate_backend.py profile
 Then run a managed local-turn proof:
 
 ```powershell
-cmd /c "set JARVISV7_LIVE_TESTS=1&& set USE_LOCAL_MODEL=true&& set LLAMA_CPP_MANAGED=true&& set LLM_MODEL_MODE=prod&& set QAIRT_SDK_PATH=D:\Qualcomm\QAIRT\v2.46.0.260424&& backend\.venv\Scripts\python -m pytest backend\tests\runtime\voice\test_llm_llama_cpp_live.py backend\tests\runtime\turn -q -m requires_llama_cpp"
+cmd /c "set JARVISV7_LIVE_TESTS=1&& set USE_LOCAL_MODEL=true&& set LLM_MODEL_MODE=prod&& set QAIRT_SDK_PATH=D:\Qualcomm\QAIRT\v2.46.0.260424&& backend\.venv\Scripts\python -m pytest backend\tests\runtime\voice\test_llm_llama_cpp_live.py backend\tests\runtime\turn -q -m requires_llama_cpp"
 ```
 
 Required evidence:

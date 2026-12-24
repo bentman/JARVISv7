@@ -159,8 +159,7 @@ curl.exe -s -X POST http://127.0.0.1:8730/task/text -H "content-type: applicatio
 ```
 
 `families.llm.ready` must be true and `response_text` must come back. If it is false, read its
-`reason`. `LLAMA_CPP_MANAGED=false` in `.env` with no external server listening at
-`LLAMA_CPP_BASE_URL` is the usual cause; leave the key blank to use the managed sidecar.
+`reason`. When another program holds port 8080, set `LLM_SERVE_PORT` in `.env` to a free port.
 
 ## When You Need More
 

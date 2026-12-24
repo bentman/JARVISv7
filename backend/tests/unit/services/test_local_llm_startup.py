@@ -25,15 +25,8 @@ class _Response:
         return self._payload
 
 
-def _settings(*, use_local_model: bool = True, managed: bool = True) -> Settings:
-    return Settings(
-        use_local_model=use_local_model,
-        llama_cpp_managed=managed,
-        llama_cpp_managed_explicit=True,
-        llama_cpp_base_url="",
-        llama_cpp_model_path=None,
-        llama_cpp_binary_path=None,
-    )
+def _settings(*, use_local_model: bool = True) -> Settings:
+    return Settings(use_local_model=use_local_model)
 
 
 def _preflight() -> PreflightResult:
@@ -50,35 +43,6 @@ def test_prepare_managed_local_llm_returns_no_candidate_when_local_model_disable
     assert result.runtime is None
     assert result.sidecar is None
     assert result.degraded_reason == "local model disabled"
-
-
-def test_prepare_managed_local_llm_returns_external_runtime_without_local_artifacts() -> None:
-    settings = Settings(
-        use_local_model=True,
-        llama_cpp_managed=False,
-        llama_cpp_managed_explicit=True,
-        llama_cpp_base_url="http://127.0.0.1:8888/v1",
-        llama_cpp_base_url_explicit=True,
-        llama_cpp_model_name="unsloth-model",
-        llama_cpp_context_size=65536,
-        llama_cpp_timeout_seconds=45,
-        llama_cpp_model_path=None,
-        llama_cpp_binary_path=None,
-    )
-
-    result = prepare_managed_local_llm(
-        HardwareProfile(os_name="windows", arch="amd64"),
-        _preflight(),
-        settings=settings,
-    )
-
-    assert result.sidecar is None
-    assert result.resolution is None
-    assert result.runtime is not None
-    assert result.runtime.managed is False
-    assert result.runtime.api_base_url == "http://127.0.0.1:8888/v1"
-    assert result.runtime.model == "unsloth-model"
-    assert result.runtime.context_window() == 65536
 
 
 def test_prepare_managed_local_llm_reports_profile_degraded_reason(
@@ -162,11 +126,15 @@ def test_prepare_managed_local_llm_reselects_portable_model_for_cuda_cpu_fallbac
         )
 
     monkeypatch.setattr(local_llm_startup, "resolve_llm_serve_profile", resolve)
+    stopped = SimpleNamespace(running=False, degraded_reason="not started", last_error=None)
+    monkeypatch.setattr(
+        local_llm_startup, "LocalLLMSidecarService", lambda: SimpleNamespace(start=lambda _resolution: stopped)
+    )
 
     result = prepare_managed_local_llm(
         HardwareProfile(os_name="linux", arch="amd64", gpu_available=True, gpu_vendor="nvidia", cuda_available=True),
         _preflight(),
-        settings=_settings(managed=False),
+        settings=_settings(),
     )
 
     assert requested_models == ["assistant-qwen3-8b-q5-balanced", "assistant-qwen3-4b-q4-portable"]
@@ -181,10 +149,6 @@ def test_prepare_managed_local_llm_degrades_when_model_override_is_unknown() -> 
         _preflight(),
         settings=Settings(
             use_local_model=True,
-            llama_cpp_managed=True,
-            llama_cpp_base_url="",
-            llama_cpp_model_path=None,
-            llama_cpp_binary_path=None,
             llm_model_id="nonexistent-model",
         ),
     )
@@ -321,7 +285,7 @@ def test_prepare_managed_local_llm_starts_managed_sidecar_and_returns_wired_runt
     result = prepare_managed_local_llm(
         HardwareProfile(os_name="windows", arch="amd64"),
         _preflight(),
-        settings=_settings(managed=True),
+        settings=_settings(),
         readiness_probe=lambda base_url, timeout: (True, "ready"),
     )
 

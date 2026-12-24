@@ -11,15 +11,7 @@ ENV_NAMES = (
     "LLM_MODEL_MODE",
     "LLM_MODEL_POLICY",
     "LLM_MODEL_ID",
-    "LLAMA_CPP_MODEL_PATH",
-    "LLAMA_CPP_BASE_URL",
-    "LLAMA_CPP_HOST",
-    "LLAMA_CPP_PORT",
-    "LLAMA_CPP_BINARY_PATH",
-    "LLAMA_CPP_MANAGED",
-    "LLAMA_CPP_MODEL_NAME",
-    "LLAMA_CPP_TIMEOUT_SECONDS",
-    "LLAMA_CPP_CONTEXT_SIZE",
+    "LLM_SERVE_PORT",
     "JARVIS_SECRET_STORE_KEY",
     "JARVIS_SECRET_STORE_PREVIOUS_KEY",
     "USE_OLLAMA",
@@ -59,6 +51,7 @@ RETIRED_SETTING_NAMES = {
 }
 
 ENV_EXAMPLE_REQUIRED_NAMES: set[str] = {
+    "LLM_SERVE_PORT",
     "JARVIS_LANGUAGE",
     "USE_LOCAL_MODEL",
     "LLM_MODEL_MODE",
@@ -81,11 +74,6 @@ ENV_EXAMPLE_COMPATIBILITY_ALIAS_NAMES: set[str] = {
 }
 
 ENV_EXAMPLE_ADVANCED_NAMES: set[str] = {
-    "LLAMA_CPP_MODEL_PATH",
-    "LLAMA_CPP_HOST",
-    "LLAMA_CPP_PORT",
-    "LLAMA_CPP_BINARY_PATH",
-    "LLAMA_CPP_TIMEOUT_SECONDS",
     "OLLAMA_BASE_URL",
     "OLLAMA_NUM_CTX",
     "OLLAMA_KEEP_ALIVE",
@@ -101,13 +89,6 @@ ENV_EXAMPLE_ADVANCED_NAMES: set[str] = {
     "REDIS_MAX_CONNECTIONS",
     "REDIS_SOCKET_TIMEOUT",
     "SEARXNG_BASE_URL",
-}
-
-ENV_EXAMPLE_EXTERNAL_LLAMA_CPP_NAMES: set[str] = {
-    "LLAMA_CPP_MANAGED",
-    "LLAMA_CPP_BASE_URL",
-    "LLAMA_CPP_MODEL_NAME",
-    "LLAMA_CPP_CONTEXT_SIZE",
 }
 
 ENV_EXAMPLE_UNIMPLEMENTED_NAMES: set[str] = set()
@@ -205,90 +186,12 @@ def test_settings_allow_legacy_jarvisv7_ollama_url_alias(monkeypatch, tmp_path):
     assert settings.ollama_model == "env-model"
 
 
-def test_llama_cpp_sidecar_settings_read_from_env(monkeypatch, tmp_path):
-    settings_module = _reload_settings(
-        monkeypatch,
-        tmp_path,
-        "\n".join(
-            [
-                "LLAMA_CPP_MODEL_PATH=models/llm/dev/model.gguf",
-                "LLAMA_CPP_BASE_URL=http://127.0.0.1:18080",
-                "LLAMA_CPP_HOST=127.0.0.2",
-                "LLAMA_CPP_PORT=18080",
-                "LLAMA_CPP_BINARY_PATH=runtimes/llama.cpp/llama-server.exe",
-                "LLAMA_CPP_MANAGED=true",
-                "LLAMA_CPP_MODEL_NAME=dev-q4",
-                "LLAMA_CPP_TIMEOUT_SECONDS=12.5",
-            ]
-        )
-        + "\n",
-        None,
-    )
+@pytest.mark.parametrize(("env_text", "port"), [("LLM_SERVE_PORT=18080\n", 18080), ("LLM_SERVE_PORT=\n", 8080), (None, 8080)])
+def test_llm_serve_port_is_the_only_server_setting(monkeypatch, tmp_path, env_text, port):
+    settings_module = _reload_settings(monkeypatch, tmp_path, env_text, None)
 
-    settings = settings_module.load_settings()
-
-    assert settings.llama_cpp_model_path == "models/llm/dev/model.gguf"
-    assert settings.llama_cpp_base_url == "http://127.0.0.1:18080"
-    assert settings.llama_cpp_host == "127.0.0.2"
-    assert settings.llama_cpp_port == 18080
-    assert settings.llama_cpp_binary_path == "runtimes/llama.cpp/llama-server.exe"
-    assert settings.llama_cpp_managed is True
-    assert settings.llama_cpp_model_name == "dev-q4"
-    assert settings.llama_cpp_timeout_seconds == 12.5
-
-
-def test_llama_cpp_sidecar_settings_use_defaults_when_env_absent(monkeypatch, tmp_path):
-    settings_module = _reload_settings(monkeypatch, tmp_path, None, None)
-
-    settings = settings_module.load_settings()
-
-    assert settings.llama_cpp_base_url == "http://127.0.0.1:8080"
-    assert settings.llama_cpp_host == "127.0.0.1"
-    assert settings.llama_cpp_port == 8080
-    assert settings.llama_cpp_binary_path is None
-    assert settings.llama_cpp_managed is False
-    assert settings.llama_cpp_managed_explicit is False
-    assert settings.effective_llama_cpp_managed is True
-    assert settings.llama_cpp_model_name is None
-    assert settings.llama_cpp_timeout_seconds == 30.0
-
-
-def test_local_model_intent_derives_managed_sidecar_when_override_absent(monkeypatch, tmp_path):
-    settings_module = _reload_settings(monkeypatch, tmp_path, "USE_LOCAL_MODEL=true\n", None)
-
-    settings = settings_module.load_settings()
-
-    assert settings.use_local_model is True
-    assert settings.llama_cpp_managed is False
-    assert settings.llama_cpp_managed_explicit is False
-    assert settings.effective_llama_cpp_managed is True
-
-
-def test_explicit_sidecar_override_wins_over_local_model_intent(monkeypatch, tmp_path):
-    settings_module = _reload_settings(
-        monkeypatch,
-        tmp_path,
-        "USE_LOCAL_MODEL=true\nLLAMA_CPP_MANAGED=false\n",
-        None,
-    )
-
-    settings = settings_module.load_settings()
-
-    assert settings.llama_cpp_managed_explicit is True
-    assert settings.effective_llama_cpp_managed is False
-
-
-def test_llama_cpp_base_url_derives_from_host_and_port_when_base_url_absent(monkeypatch, tmp_path):
-    settings_module = _reload_settings(
-        monkeypatch,
-        tmp_path,
-        "LLAMA_CPP_HOST=127.0.0.2\nLLAMA_CPP_PORT=18080\n",
-        None,
-    )
-
-    settings = settings_module.load_settings()
-
-    assert settings.llama_cpp_base_url == "http://127.0.0.2:18080"
+    assert settings_module.load_settings().llm_serve_port == port
+    assert not [name for name in settings_module.SETTING_ENV_CLASSIFICATION if name.startswith("LLAMA_CPP_")]
 
 
 def test_redis_settings_read_from_env(monkeypatch, tmp_path):
@@ -393,27 +296,6 @@ def test_backend_defaults_match_llama_cpp_first_starter_posture(monkeypatch, tmp
         assert name not in settings_module.SETTING_ENV_CLASSIFICATION
 
 
-def test_external_llama_cpp_compatibility_settings_are_explicit(monkeypatch, tmp_path):
-    settings_module = _reload_settings(
-        monkeypatch,
-        tmp_path,
-        "LLAMA_CPP_MANAGED=false\n"
-        "LLAMA_CPP_BASE_URL=http://127.0.0.1:8888/v1\n"
-        "LLAMA_CPP_MODEL_NAME=unsloth-model\n"
-        "LLAMA_CPP_CONTEXT_SIZE=65536\n",
-        None,
-    )
-
-    settings = settings_module.load_settings()
-
-    assert settings.llama_cpp_managed_explicit is True
-    assert settings.llama_cpp_managed is False
-    assert settings.llama_cpp_base_url_explicit is True
-    assert settings.llama_cpp_base_url == "http://127.0.0.1:8888/v1"
-    assert settings.llama_cpp_model_name == "unsloth-model"
-    assert settings.llama_cpp_context_size == 65536
-
-
 def test_blank_non_secret_env_values_do_not_mask_defaults(monkeypatch, tmp_path):
     settings_module = _reload_settings(
         monkeypatch,
@@ -496,8 +378,6 @@ def test_env_example_covers_current_settings_env_variables():
     assert advertised_aliases == []
     advertised_advanced = sorted(ENV_EXAMPLE_ADVANCED_NAMES & set(values))
     assert advertised_advanced == []
-    advertised_external_llama_cpp = sorted(ENV_EXAMPLE_EXTERNAL_LLAMA_CPP_NAMES & set(values))
-    assert advertised_external_llama_cpp == sorted(ENV_EXAMPLE_EXTERNAL_LLAMA_CPP_NAMES)
     assert "LLM_MODELS" not in values
     assert values["JARVIS_LANGUAGE"] == "english"
     assert values["LLM_MODEL_MODE"] == "dev"
@@ -507,9 +387,7 @@ def test_env_example_covers_current_settings_env_variables():
     assert (RETIRED_SETTING_NAMES - ENV_EXAMPLE_UNIMPLEMENTED_NAMES).isdisjoint(values)
     assert values["SEARXNG_PORT"] == "8910"
     assert values["JARVIS_SECRET_STORE_KEY"] == ""
-    # Blank, not false: an explicit false routes a fresh install at an external llama.cpp
-    # server nobody is running, so the shipped default could not serve a turn.
-    assert values["LLAMA_CPP_MANAGED"] == ""
+    assert values["LLM_SERVE_PORT"] == "8080"
     assert values["USE_LOCAL_MODEL"].lower() in {"0", "1", "false", "true", "no", "yes", "off", "on"}
     assert values["USE_OLLAMA"].lower() in {"0", "1", "false", "true", "no", "yes", "off", "on"}
     assert values["USE_SEARXNG"].lower() in {"0", "1", "false", "true", "no", "yes", "off", "on"}

@@ -11,7 +11,7 @@ from scripts import provision
 
 @pytest.fixture(autouse=True)
 def _llm_server_present(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(provision, "load_settings", lambda: Settings(use_local_model=True, llama_cpp_version=None))
+    monkeypatch.setattr(provision, "load_settings", lambda: Settings(use_local_model=True))
     monkeypatch.setattr(provision, "_installed_llm_server", lambda *_args: "present")
     monkeypatch.setattr(
         provision, "_run_server_install", lambda *_args: pytest.fail("a present server must not be installed")
@@ -481,7 +481,7 @@ def test_install_adds_the_hosts_missing_llm_server(
     present: set[str] = set()
     calls: list[tuple[str, bool | None]] = []
 
-    def installed(_profile, command, _version):
+    def installed(_profile, command):
         if command not in present:
             raise LlamaRuntimeError(f"{command} is not installed")
         return command

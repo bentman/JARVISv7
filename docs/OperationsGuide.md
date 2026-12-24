@@ -107,16 +107,7 @@ Open **Advanced Controls -> Providers & Models** in the desktop app.
 
 Provider credentials are encrypted in `data/operator.sqlite`. The first credential save generates `JARVIS_SECRET_STORE_KEY` in `.env`; do not replace it while encrypted credentials exist.
 
-`.env.example` ships `LLAMA_CPP_MANAGED` blank, which is not the same as `false`. Blank means the managed sidecar follows `USE_LOCAL_MODEL`, so a fresh clone serves its own model with no external process. An explicit `false` opts out of that and points the backend at `LLAMA_CPP_BASE_URL`, which reports the `llm` family unready if nothing is listening there.
-
-Before a Model Providers selection is saved, `.env` remains the compatibility authority. For an externally owned llama.cpp or Unsloth OpenAI-compatible server:
-
-```dotenv
-LLAMA_CPP_MANAGED=false
-LLAMA_CPP_BASE_URL=http://127.0.0.1:8888/v1
-LLAMA_CPP_MODEL_NAME=unsloth-model
-LLAMA_CPP_CONTEXT_SIZE=32768
-```
+Until a selection is saved, `USE_LOCAL_MODEL` and `USE_OLLAMA` in `.env` choose the providers. For an externally owned llama.cpp or Unsloth server, create an OpenAI-compatible profile with its endpoint and select it as primary; JARVIS then starts no server of its own.
 
 Both `http://127.0.0.1:8888` and `http://127.0.0.1:8888/v1` are accepted. Ollama turns use `/api/chat`; `OLLAMA_KEEP_ALIVE` defaults to `5m`.
 
@@ -132,24 +123,20 @@ Both `http://127.0.0.1:8888` and `http://127.0.0.1:8888/v1` are accepted. Ollama
 
 `scripts/provision.py dry-run` shows the server found, or the command that would install one. `scripts/provision.py verify` fails when none is usable. The `llm` family's `selected_reason` in `/readiness` names the server in use and why a preferred one was skipped.
 
-JARVIS listens on `LLAMA_CPP_HOST` and `LLAMA_CPP_PORT` (`127.0.0.1:8080` by default). If another program holds that endpoint without serving the selected model, the local model is reported unavailable.
+The server listens on `127.0.0.1` at `LLM_SERVE_PORT` (`8080` by default), the only server setting in `.env`. If another program holds that port without serving the selected model, the local model is reported unavailable.
 
 - **NVIDIA on Windows:** the llama.app installer picks its CUDA build only when the CUDA Toolkit is present (`winget install Nvidia.CUDA`). When provisioning reports `CPU only`, install the toolkit and rerun the installer: `irm https://llama.app/install.ps1 | iex`.
 - **Context:** the NVIDIA profile targets 32,768 tokens with Q8 context memory. JARVIS lowers the context when the GPU has less free memory, and uses the size the server reports.
-- **Version:** JARVIS never pins one. To accept a single build, set `LLAMA_CPP_VERSION` in `.env` to a build (`b13499`) or commit (`g79513e8fb`) and rerun `scripts/provision.py install`. `b13499` is the last build checked with JARVIS.
-- **Update:** run `llama update`.
-- **Choose a server:** `LLAMA_CPP_BINARY_PATH` names another `llama` or `geniex` command, or a `docs/helpers` build. JARVIS tries it first and uses the table above when it cannot serve.
+- **Update:** run `llama update`. JARVIS uses whichever version is installed.
 
 ### Installed GenieX on Windows ARM64
 
-On a Snapdragon NPU host, JARVIS serves the local model with the `geniex` command found on `PATH` or in `%LOCALAPPDATA%\GenieX CLI`. Provisioning installs the `winget` package `Qualcomm.GenieX.CLI` and accepts its terms. JARVIS never pins a version (`v0.13.0` is the last one checked).
+On a Snapdragon NPU host, JARVIS serves the local model with the `geniex` command found on `PATH` or in `%LOCALAPPDATA%\GenieX CLI`. Provisioning installs the `winget` package `Qualcomm.GenieX.CLI` and accepts its terms. JARVIS uses whichever version is installed.
 
-- **Server:** JARVIS runs its own `geniex serve` on the llama.cpp endpoint (`127.0.0.1:8080` by default) and stops only that process. It never adopts or stops another GenieX server; if something else holds the endpoint, the model is reported unavailable.
-- **External server:** `LLAMA_CPP_MANAGED=false` with `LLAMA_CPP_BASE_URL` set points JARVIS at that server instead, and none of this section applies.
+- **Server:** JARVIS runs its own `geniex serve` on `LLM_SERVE_PORT` and stops only that process. It never adopts or stops another GenieX server; if something else holds the port, the model is reported unavailable.
 - **Context:** 8,192 tokens (`ctx_size` in `config/models/llm.yaml`). NPU memory comes out of system memory; at 16,384 a 16 GB machine was left with under 1 GB.
 - **Model:** GenieX serves only models in its own store (`~\.cache\geniex`, or `GENIEX_DATADIR`), so there `scripts/ensure_models.py` has GenieX pull the catalog's model by its Hugging Face name, such as `Qwen/Qwen3-4B-GGUF:Q4_K_M`, when the store lacks it. Other programs that use GenieX can share it. JARVIS never removes or changes stored models, and starting it never downloads one. `llama` reads the same file when `models/llm` has no copy.
 - **Differences handled by JARVIS:** GenieX ignores `response_format` and stop sequences and silently truncates an oversized prompt, so JARVIS sends a grammar, trims stop sequences, and reports the overflow as an error.
-- **Use the CPU instead:** set `LLAMA_CPP_BINARY_PATH` to the installed `llama.exe`.
 
 ## Model Acquisition
 
@@ -482,18 +469,9 @@ sudo apk add build-base webkit2gtk-4.1-dev curl wget file openssl libayatana-app
 
 ## Linux AMD64 NVIDIA CUDA Helper
 
-The installed `llama` command needs none of this. The helper is optional: JARVIS uses its build only when the file is present and the installed `llama` lists no CUDA device, or when `LLAMA_CPP_BINARY_PATH` names it.
+The installed `llama` command needs none of this. The helper is optional: JARVIS uses its build only when the file is present and the installed `llama` lists no CUDA device.
 
-`docs/helpers/jarvis-wsl-llamacpp.md` pins the build:
-
-| Input | Configured value |
-|---|---|
-| llama.cpp release | `b9704` |
-| llama.cpp commit | `10786217e9d40c848ac0133cbe9c5f22a52421bb` |
-| Source SHA-256 | `bb288a8045a8fda3fc3be6ffa0e02161ed70d45788b360107fba55a331f93741` |
-| Default CUDA Toolkit | `/usr/local/cuda-12.4` |
-| CUDA architecture | `86` |
-| Staged runtime | `runtimes/llama.cpp/linux-amd64-cuda` |
+`docs/helpers/jarvis-wsl-llamacpp.md` describes the build, which is staged in `runtimes/llama.cpp/linux-amd64-cuda`.
 
 Build and stage the runtime:
 

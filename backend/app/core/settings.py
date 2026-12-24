@@ -14,16 +14,7 @@ SETTING_ENV_CLASSIFICATION: dict[str, str] = {
     "LLM_MODEL_MODE": "primary",
     "LLM_MODEL_POLICY": "primary",
     "LLM_MODEL_ID": "advanced",
-    "LLAMA_CPP_MANAGED": "derived",
-    "LLAMA_CPP_MODEL_PATH": "advanced",
-    "LLAMA_CPP_BASE_URL": "advanced",
-    "LLAMA_CPP_HOST": "advanced",
-    "LLAMA_CPP_PORT": "advanced",
-    "LLAMA_CPP_BINARY_PATH": "advanced",
-    "LLAMA_CPP_VERSION": "advanced",
-    "LLAMA_CPP_MODEL_NAME": "advanced",
-    "LLAMA_CPP_TIMEOUT_SECONDS": "advanced",
-    "LLAMA_CPP_CONTEXT_SIZE": "advanced",
+    "LLM_SERVE_PORT": "services",
     "JARVIS_SECRET_STORE_KEY": "secret",
     "JARVIS_SECRET_STORE_PREVIOUS_KEY": "secret",
     "USE_OLLAMA": "primary",
@@ -115,10 +106,6 @@ def _env_choice(name: str, choices: set[str], default: str) -> str:
     return selected
 
 
-def _endpoint_url_from_host_port(host: str, port: int) -> str:
-    return f"http://{host}:{port}"
-
-
 @dataclass(slots=True)
 class Settings:
     """Static, environment-independent defaults. Use load_settings() to read .env/.env.example."""
@@ -128,18 +115,7 @@ class Settings:
     llm_model_mode: str = "dev"
     llm_model_policy: str | None = "auto"
     llm_model_id: str | None = None
-    llama_cpp_model_path: str | None = None
-    llama_cpp_base_url: str = "http://127.0.0.1:8080"
-    llama_cpp_base_url_explicit: bool = False
-    llama_cpp_host: str = "127.0.0.1"
-    llama_cpp_port: int = 8080
-    llama_cpp_binary_path: str | None = None
-    llama_cpp_version: str | None = None
-    llama_cpp_managed_explicit: bool = False
-    llama_cpp_managed: bool = False
-    llama_cpp_model_name: str | None = None
-    llama_cpp_timeout_seconds: float = 30.0
-    llama_cpp_context_size: int = 2048
+    llm_serve_port: int = 8080
     jarvis_secret_store_key: str | None = None
     jarvis_secret_store_previous_key: str | None = None
     use_ollama: bool = False
@@ -167,22 +143,13 @@ class Settings:
     use_tavily: bool = False
     tavily_api_key: str = ""
 
-    @property
-    def effective_llama_cpp_managed(self) -> bool:
-        if self.llama_cpp_managed_explicit:
-            return self.llama_cpp_managed
-        return self.use_local_model
-
 
 def load_settings() -> Settings:
     """Build Settings from .env (or .env.example when .env is absent), overriding the static defaults above."""
     _load_dotenv_if_present()
 
-    llama_cpp_host = _env_str("LLAMA_CPP_HOST", "127.0.0.1") or "127.0.0.1"
-    llama_cpp_port = _env_int("LLAMA_CPP_PORT") or 8080
-    llama_cpp_base_url = _env_str("LLAMA_CPP_BASE_URL") or _endpoint_url_from_host_port(llama_cpp_host, llama_cpp_port)
     searxng_port = _env_int("SEARXNG_PORT") or 8888
-    searxng_base_url = _env_str("SEARXNG_BASE_URL") or _endpoint_url_from_host_port("127.0.0.1", searxng_port)
+    searxng_base_url = _env_str("SEARXNG_BASE_URL") or f"http://127.0.0.1:{searxng_port}"
     ollama_base_url = _env_str("OLLAMA_BASE_URL") or _env_str("JARVISV7_OLLAMA_URL") or "http://127.0.0.1:11434"
 
     return Settings(
@@ -191,18 +158,7 @@ def load_settings() -> Settings:
         llm_model_mode=_env_choice("LLM_MODEL_MODE", {"dev", "prod"}, "dev"),
         llm_model_policy=_env_str("LLM_MODEL_POLICY", "auto"),
         llm_model_id=_env_str("LLM_MODEL_ID"),
-        llama_cpp_model_path=_env_str("LLAMA_CPP_MODEL_PATH"),
-        llama_cpp_base_url=llama_cpp_base_url,
-        llama_cpp_base_url_explicit=_env_present("LLAMA_CPP_BASE_URL"),
-        llama_cpp_host=llama_cpp_host,
-        llama_cpp_port=llama_cpp_port,
-        llama_cpp_binary_path=_env_str("LLAMA_CPP_BINARY_PATH"),
-        llama_cpp_version=_env_str("LLAMA_CPP_VERSION"),
-        llama_cpp_managed_explicit=_env_present("LLAMA_CPP_MANAGED"),
-        llama_cpp_managed=_env_bool("LLAMA_CPP_MANAGED", False),
-        llama_cpp_model_name=_env_str("LLAMA_CPP_MODEL_NAME"),
-        llama_cpp_timeout_seconds=_env_float("LLAMA_CPP_TIMEOUT_SECONDS") or 30.0,
-        llama_cpp_context_size=_env_int("LLAMA_CPP_CONTEXT_SIZE") or 2048,
+        llm_serve_port=_env_int("LLM_SERVE_PORT") or 8080,
         jarvis_secret_store_key=_env_str("JARVIS_SECRET_STORE_KEY"),
         jarvis_secret_store_previous_key=_env_str("JARVIS_SECRET_STORE_PREVIOUS_KEY"),
         use_ollama=_env_bool("USE_OLLAMA", False),
