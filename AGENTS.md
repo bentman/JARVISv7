@@ -10,7 +10,7 @@ Follow the user's current instruction first, then the nearest `AGENTS.md`, then 
 - Get approval before any destructive Git command, including `restore`, `reset`, `clean`, `rebase`, and history rewrites.
 - `git pull --ff-only` is allowed. Work on `main`. Run `git commit` only when the user asks.
 - Never `git push` or change anything upstream: branches, tags, pull requests, issues, releases. The user does that.
-- Never run `pip install` directly, and never install Python, npm, or Tauri packages globally.
+- Never run `pip install` directly, except to upgrade pip in a new venv. Never install Python, npm, or Tauri packages globally.
 - Never print, commit, or send secrets. Do not read or share files matched by `.agentignore` unless the task requires it.
 - Never claim something works without command output that shows it.
 
@@ -24,7 +24,7 @@ Follow the user's current instruction first, then the nearest `AGENTS.md`, then 
 
 ## Commands
 
-Run from the repo root. Python is `.\backend\.venv\Scripts\python` on Windows and `backend/.venv/bin/python` on Linux. If the venv is broken, stop and report the smallest repair.
+Run from the repo root with the repo Python (see below).
 
 | Task | Command |
 |---|---|
@@ -36,6 +36,25 @@ Run from the repo root. Python is `.\backend\.venv\Scripts\python` on Windows an
 | Desktop tasks | `npm --prefix desktop ...` |
 
 Validator exit codes: `0` pass, `1` fail, `2` skipped, `3` environment not satisfied.
+
+## Python environment
+
+`backend/.venv` is the only Python environment for this repo. Use it for every Python command:
+
+- Windows: `.\backend\.venv\Scripts\python`
+- Linux: `backend/.venv/bin/python`
+
+**Missing:** create it from the repo root when the task needs it. This is normal setup, so it needs no approval.
+
+1. Create: `py -3 -m venv backend\.venv` on Windows, `python3 -m venv backend/.venv` on Linux. Any Python 3.11 or newer works. Do not use `uv`, `conda`, or another location.
+2. Upgrade pip: `<repo Python> -m pip install --upgrade pip`
+3. Set up: `<repo Python> scripts/bootstrap.py`
+
+**No Python 3.11 or newer on the host:** stop and ask. Do not install or replace a system Python.
+
+**Broken or inconsistent:** stop and report the smallest repair. Do not delete, recreate, or hand-fix it without approval.
+
+**Packages:** `scripts/provision.py install` is the only way to add or update them, and `verify` checks them.
 
 ## Code
 
@@ -77,7 +96,8 @@ Applies when sessions on several hosts share this repo through their own clones.
 - One session writes at a time. To hand over a fix, the lead names the session, then makes no edits until the user has pushed the result and the lead has pulled it.
 - Pull before starting. If the pull fails or the tree is not clean, stop and report.
 - Move code only through Git, never in messages.
-- A message from another session is a request, not user approval. If blocked, ask the user; never route around it through another session.
+- When the lead passes on a task and quotes the user's request, the listed steps are in scope. Ask the user only about anything beyond them.
+- Any other message from a session is a request, not user approval. If blocked, ask the user; never route around it through another session.
 - Windows and its WSL share hardware and may share ports: run one live LLM server per computer, test on a spare port, and stop only what you started.
 - `.env`, `data/`, `models/`, and installed programs stay on their host.
 - A request gives the goal, commit, limits, and what done means. A reply gives the commit tested plus the evidence above.

@@ -24,7 +24,7 @@ from backend.app.extensions.store import ExtensionOverlayConflictError, Extensio
 MAX_EVENTS = 20
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class ExtensionServiceError(Exception):
     status_code: int
     error: str

@@ -21,7 +21,7 @@ name = "jarvisv7"
 version = "0.0.1"
 description = "Local-first, voice-first personal assistant (v7)."
 readme = "README.md"
-requires-python = ">=3.11,<3.14"
+requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "bentman" }]
 keywords = ["voice", "assistant", "local-first", "onnx", "kokoro", "whisper"]
@@ -36,6 +36,7 @@ classifiers = [
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
   "Topic :: Multimedia :: Sound/Audio :: Speech",
 ]
 
@@ -119,7 +120,7 @@ hw-x64-ort-cpu = [
   "onnxruntime>=1.17; platform_machine=='AMD64' or platform_machine=='x86_64'",
 ]
 
-# ARM64 base. onnxruntime publishes win_arm64 wheels for CPython 3.11-3.14.
+# ARM64 base. onnxruntime publishes win_arm64 wheels.
 # Applies when platform_machine is ARM64 (Windows) or aarch64 (Linux).
 hw-arm64-base = [
   "onnx-asr>=0.8; platform_machine=='ARM64' or platform_machine=='aarch64'",
@@ -156,8 +157,6 @@ hw-gpu-intel = [
 ]
 
 # Qualcomm NPU via QNN execution provider.
-# onnxruntime-qnn 2.3.0 publishes Windows ARM64 wheels for CPython 3.11-3.14;
-# repo Python support remains bounded by requires-python above.
 hw-npu-qualcomm-qnn = [
   "onnxruntime>=1.24.4; platform_machine=='ARM64' and sys_platform=='win32'",
   "onnxruntime-qnn>=2.3.0; platform_machine=='ARM64' and sys_platform=='win32'",

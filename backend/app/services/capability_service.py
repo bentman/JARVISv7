@@ -60,7 +60,7 @@ def utc_now_iso() -> str:
     return datetime.now(UTC).isoformat()
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class CapabilityServiceError(Exception):
     status_code: int
     error: str

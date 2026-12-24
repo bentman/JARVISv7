@@ -40,7 +40,15 @@ def _write_agent(tmp_path: Path) -> Path:
 import asyncio
 
 import acp
-from acp.schema import InitializeResponse, NewSessionResponse, PermissionOption, PromptResponse, ToolCallUpdate
+from acp.schema import (
+    AgentMessageChunk,
+    InitializeResponse,
+    NewSessionResponse,
+    PermissionOption,
+    PromptResponse,
+    TextContentBlock,
+    ToolCallUpdate,
+)
 
 
 class FixtureAgent:
@@ -64,7 +72,11 @@ class FixtureAgent:
             )
             text = "permission:" + (getattr(response.outcome, "option_id", None) or "denied")
         await self.connection.session_update(
-            session_id, acp.update_agent_message_text("update:" + text)
+            session_id,
+            AgentMessageChunk(
+                session_update="agent_message_chunk",
+                content=TextContentBlock(type="text", text="update:" + text),
+            ),
         )
         if text == "wait":
             await self.cancelled.wait()
@@ -106,12 +118,14 @@ from pathlib import Path
 import acp
 from acp.schema import (
     AgentCapabilities,
+    AgentMessageChunk,
     InitializeResponse,
     NewSessionResponse,
     PromptResponse,
     ResumeSessionResponse,
     SessionCapabilities,
     SessionResumeCapabilities,
+    TextContentBlock,
 )
 
 HISTORY_FILE = Path("resumable_history.txt")
@@ -135,7 +149,11 @@ class ResumableFixtureAgent:
 
     async def resume_session(self, session_id, **_kwargs):
         await self.connection.session_update(
-            session_id, acp.update_agent_message_text("recovered:" + ",".join(self.history))
+            session_id,
+            AgentMessageChunk(
+                session_update="agent_message_chunk",
+                content=TextContentBlock(type="text", text="recovered:" + ",".join(self.history)),
+            ),
         )
         return ResumeSessionResponse()
 

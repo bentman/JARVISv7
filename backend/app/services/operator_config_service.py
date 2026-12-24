@@ -37,7 +37,7 @@ ENV_FILE = REPO_ROOT / ".env"
 SECRET_SENTINEL = "***"
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class OperatorConfigError(Exception):
     status_code: int
     error: str

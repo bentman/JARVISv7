@@ -1054,9 +1054,10 @@ class ExtensionRuntimeService:
             offered = {item.get("optionId") for item in request.get("options", [])}
             if answer.get("action") == "accept" and answer.get("option_id") not in offered:
                 raise ValueError("permission option was not offered")
-        elif answer.get("action") == "accept":
-            if validate_arguments(request.get("requestedSchema", {"type": "object"}), answer.get("content", {})):
-                raise ValueError("elicitation response does not satisfy its schema")
+        elif answer.get("action") == "accept" and validate_arguments(
+            request.get("requestedSchema", {"type": "object"}), answer.get("content", {})
+        ):
+            raise ValueError("elicitation response does not satisfy its schema")
         self.actions.execute_operator_action("extension-input-answer", {"run_id": run_id, "request_id": request_id},
                                              lambda: self.runs.answer(run_id, request_id, answer))
 

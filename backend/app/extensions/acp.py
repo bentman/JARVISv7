@@ -9,7 +9,13 @@ from pathlib import Path
 from typing import Any, cast
 
 import acp
-from acp.schema import AllowedOutcome, DeniedOutcome, Implementation, RequestPermissionResponse
+from acp.schema import (
+    AllowedOutcome,
+    DeniedOutcome,
+    Implementation,
+    RequestPermissionResponse,
+    TextContentBlock,
+)
 from backend.app.actions.boundaries import ActionOperation, BoundaryViolationError, ProcessBoundary
 from backend.app.actions.process import _stop_process_tree
 from backend.app.actions.sessions import SessionHandlers, SessionManager, SessionResourceDiedError
@@ -174,7 +180,7 @@ def run_acp(
         session.client.bind(on_event, request_permission)
         operation.check()
         try:
-            response = await session.connection.prompt(session.session_id, [acp.text_block(prompt)])
+            response = await session.connection.prompt(session.session_id, [TextContentBlock(type="text", text=prompt)])
             operation.check()
             return {
                 "agent_id": definition.agent_id,

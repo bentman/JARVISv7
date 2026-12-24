@@ -46,7 +46,7 @@ SOURCE_ARTIFACT_ERASURE_SCOPE = (
 )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class MemoryServiceError(Exception):
     status_code: int
     error: str

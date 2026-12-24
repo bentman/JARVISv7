@@ -10,7 +10,7 @@ Install the normal source-run prerequisites:
 
 ```powershell
 winget install --exact --id Git.Git --source winget
-winget install --exact --id Python.Python.3.11 --source winget
+winget install --exact --id Python.Python.3.13 --source winget
 winget install --exact --id OpenJS.NodeJS.LTS --source winget
 winget install --exact --id Rustlang.Rustup --source winget
 winget install --exact --id Microsoft.EdgeWebView2Runtime --source winget
@@ -18,7 +18,7 @@ winget install --exact --id Microsoft.EdgeWebView2Runtime --source winget
 
 Close and reopen PowerShell after installation.
 
-Python support targets 3.11 through 3.14. `pyproject.toml` is the dependency and interpreter authority for installs; if a Python version is rejected during setup, the range enforced there wins. Python 3.11 is the lowest-friction first-run choice.
+Use Python 3.11 or newer; `pyproject.toml` sets the minimum.
 
 The desktop source run uses repo-local Tauri dependencies. Do not install Tauri globally.
 
@@ -65,7 +65,7 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 Create the backend virtual environment:
 
 ```powershell
-py -3.11 -m venv backend\.venv
+py -3 -m venv backend\.venv
 .\backend\.venv\Scripts\python -m pip install --upgrade pip
 ```
 

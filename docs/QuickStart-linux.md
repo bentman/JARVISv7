@@ -41,7 +41,7 @@ source "$HOME/.cargo/env"
 
 Close and reopen the terminal after installation.
 
-Python support targets 3.11 through 3.14. `pyproject.toml` is the dependency and interpreter authority for installs; if a Python version is rejected during setup, the range enforced there wins. Some distributions ship an older Python, so install a supported interpreter side by side when needed.
+Use Python 3.11 or newer; `pyproject.toml` sets the minimum. Some distributions ship an older Python, so install a supported interpreter side by side when needed.
 
 For WSL:
 
