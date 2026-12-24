@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
+import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -33,8 +36,8 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _checkpoint(index: int, total: int, name: str, ok: bool, reason: str) -> None:
-    state = "PASS" if ok else "FAIL"
+def _checkpoint(index: int, total: int, name: str, ok: bool | None, reason: str) -> None:
+    state = "SKIPPED" if ok is None else "PASS" if ok else "FAIL"
     print(f"[CHECKPOINT {index}/{total}] {name} -> {state} ({reason})")
 
 
@@ -47,6 +50,63 @@ def _run_command(command: list[str], dry_run: bool) -> tuple[int, str]:
     return completed.returncode, f"exit={completed.returncode}"
 
 
+def _tool_problem(name: str, command: str, minimum: str, fix: str) -> str | None:
+    """Say what is wrong with a desktop build tool, or return None when it is new enough."""
+    path = shutil.which(command)
+    found = None
+    if path is not None:
+        completed = subprocess.run([path, "--version"], capture_output=True, text=True, check=False)
+        found = re.search(r"\d+(?:\.\d+)+", completed.stdout)
+    if found is None:
+        return f"{name} not found, {minimum} or newer needed: {fix}"
+    if _version(found.group()) < _version(minimum):
+        return f"{name} {found.group()} found, {minimum} or newer needed: {fix}"
+    return None
+
+
+def _version(text: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in text.split("."))
+
+
+def _npm_packages_current(desktop: Path) -> bool:
+    """Compare installed packages with the lock file; npm leaves out optional ones for other platforms."""
+    try:
+        installed = json.loads((desktop / "node_modules" / ".package-lock.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    locked = json.loads((desktop / "package-lock.json").read_text(encoding="utf-8"))
+    present = installed["packages"]
+    return all(
+        present[path].get("version") == package.get("version") if path in present else package.get("optional", False)
+        for path, package in locked["packages"].items()
+        if path
+    )
+
+
+def _setup_desktop(dry_run: bool, desktop: Path = APP_REPO_ROOT / "desktop") -> tuple[int, bool | None, str]:
+    """Install the locked npm packages. A host without the desktop tools can still run the backend."""
+    package = json.loads((desktop / "package.json").read_text(encoding="utf-8"))
+    crate = tomllib.loads((desktop / "src-tauri" / "Cargo.toml").read_text(encoding="utf-8"))["package"]
+    node_problem = _tool_problem(
+        "Node.js", "node", package["engines"]["node"].removeprefix(">="), "install the LTS release from https://nodejs.org"
+    )
+    rust_fix = "run `rustup update stable`" if shutil.which("rustup") else "install it from https://rustup.rs"
+    rust_problem = _tool_problem("Rust", "rustc", crate["rust-version"], rust_fix)
+
+    reason = "npm packages already match package-lock.json"
+    npm = shutil.which("npm")
+    if node_problem is None and npm is None:
+        node_problem = "npm not found: install it with Node.js from https://nodejs.org"
+    if node_problem is None and npm is not None and not _npm_packages_current(desktop):
+        code, reason = _run_command([npm, "--prefix", str(desktop), "ci"], dry_run)
+        if code != 0:
+            return code, False, f"npm ci {reason}"
+    problems = [problem for problem in (node_problem, rust_problem) if problem]
+    if problems:
+        return 0, None, "desktop app cannot be built; " + "; ".join(problems)
+    return 0, True, reason
+
+
 def _emit_header(profile, extras) -> None:
     emit_host_fingerprint(profile, extras, readiness="bootstrap-start")
 
@@ -55,7 +115,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(sys.argv[1:] if argv is None else argv)
     configure_logging(level="DEBUG" if args.verbose else "INFO", trace_to=args.trace_to)
 
-    total = 5
+    total = 6
     try:
         profile_context = _load_profile_context()
         profile = profile_context.profile
@@ -108,6 +168,11 @@ def main(argv: list[str] | None = None) -> int:
         args.dry_run,
     )
     _checkpoint(5, total, "validate_profile", code == 0, reason)
+    if code != 0:
+        return code
+
+    code, ok, reason = _setup_desktop(args.dry_run)
+    _checkpoint(6, total, "desktop", ok, reason)
     return code
 
 

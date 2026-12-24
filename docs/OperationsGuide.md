@@ -70,7 +70,7 @@ Keep `LLM_MODEL_ID` blank to use the model for this host. A nonblank value names
 
 ## Bootstrap Checkpoints
 
-`scripts/bootstrap.py` runs five ordered checkpoints and stops at the first failure:
+`scripts/bootstrap.py` runs six ordered checkpoints and stops at the first failure:
 
 | # | Checkpoint | Operation |
 |---|---|---|
@@ -79,6 +79,7 @@ Keep `LLM_MODEL_ID` blank to use the model for this host. A nonblank value names
 | 3 | `ensure_models` | Acquire configured model families. |
 | 4 | `preflight` | Check STT, TTS, LLM, wake, and probe errors. |
 | 5 | `validate_profile` | Run `scripts/validate_backend.py profile`. |
+| 6 | `desktop` | Run `npm ci` when the desktop packages do not match the lock file, and check the Node.js and Rust versions. A missing or old tool is `SKIPPED`, not a failure. |
 
 Inspect dependency resolution without changing the environment:
 
@@ -349,13 +350,13 @@ backend/.venv/bin/python scripts/validate_backend.py profile
 Desktop shell fails before app launch:
 
 ```powershell
-npm --prefix desktop install
+npm --prefix desktop ci
 .\backend\.venv\Scripts\python scripts\validate_desktop.py regression
 ```
 
 ```bash
-npm --prefix desktop install
-.\backend\.venv\Scripts\python scripts\validate_desktop.py regression
+npm --prefix desktop ci
+backend/.venv/bin/python scripts/validate_desktop.py regression
 ```
 
 ## Windows Desktop Build Requirements

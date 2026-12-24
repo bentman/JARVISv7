@@ -3,6 +3,7 @@ name = "jarvisv7-desktop"
 version = "0.0.1"
 description = "JARVISv7 durable desktop host"
 edition = "2021"
+rust-version = "1.97"
 
 [lib]
 name = "jarvisv7_desktop"

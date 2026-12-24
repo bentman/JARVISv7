@@ -11,7 +11,7 @@ For repo-wide setup, start with the [Windows](../docs/QuickStart-windows.md) or 
 Run from the repository root:
 
 ```powershell
-npm --prefix desktop install
+npm --prefix desktop ci
 npm --prefix desktop test
 npm --prefix desktop run dev
 npm --prefix desktop run build

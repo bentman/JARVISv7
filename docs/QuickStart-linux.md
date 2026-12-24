@@ -104,19 +104,13 @@ python3 -m venv backend/.venv
 backend/.venv/bin/python -m pip install --upgrade pip
 ```
 
-Install Python dependencies and the LLM server, acquire configured models, and run startup checks:
+Install Python and desktop dependencies and the LLM server, acquire configured models, and run startup checks:
 
 ```bash
 backend/.venv/bin/python scripts/bootstrap.py
 ```
 
 When `llama` is missing, bootstrap installs it from https://llama.app to `~/.local/bin/llama` without `sudo`. On x64 an NVIDIA GPU must appear as `CUDA0` in `llama serve --list-devices`; otherwise the local model runs on the CPU. See [Installed LLM Server](OperationsGuide.md#installed-llm-server).
-
-Install desktop dependencies:
-
-```bash
-npm --prefix desktop install
-```
 
 Launch the desktop:
 
@@ -128,15 +122,16 @@ Keep that terminal open. The desktop starts and stops the backend automatically.
 
 ## What Bootstrap Does
 
-`scripts/bootstrap.py` runs the first-run backend setup sequence:
+`scripts/bootstrap.py` runs the first-run setup sequence:
 
 1. Profile the host hardware.
 2. Install the matching Python dependency extras, and the LLM server when it is missing.
 3. Acquire configured STT, TTS, wake, and LLM models.
 4. Run preflight checks for runtime readiness.
 5. Run `scripts/validate_backend.py profile`.
+6. Install the desktop packages when they are missing or out of date, and check the Node.js and Rust versions.
 
-Each checkpoint prints `PASS` or `FAIL`. Use the failed checkpoint name with [OperationsGuide.md](OperationsGuide.md#common-fixes) when setup does not complete.
+Each checkpoint prints `PASS` or `FAIL`. The desktop checkpoint prints `SKIPPED` with the fix when Node.js or Rust is missing or too old; the backend still works without them. Use the failed checkpoint name with [OperationsGuide.md](OperationsGuide.md#common-fixes) when setup does not complete.
 
 ## Optional Components
 

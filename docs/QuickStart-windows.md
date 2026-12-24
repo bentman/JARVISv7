@@ -77,19 +77,13 @@ winget install --exact --id Nvidia.CUDA --source winget
 
 Close and reopen PowerShell, then repeat the environment block above.
 
-Install Python dependencies and the LLM server, acquire configured models, and run startup checks:
+Install Python and desktop dependencies and the LLM server, acquire configured models, and run startup checks:
 
 ```powershell
 .\backend\.venv\Scripts\python scripts\bootstrap.py
 ```
 
 Bootstrap installs the LLM server only when it is missing: GenieX on a Snapdragon NPU host, `llama` from https://llama.app everywhere else. See [Installed LLM Server](OperationsGuide.md#installed-llm-server).
-
-Install desktop dependencies:
-
-```powershell
-npm --prefix desktop install
-```
 
 Launch the desktop:
 
@@ -101,15 +95,16 @@ Keep that PowerShell window open. The desktop starts and stops the backend autom
 
 ## What Bootstrap Does
 
-`scripts\bootstrap.py` runs the first-run backend setup sequence:
+`scripts\bootstrap.py` runs the first-run setup sequence:
 
 1. Profile the host hardware.
 2. Install the matching Python dependency extras, and the LLM server when it is missing.
 3. Acquire configured STT, TTS, wake, and LLM models.
 4. Run preflight checks for runtime readiness.
 5. Run `scripts\validate_backend.py profile`.
+6. Install the desktop packages when they are missing or out of date, and check the Node.js and Rust versions.
 
-Each checkpoint prints `PASS` or `FAIL`. Use the failed checkpoint name with [OperationsGuide.md](OperationsGuide.md#common-fixes) when setup does not complete.
+Each checkpoint prints `PASS` or `FAIL`. The desktop checkpoint prints `SKIPPED` with the fix when Node.js or Rust is missing or too old; the backend still works without them. Use the failed checkpoint name with [OperationsGuide.md](OperationsGuide.md#common-fixes) when setup does not complete.
 
 ## Optional Components
 

@@ -11,12 +11,14 @@
 
 ## Dependencies
 
+- Install with `npm --prefix desktop ci`. It follows `package-lock.json` exactly and never changes it.
+- Update versions on one host only, normally the lead. Other hosts pull, then run `ci`.
 - Tauri's npm and Rust packages must stay on the same major.minor version. Update both in the same change:
   1. `npm --prefix desktop update`
   2. `cargo update --manifest-path desktop/src-tauri/Cargo.toml tauri tauri-build tauri-plugin-opener`
 - Commit `package-lock.json` and `src-tauri/Cargo.lock` together.
 - The tests do not catch a mismatch. Run `npm --prefix desktop run dev` and confirm it starts without a version error.
-- If the update needs a newer Rust, report the minimum version and which hosts are below it.
+- `scripts/bootstrap.py` checks Node.js and Rust against `engines.node` in `package.json` and `rust-version` in `src-tauri/Cargo.toml`. Raise them when an update needs newer tools, and report which hosts are below the minimum.
 
 ## Validation
 
