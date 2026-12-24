@@ -14,7 +14,7 @@ from backend.app.api.schemas.status import (
     WakeStatusResponse,
 )
 from backend.app.runtimes.tts.tts_runtime import tts_voice_config, validate_tts_voice
-from backend.app.services.wake_status import WakeMonitorStatus
+from backend.app.services.wake_status import WAKE_PROVIDER, WakeMonitorStatus
 from fastapi import APIRouter, Depends, HTTPException
 
 router = APIRouter()
@@ -180,7 +180,7 @@ def build_resident_voice_status(
 
 def _configured_wake_status(state: ApiState) -> WakeMonitorStatus:
     _device, available, reason = state.readiness["wake"]
-    return state.session_service.configure_wake_status(provider="openwakeword", available=available, reason=reason)
+    return state.session_service.configure_wake_status(provider=WAKE_PROVIDER, available=available, reason=reason)
 
 
 def _wake_response(status) -> WakeStatusResponse:

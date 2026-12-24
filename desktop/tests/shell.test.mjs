@@ -78,7 +78,7 @@ test("desktop PTT must not capture WebView microphone audio", async () => {
       `advanced-control detail pane missing mount: ${category}-panel`,
     );
   }
-  for (const label of ["Providers &amp; Models", "Settings", "Actions", "Agents"]) {
+  for (const label of ["Models", "Memory", "Actions", "Agents", "Extensions", "Settings"]) {
     assert.ok(index.includes(label), `advanced-control rail missing label: ${label}`);
   }
   assert.ok(main.includes("advancedDialogEl.open"), "the restart badge must reflect whether the advanced surface is showing");
@@ -124,7 +124,7 @@ test("desktop PTT must not capture WebView microphone audio", async () => {
     !settingsPanel.includes('querySelectorAll("input, select, button")'),
     "an operator-config save must not blanket-disable another category's controls",
   );
-  assert.ok(!settingsPanel.includes("llm-provider-settings.js"), "Providers & Models must not be nested inside the operator settings form");
+  assert.ok(!settingsPanel.includes("llm-provider-settings.js"), "Models must not be nested inside the operator settings form");
   assert.equal(restartScopeDisables(["operator"], "operator"), true);
   assert.equal(restartScopeDisables(["operator"], "provider"), false, "restart scopes must not leak across categories");
   assert.equal(restartScopeDisables(new Set(["provider"]), "provider"), true);

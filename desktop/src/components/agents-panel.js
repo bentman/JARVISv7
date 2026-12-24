@@ -1,9 +1,9 @@
-import { capabilityTitle, describeAuditRecord, auditRecordState, formatActionTime, groupAuditRecords } from "./actions-panel.js";
+import { capabilityTitle, formatActionTime, groupAuditRecords, renderAuditSteps } from "./actions-panel.js";
 import { ACTIVE_RUN_STATUSES, appendRunControls } from "./run-request.js";
 import { confirmDestructive } from "./ui/confirm.js";
-import { appendText, button, buttonRow, details, facts, field, option, statusBadge } from "./ui/dom.js";
+import { appendText, button, buttonRow, details, facts, field, listRow, option, statusBadge } from "./ui/dom.js";
 import { errorMessage, isConflict, statusState, statusText } from "./ui/format.js";
-import { createPanelLifecycle, messageRegion, renderPanelHeader, section, sectionState } from "./ui/panel.js";
+import { createPanelLifecycle, messageRegion, renderPanelHeader, section, sectionState, splitView } from "./ui/panel.js";
 import { VERB } from "./ui/vocabulary.js";
 
 const AGENT_CAPABILITY_PREFIX = "agent-invoke-";
@@ -104,6 +104,13 @@ export const INVOCATION_MODE_LABELS = {
   handoff: "Let it take over the conversation",
 };
 
+const REACHED_BY_TEXT = {
+  direct: "this panel",
+  as_tool: "JARVIS when helpful",
+  router_selected: "you by name",
+  handoff: "handing over the conversation",
+};
+
 export const APPROVAL_LABELS = {
   none: "Runs without asking",
   standard: "Ask me before it runs",
@@ -130,7 +137,7 @@ export function agentProfileDocument(agent) {
 }
 
 export function agentModesSummary(modes) {
-  return (modes || []).map((mode) => INVOCATION_MODE_LABELS[mode] || mode).join(" · ") || "Not reachable";
+  return (modes || []).map((mode) => REACHED_BY_TEXT[mode] || mode).join(", ") || "Nothing yet";
 }
 
 export function profileIdFromName(name) {
@@ -762,7 +769,7 @@ function renderExternalAgent(state, agent) {
   const extension = acpDefinition(state, adapterId);
   const runtime = state.runtimes[adapterId] || null;
   const block = document.createElement("div");
-  block.className = "agents-external";
+  block.className = "panel-inset";
   appendText(block, "External agent", "h4");
   const entries = [["Definition", extension?.display_name || adapterId], ["Status", acpDefinitionStatus(extension, runtime)]];
   if (runtime && !runtime.error) entries.push(["Connected now", runtime.connected === true]);
@@ -781,7 +788,8 @@ function renderExternalAgent(state, agent) {
   for (const run of runs) {
     const item = document.createElement("div");
     item.className = "panel-inset";
-    item.appendChild(statusBadge(`${formatActionTime(run.started_at)} · ${statusText(run.status)}`, statusState(run.status)));
+    item.appendChild(statusBadge(statusText(run.status), statusState(run.status)));
+    appendText(item, `Started ${formatActionTime(run.started_at)}`, "span", "panel-help");
     const text = acpMessageText(run.events);
     if (text) appendText(item, text, "p", "agents-output");
     if (run.error) appendText(item, run.error, "p", "panel-error");
@@ -800,7 +808,7 @@ export function agentPendingApprovals(pending, profileId) {
 
 function renderPendingApprovals(state, approvals) {
   const block = document.createElement("div");
-  block.className = "agents-approvals";
+  block.className = "panel-inset panel-attention";
   appendText(block, "Waiting for your approval", "h4");
   for (const pending of approvals) {
     const row = document.createElement("div");
@@ -827,11 +835,11 @@ function renderPendingApprovals(state, approvals) {
 function renderLastResult(state, agent) {
   const result = state.lastResult;
   const block = document.createElement("div");
-  block.className = "agents-result";
+  block.className = "panel-inset";
   appendText(block, "Last run", "h4");
   const payload = result.payload || {};
   const linked = state.extensionRuns.find((run) => run.proposal_id && run.proposal_id === result.proposalId) || null;
-  const status = appendText(block, agentInvokeNotice(payload), "p", "agents-status");
+  const status = appendText(block, agentInvokeNotice(payload), "p", "actions-status");
   status.dataset.state = agentRunActivityState({ record: { status: payload.status } });
   const text = agentOutputText(payload, linked);
   if (text) appendText(block, text, "p", "agents-output");
@@ -850,51 +858,99 @@ function selectedAgent(state) {
 }
 
 function renderCatalog(state) {
-  const node = section("Agents");
-  node.appendChild(buttonRow(button("New agent", {
-    variant: "primary",
-    focusKey: "agents:new",
-    onClick: () => state.actions.startCreate(),
-    disabled: state.mutationPending || Boolean(state.editing),
-  })));
-  if (sectionState(node, { loading: state.agentsLoading, error: state.agentsError, thing: "agents" })) return node;
+  const nodes = [];
+  const list = document.createElement("div");
+  list.className = "panel-list";
   for (const problem of state.problems) {
     const row = document.createElement("div");
     appendText(row, `Could not load ${capabilityTitle(problem.capability_id).replace(/^Run agent /, "")}: ${problem.reason}`, "p", "panel-error");
     row.appendChild(details([["Capability", problem.capability_id]]));
-    node.appendChild(row);
+    nodes.push(row);
   }
-  if (sectionState(node, { empty: !state.agents.length, thing: "agents" })) return node;
-  const list = document.createElement("ul");
-  list.className = "panel-list";
+  nodes.push(list);
+  if (!state.agents.length && sectionState(list, { loading: state.agentsLoading, error: state.agentsError, empty: true, thing: "agents" })) return nodes;
+  if (state.agentsError) appendText(list, state.agentsError, "p", "panel-error");
   for (const agent of state.agents) {
-    const item = document.createElement("li");
-    const row = document.createElement("button");
-    row.type = "button";
-    row.className = "agents-row";
-    row.dataset.focusKey = `agent:${agent.profile_id}`;
-    row.setAttribute("aria-pressed", agent.profile_id === state.selectedProfileId ? "true" : "false");
-    appendText(row, agent.display_name || agent.profile_id, "strong");
-    appendText(row, agent.purpose, "span", "panel-help");
-    appendText(row, agentModesSummary(agent.invocation_modes), "span", "panel-help");
-    if (agent.enabled === false) appendText(row, "Disabled", "span", "panel-help");
-    row.addEventListener("click", () => state.actions.selectAgent(agent.profile_id));
-    item.appendChild(row);
-    list.appendChild(item);
+    const row = listRow(agent.display_name || agent.profile_id, {
+      meta: agent.purpose,
+      badge: agent.enabled === false ? statusBadge("Disabled", "idle") : null,
+      selected: !state.editing && agent.profile_id === state.selectedProfileId,
+      focusKey: `agent:${agent.profile_id}`,
+      onClick: () => state.actions.selectAgent(agent.profile_id),
+    });
+    if (state.editing) {
+      row.disabled = true;
+      row.title = "Save or discard your changes first.";
+    }
+    list.appendChild(row);
   }
-  node.appendChild(list);
-  return node;
+  return nodes;
+}
+
+function cancelRunButton(state, agent) {
+  return button(VERB.cancelRun, {
+    focusKey: `agent:${agent.profile_id}:cancel`,
+    onClick: () => state.actions.cancel(agent.profile_id),
+    disabled: !agent.cancellable || state.mutationPending
+      || (state.invokePending && state.activeRun?.profileId !== agent.profile_id),
+    title: agent.cancellable ? "" : "This agent cannot be stopped once it starts.",
+  });
+}
+
+function renderInvoke(state, agent) {
+  const form = document.createElement("form");
+  form.className = "panel-form";
+  const prompt = document.createElement("textarea");
+  prompt.name = "prompt";
+  prompt.required = true;
+  prompt.value = state.prompt;
+  prompt.dataset.focusKey = `agent:${agent.profile_id}:prompt`;
+  // The prompt draft lives in controller state so a run refresh does not discard it, and it is
+  // not re-emitted on input so typing never re-renders the textarea out from under the caret.
+  prompt.addEventListener("input", (event) => state.actions.setPrompt(event.target.value));
+  form.appendChild(field("What should it do?", prompt));
+  form.appendChild(buttonRow(
+    button(state.invokePending ? "Running…" : "Run agent", {
+      type: "submit",
+      focusKey: `agent:${agent.profile_id}:invoke`,
+      disabled: state.invokePending,
+    }),
+    cancelRunButton(state, agent),
+  ));
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!agentInvokeEnabled(agent, prompt.value, state.invokePending)) return;
+    state.actions.setPrompt(prompt.value);
+    state.actions.invoke(agent.profile_id, prompt.value);
+  });
+  return form;
 }
 
 function renderDetail(state) {
-  const node = section("Agent detail");
+  const node = section("");
   const agent = selectedAgent(state);
   if (!agent) {
-    appendText(node, "Select an agent to see what it does and how it runs.", "p", "panel-help");
+    appendText(node, "Choose an agent to run it or change how it works.", "p", "panel-empty");
     return node;
   }
-  appendText(node, agent.display_name || agent.profile_id, "strong");
+  const enabled = agent.enabled !== false;
+  appendText(node, agent.display_name || agent.profile_id, "h3");
   appendText(node, agent.purpose, "p", "panel-help");
+
+  const approvals = agentPendingApprovals(state.pendingApprovals, agent.profile_id);
+  if (approvals.length) node.appendChild(renderPendingApprovals(state, approvals));
+  const runnable = enabled && agent.invocation_modes?.includes("direct");
+  if (!enabled) {
+    appendText(node, "This agent is disabled. Enable it to run it.", "p", "panel-help");
+  } else if (!runnable) {
+    appendText(node, "This agent can't be run directly from this panel.", "p", "panel-help");
+  } else {
+    node.appendChild(renderInvoke(state, agent));
+  }
+  if (state.lastResult?.profileId === agent.profile_id) node.appendChild(renderLastResult(state, agent));
+  if (agent.runtime?.kind === "acp") node.appendChild(renderExternalAgent(state, agent));
+
+  appendText(node, "How it works", "h4");
   node.appendChild(facts([
     ["Reached by", agentModesSummary(agent.invocation_modes)],
     ["Approval", APPROVAL_LABELS[agent.approval_class] || agent.approval_class],
@@ -902,60 +958,11 @@ function renderDetail(state) {
     ["Tools it may use", agent.capability_ids?.length ? `${agent.capability_ids.length} allowed` : "None"],
     ["Can be stopped", agent.cancellable],
     ["Runs in", agentRuntimeLabel(agent.runtime, acpDefinition(state, agent.runtime?.adapter_id))],
-    ["Owner", agent.editable ? "You (editable)" : "Built in (duplicate it to change it)"],
-    ["Enabled", agent.enabled !== false],
+    ["Owner", agent.editable ? "You" : "Built in. Duplicate it to change it."],
   ]));
-
-  if (agent.enabled === false) {
-    appendText(node, "This agent is disabled. Enable it to run it.", "p", "panel-help");
-  } else if (!agent.invocation_modes?.includes("direct")) {
-    appendText(node, "This agent can't be run directly from this panel.", "p", "panel-help");
-  } else {
-    const form = document.createElement("form");
-    form.className = "agents-invoke";
-    const prompt = document.createElement("textarea");
-    prompt.name = "prompt";
-    prompt.required = true;
-    prompt.value = state.prompt;
-    prompt.dataset.focusKey = `agent:${agent.profile_id}:prompt`;
-    // The prompt draft lives in controller state so a run refresh does not discard it, and it is
-    // not re-emitted on input so typing never re-renders the textarea out from under the caret.
-    prompt.addEventListener("input", (event) => state.actions.setPrompt(event.target.value));
-    form.appendChild(field("Prompt", prompt));
-    form.appendChild(buttonRow(button(state.invokePending ? "Running…" : "Invoke agent", {
-      type: "submit",
-      focusKey: `agent:${agent.profile_id}:invoke`,
-      disabled: state.invokePending,
-    })));
-    form.addEventListener("submit", (event) => {
-      event.preventDefault();
-      if (!agentInvokeEnabled(agent, prompt.value, state.invokePending)) return;
-      state.actions.setPrompt(prompt.value);
-      state.actions.invoke(agent.profile_id, prompt.value);
-    });
-    node.appendChild(form);
-  }
-  if (state.lastResult?.profileId === agent.profile_id) node.appendChild(renderLastResult(state, agent));
-  const approvals = agentPendingApprovals(state.pendingApprovals, agent.profile_id);
-  if (approvals.length) node.appendChild(renderPendingApprovals(state, approvals));
-  if (agent.runtime?.kind === "acp") node.appendChild(renderExternalAgent(state, agent));
-
-  const enabled = agent.enabled !== false;
   node.appendChild(buttonRow(
-    button(VERB.cancelRun, {
-      focusKey: `agent:${agent.profile_id}:cancel`,
-      onClick: () => state.actions.cancel(agent.profile_id),
-      disabled: !agent.cancellable || state.mutationPending
-        || (state.invokePending && state.activeRun?.profileId !== agent.profile_id),
-      title: agent.cancellable ? "" : "This agent profile is not cancellable.",
-    }),
-    button(enabled ? VERB.disable : VERB.enable, {
-      focusKey: `agent:${agent.profile_id}:toggle`,
-      onClick: () => state.actions.setEnabled(agent.profile_id, !enabled),
-      disabled: state.mutationPending || state.invokePending,
-    }),
     agent.editable
-      ? button("Edit profile", {
+      ? button("Edit agent", {
         focusKey: `agent:${agent.profile_id}:edit`,
         onClick: () => state.actions.startEdit(agent.profile_id),
         disabled: state.mutationPending || Boolean(state.editing),
@@ -965,6 +972,11 @@ function renderDetail(state) {
         onClick: () => state.actions.startDuplicate(agent.profile_id),
         disabled: state.mutationPending || Boolean(state.editing),
       }),
+    button(enabled ? VERB.disable : VERB.enable, {
+      focusKey: `agent:${agent.profile_id}:toggle`,
+      onClick: () => state.actions.setEnabled(agent.profile_id, !enabled),
+      disabled: state.mutationPending || state.invokePending,
+    }),
     agent.editable
       ? button(VERB.delete, {
         variant: "danger",
@@ -973,6 +985,8 @@ function renderDetail(state) {
         disabled: state.mutationPending || state.invokePending,
       })
       : null,
+    // An agent reached another way can still have a run to stop.
+    runnable ? null : cancelRunButton(state, agent),
   ));
   return node;
 }
@@ -1167,27 +1181,26 @@ function renderEditor(state) {
   return node;
 }
 
+// The chosen agent's runs, or everyone's while none is chosen.
 function renderRuns(state) {
-  const node = section("Runs");
-  if (sectionState(node, { loading: state.runsLoading, error: state.runsError, thing: "agent runs" })) return node;
-  if (!state.runs.length) {
-    appendText(node, "No agent runs have been recorded.", "p", "panel-help");
+  const node = section("Recent runs");
+  if (!state.runs.length && sectionState(node, { loading: state.runsLoading, error: state.runsError, thing: "runs" })) return node;
+  if (state.runsError) appendText(node, state.runsError, "p", "panel-error");
+  const chosen = selectedAgent(state)?.profile_id;
+  const names = new Map(state.agents.map((agent) => [agent.profile_id, agent.display_name || agent.profile_id]));
+  const groups = groupAuditRecords(state.runs)
+    .map((group) => ({ ...group, profileId: agentRunProfileId({ capability_id: group.capabilityId }) }))
+    .filter((group) => !chosen || group.profileId === chosen);
+  if (!groups.length) {
+    if (!state.runsError) appendText(node, chosen ? "This agent has not run yet." : "No agent has run yet.", "p", "panel-help");
     return node;
   }
-  const names = new Map(state.agents.map((agent) => [agent.profile_id, agent.display_name || agent.profile_id]));
   const list = document.createElement("ul");
-  list.className = "panel-list";
-  for (const group of groupAuditRecords(state.runs)) {
+  list.className = "panel-list agents-runs";
+  for (const group of groups) {
     const item = document.createElement("li");
-    const profileId = agentRunProfileId({ capability_id: group.capabilityId });
-    appendText(item, names.get(profileId) || profileId || capabilityTitle(group.capabilityId), "strong");
-    const steps = document.createElement("ol");
-    steps.className = "actions-audit-steps";
-    for (const record of group.records) {
-      const step = appendText(steps, `${formatActionTime(record.recorded_at)} · ${describeAuditRecord(record)}`, "li", "agents-status");
-      step.dataset.state = auditRecordState(record);
-    }
-    item.appendChild(steps);
+    if (!chosen) appendText(item, names.get(group.profileId) || group.profileId || capabilityTitle(group.capabilityId), "strong");
+    item.appendChild(renderAuditSteps(group.records));
     item.appendChild(details([["Capability", group.capabilityId], ["Proposal", group.proposalId]], group.records));
     list.appendChild(item);
   }
@@ -1197,11 +1210,17 @@ function renderRuns(state) {
 
 function renderPanel(state) {
   return [
-    renderPanelHeader("Agents"),
+    renderPanelHeader("Agents", {
+      purpose: "Helpers with one job each. Run one here, or let JARVIS call on it.",
+      action: button("New agent", {
+        variant: "primary",
+        focusKey: "agents:new",
+        onClick: () => state.actions.startCreate(),
+        disabled: state.mutationPending || Boolean(state.editing),
+      }),
+    }),
     messageRegion({ notice: state.notice, error: state.mutationError }),
-    renderCatalog(state),
-    state.editing ? renderEditor(state) : renderDetail(state),
-    renderRuns(state),
+    splitView(renderCatalog(state), state.editing ? [renderEditor(state)] : [renderDetail(state), renderRuns(state)]),
   ];
 }
 

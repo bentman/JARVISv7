@@ -131,10 +131,10 @@ test("the provider section must offer escalation, connection testing, and creden
       selection: { primary_profile_id: "lab" },
     }, {});
     const texts = findElements(section, (node) => typeof node.textContent === "string").map((node) => node.textContent);
-    for (const label of ["Model providers", "Allow cloud escalation", "Test connection", "Remove stored credential"]) {
+    for (const label of ["Order of use", "Allow cloud use", "Test connection", "Remove stored credential"]) {
       assert.ok(texts.includes(label), `the provider section must render ${label}`);
     }
-    assert.equal(typeof openProviderSettings, "function", "Providers & Models must be mountable as its own category");
+    assert.equal(typeof openProviderSettings, "function", "Models must be mountable as its own category");
   } finally {
     globalThis.document = previousDocument;
   }
@@ -161,7 +161,7 @@ test("provider types must include Unsloth defaulting to port 4444 and support pr
 
     const buttons = findElements(section, (n) => n.tagName === "button");
     const duplicateBtn = buttons.find((n) => n.textContent === "Duplicate");
-    assert.ok(duplicateBtn, "Duplicate button must be rendered in profile toolbar");
+    assert.ok(duplicateBtn, "Duplicate button must be rendered");
 
     const newBtn = buttons.find((n) => n.textContent === "New profile");
     assert.ok(newBtn, "New profile button must be rendered");
@@ -173,7 +173,6 @@ test("provider types must include Unsloth defaulting to port 4444 and support pr
 
     // Verify Provider type options are alphabetized
     const selects = findElements(section, (n) => n.tagName === "select");
-    const profileSelect = selects.find((s) => s.parentElement?.children?.[0]?.textContent === "Profile");
     const typeSelect = selects.find((s) => s.parentElement?.children?.[0]?.textContent === "Provider type");
     assert.ok(typeSelect, "Provider type selector must exist");
     const optionLabels = typeSelect.children.map((o) => o.textContent);
@@ -218,8 +217,9 @@ test("provider types must include Unsloth defaulting to port 4444 and support pr
     assert.equal(modelInput.value, "default", "Model must reset back to default, not stuck on Anthropic");
 
     // Clicking Duplicate on custom-2 must clone into editable copy
-    profileSelect.value = "custom-2";
-    profileSelect.listeners.change?.();
+    const customRow = buttons.find((n) => n.dataset.focusKey === "provider:row:custom-2");
+    customRow.click();
+    assert.equal(customRow["aria-pressed"], "true", "the profile being edited must be marked in the list");
     duplicateBtn.click();
     assert.equal(nameInput.value, "Custom Extra (Copy)", "Duplicate must create an editable draft with (Copy) suffix");
 

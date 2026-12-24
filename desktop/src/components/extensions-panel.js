@@ -1,11 +1,17 @@
 import { ACTIVE_RUN_STATUSES, appendRunControls } from "./run-request.js";
 import { confirmDestructive } from "./ui/confirm.js";
-import { appendText, button, buttonRow, field, labeledValue } from "./ui/dom.js";
+import { appendText, button, buttonRow, field, labeledValue, listRow, option, statusBadge } from "./ui/dom.js";
 import { errorMessage, humanize, isConflict, statusText } from "./ui/format.js";
-import { createPanelLifecycle, messageRegion, renderPanelHeader } from "./ui/panel.js";
+import { closeDisclosure, createPanelLifecycle, disclosure, messageRegion, renderPanelHeader, splitView } from "./ui/panel.js";
 import { VERB } from "./ui/vocabulary.js";
 
-const FAMILY_TEXT = { mcp: "MCP", acp: "External agent" };
+const FAMILY_TEXT = { mcp: "MCP connection", acp: "External agent", capability: "Built-in action", tool: "Local tool" };
+const TRUST_TEXT = { application: "built in", operator: "added by you" };
+
+// These come with JARVIS and are managed in their own section or the main window, so the list
+// leaves them out until asked for.
+const MANAGED_ELSEWHERE = ["agent", "capability", "personality", "provider", "search_provider", "setting"];
+const EVERYTHING = "*";
 
 export function extensionStateEnabled(extension, mutationPending) {
   // The backend owns which transitions are legal; the renderer only avoids double-submits
@@ -24,7 +30,12 @@ export function extensionActivityState(extension) {
 
 export function formatExtensionOrigin(extension) {
   if (!extension) return "";
-  return `${humanize(extension.family, FAMILY_TEXT)} · ${humanize(extension.trust)} · v${extension.version}`;
+  return `${humanize(extension.family, FAMILY_TEXT)}, ${TRUST_TEXT[extension.trust] || humanize(extension.trust).toLowerCase()}`;
+}
+
+export function extensionShown(extension, familyFilter) {
+  if (!familyFilter) return !MANAGED_ELSEWHERE.includes(extension.family);
+  return familyFilter === EVERYTHING || extension.family === familyFilter;
 }
 
 export function requestedCapabilities(extension) {
@@ -174,6 +185,7 @@ export function createExtensionsPanelController(handlers, render = () => undefin
     body: "",
     selectedExtensionId: "",
     familyFilter: "",
+    query: "",
     catalogLoading: false,
     errorsLoading: false,
     detailLoading: false,
@@ -978,6 +990,11 @@ export function createExtensionsPanelController(handlers, render = () => undefin
     emit();
   }
 
+  // Not emitted: the list filters itself in place, so typing never re-renders the search box.
+  function setQuery(query) {
+    state.query = query;
+  }
+
   function startAdd(kind) {
     state.adding = kind;
     state.addConnectionError = "";
@@ -1021,6 +1038,7 @@ export function createExtensionsPanelController(handlers, render = () => undefin
     setAddConnectionTransport,
     setState,
     filterFamily,
+    setQuery,
     startAdd,
     cancelAdd,
     invoke,
@@ -1232,7 +1250,7 @@ function renderAddMcpConnection(state) {
     focusKey: "add-mcp:submit",
   });
   form.appendChild(buttonRow(submit, renderCancelAdd(state)));
-  if (state.addConnectionError) appendText(form, state.addConnectionError, "p", "extensions-error");
+  if (state.addConnectionError) appendText(form, state.addConnectionError, "p", "panel-error");
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const shared = {
@@ -1283,7 +1301,7 @@ function renderImportSkill(state) {
     focusKey: "import-skill:submit",
   });
   form.append(field("Skill ID", localId), field("Skill file", body), buttonRow(submit, renderCancelAdd(state)));
-  if (state.importSkillError) appendText(form, state.importSkillError, "p", "extensions-error");
+  if (state.importSkillError) appendText(form, state.importSkillError, "p", "panel-error");
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     state.actions.importSkill(localId.value.trim(), body.value);
@@ -1292,15 +1310,45 @@ function renderImportSkill(state) {
 }
 
 const ADD_FORMS = [
-  ["mcp", "Add MCP connection"],
-  ["skill", "Import skill"],
-  ["tool", "Add local tool"],
-  ["acp", "Add external agent"],
+  ["mcp", "Add MCP connection", "Tools and data from an MCP server"],
+  ["tool", "Add local tool", "A program on this computer"],
+  ["skill", "Import skill", "Instructions JARVIS can follow"],
+  ["acp", "Add external agent", "Another assistant, over ACP"],
 ];
+
+function renderAddMenu(state) {
+  const menu = disclosure("Add extension", "extensions:add", "panel-menu");
+  const choices = document.createElement("div");
+  choices.className = "panel-menu-choices";
+  for (const [kind, text, about] of ADD_FORMS) {
+    const choice = button(text, {
+      focusKey: `add:${kind}`,
+      title: about,
+      onClick: () => {
+        closeDisclosure("extensions:add");
+        state.actions.startAdd(kind);
+        document.querySelector?.("#extensions-panel .panel-split-detail input")?.focus();
+      },
+    });
+    choice.setAttribute("aria-pressed", String(state.adding === kind));
+    choices.appendChild(choice);
+  }
+  menu.appendChild(choices);
+  menu.addEventListener("focusout", (event) => {
+    if (event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false;
+  });
+  // Escape would otherwise close the whole dialog.
+  menu.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !menu.open) return;
+    event.preventDefault();
+    menu.open = false;
+  });
+  return menu;
+}
 
 function renderAddForm(state) {
   const section = document.createElement("section");
-  section.className = "extensions-section";
+  section.className = "panel-box";
   const form = state.adding === "mcp"
     ? renderAddMcpConnection(state)
     : state.adding === "skill"
@@ -1378,7 +1426,7 @@ function renderAddLocalTool(state, family = "tool") {
     ...processFields({ command, argvAllowlist, envPassthrough, workingRoot }),
     buttonRow(submit, renderCancelAdd(state)),
   );
-  if (state.addToolError && state.addToolFamily === family) appendText(form, state.addToolError, "p", "extensions-error");
+  if (state.addToolError && state.addToolFamily === family) appendText(form, state.addToolError, "p", "panel-error");
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     state.actions.addLocalTool({
@@ -1480,7 +1528,7 @@ function renderEditMcpConnection(state) {
     focusKey: `edit-mcp-submit:${info.extension_id}`,
   });
   form.append(buttonRow(submit, renderCancelEdit(state, `edit-mcp-cancel:${info.extension_id}`)));
-  if (state.editConnectionError) appendText(form, state.editConnectionError, "p", "extensions-error");
+  if (state.editConnectionError) appendText(form, state.editConnectionError, "p", "panel-error");
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const shared = {
@@ -1555,7 +1603,7 @@ function renderEditLocalTool(state) {
     ...processFields({ command, argvAllowlist, envPassthrough, workingRoot }),
     buttonRow(submit, renderCancelEdit(state, `edit-tool-cancel:${info.extension_id}`)),
   );
-  if (state.editToolError) appendText(form, state.editToolError, "p", "extensions-error");
+  if (state.editToolError) appendText(form, state.editToolError, "p", "panel-error");
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     state.actions.updateLocalTool({
@@ -1572,101 +1620,100 @@ function renderEditLocalTool(state) {
 }
 
 function renderCatalog(state) {
-  const section = document.createElement("section");
-  section.className = "extensions-section";
-  appendText(section, "Installed extensions", "h3");
-  const add = document.createElement("div");
-  add.className = "extensions-buttons";
-  for (const [kind, text] of ADD_FORMS) {
-    const btn = button(text, {
-      focusKey: `add:${kind}`,
-      onClick: () => state.actions.startAdd(kind),
-    });
-    btn.setAttribute("aria-pressed", String(state.adding === kind));
-    add.appendChild(btn);
-  }
-  section.appendChild(add);
-  if (state.catalogLoading) {
-    appendText(section, "Loading extensions…", "p", "extensions-help");
-    return section;
-  }
-  if (state.catalogError) {
-    appendText(section, state.catalogError, "p", "extensions-error");
-    return section;
-  }
   const extensions = state.catalog?.extensions || [];
+  const list = document.createElement("div");
+  list.className = "panel-list";
   if (!extensions.length) {
-    appendText(section, "No extensions are registered.", "p", "extensions-help");
-    return section;
+    if (state.catalogError) appendText(list, state.catalogError, "p", "panel-error");
+    else appendText(list, state.catalogLoading ? "Loading extensions…" : "No extensions are registered.", "p", "panel-help");
+    return [list];
   }
+  if (state.catalogError) appendText(list, state.catalogError, "p", "panel-error");
 
-  const families = Object.entries(state.catalog?.families || {});
-  if (families.length) {
-    const filter = document.createElement("select");
-    filter.dataset.focusKey = "filter:family";
-    for (const [family, count] of [["", extensions.length], ...families]) {
-      const option = document.createElement("option");
-      option.value = family;
-      option.textContent = family ? `${humanize(family, FAMILY_TEXT)} (${count})` : `All (${count})`;
-      option.selected = state.familyFilter === family;
-      filter.appendChild(option);
+  const shown = extensions.filter((extension) => extensionShown(extension, state.familyFilter));
+  const empty = appendText(list, "", "p", "panel-help");
+  const rows = shown.map((extension) => {
+    const item = document.createElement("div");
+    const activity = extensionActivityState(extension);
+    item.appendChild(listRow(extension.display_name, {
+      meta: formatExtensionOrigin(extension),
+      badge: activity === "ready" ? null : statusBadge(
+        extension.state === "enabled" ? statusText(activity === "degraded" ? "degraded" : "unavailable") : statusText(extension.state),
+        activity === "degraded" ? "degraded" : "idle",
+      ),
+      selected: !state.adding && state.selectedExtensionId === extension.extension_id,
+      focusKey: `row:${extension.extension_id}`,
+      onClick: () => state.actions.selectExtension(extension.extension_id),
+    }));
+    if (extension.unavailable_explanation && extension.state === "enabled") {
+      appendText(item, extension.unavailable_explanation, "p", "panel-help");
     }
-    filter.addEventListener("change", () => state.actions.filterFamily(filter.value));
-    section.appendChild(field("Show", filter));
-  }
-
-  const list = document.createElement("ul");
-  list.className = "extensions-list";
-  for (const extension of extensions) {
-    if (state.familyFilter && extension.family !== state.familyFilter) continue;
-    const item = document.createElement("li");
-    const row = document.createElement("button");
-    row.type = "button";
-    row.className = "extensions-row";
-    row.dataset.focusKey = `row:${extension.extension_id}`;
-    row.dataset.state = extensionActivityState(extension);
-    row.setAttribute("aria-pressed", String(state.selectedExtensionId === extension.extension_id));
-    appendText(row, extension.display_name, "strong");
-    appendText(row, formatExtensionOrigin(extension), "span", "extensions-row-meta");
-    row.addEventListener("click", () => state.actions.selectExtension(extension.extension_id));
-    item.appendChild(row);
-    if (extension.unavailable_explanation) {
-      appendText(item, extension.unavailable_explanation, "p", "extensions-help");
-    }
-    for (const collision of extension.collisions || []) {
-      appendText(item, collision, "p", "extensions-error");
-    }
+    for (const collision of extension.collisions || []) appendText(item, collision, "p", "panel-error");
     list.appendChild(item);
+    return { item, text: `${extension.display_name} ${formatExtensionOrigin(extension)}`.toLowerCase() };
+  });
+  const applyQuery = (query) => {
+    const words = query.trim().toLowerCase();
+    let matches = 0;
+    for (const { item, text } of rows) {
+      item.hidden = Boolean(words) && !text.includes(words);
+      if (!item.hidden) matches += 1;
+    }
+    empty.hidden = matches > 0;
+    empty.textContent = words ? "Nothing here matches that search." : "Nothing added yet. Use Add extension to give JARVIS a new tool.";
+  };
+  applyQuery(state.query);
+
+  const filters = document.createElement("div");
+  filters.className = "extensions-filters";
+  const search = document.createElement("input");
+  search.type = "search";
+  search.placeholder = "Search extensions";
+  search.setAttribute("aria-label", "Search extensions");
+  search.value = state.query;
+  search.dataset.draftKey = "extensions:search";
+  search.addEventListener("input", () => {
+    state.actions.setQuery(search.value);
+    applyQuery(search.value);
+  });
+  const family = document.createElement("select");
+  family.setAttribute("aria-label", "Kind of extension");
+  family.dataset.focusKey = "filter:family";
+  const addOns = extensions.filter((extension) => extensionShown(extension, "")).length;
+  family.append(
+    option("", `Tools and add-ons (${addOns})`, !state.familyFilter),
+    option(EVERYTHING, `Everything, including built-in parts (${extensions.length})`, state.familyFilter === EVERYTHING),
+  );
+  for (const [name, count] of Object.entries(state.catalog?.families || {})) {
+    family.appendChild(option(name, `${humanize(name, FAMILY_TEXT)} (${count})`, state.familyFilter === name));
   }
-  section.appendChild(list);
-  return section;
+  family.addEventListener("change", () => state.actions.filterFamily(family.value));
+  filters.append(search, family);
+  return [filters, list];
 }
 
 function renderDetail(state) {
   const section = document.createElement("section");
-  section.className = "extensions-section";
-  appendText(section, "Extension detail", "h3");
+  section.className = "panel-box";
   if (state.detailLoading) {
-    appendText(section, "Loading extension…", "p", "extensions-help");
+    appendText(section, "Loading extension…", "p", "panel-help");
     return section;
   }
   // Without a detail the error is why it could not load; with one, an action on it failed and
   // the detail stays in view so the operator can see and retry.
-  if (state.detailError) appendText(section, state.detailError, "p", "extensions-error");
+  if (state.detailError) appendText(section, state.detailError, "p", "panel-error");
   if (!state.detail) {
-    if (!state.detailError) appendText(section, "Select an extension to inspect it.", "p", "extensions-help");
+    if (!state.detailError) appendText(section, "Choose an extension to use it or change how it works.", "p", "panel-empty");
     return section;
   }
   const detail = state.detail;
-  appendText(section, detail.display_name || detail.extension_id, "strong");
-  const status = appendText(section, statusText(detail.state), "p", "extensions-status");
-  status.dataset.state = extensionActivityState(detail);
+  appendText(section, detail.display_name || detail.extension_id, "h3");
+  section.appendChild(statusBadge(statusText(detail.state), extensionActivityState(detail)));
 
   const facts = document.createElement("dl");
   facts.className = "extensions-facts";
-  labeledValue(facts, "Family", humanize(detail.family, FAMILY_TEXT));
-  labeledValue(facts, "Version", detail.version);
-  labeledValue(facts, "Trust", humanize(detail.trust));
+  labeledValue(facts, "Kind", humanize(detail.family, FAMILY_TEXT));
+  labeledValue(facts, "Trust", humanize(detail.trust, { application: "Built in", operator: "Added by you" }));
   labeledValue(facts, "Readiness", statusText(detail.readiness));
   labeledValue(facts, "Availability", humanize(detail.availability));
   section.appendChild(facts);
@@ -1674,32 +1721,29 @@ function renderDetail(state) {
   // Identifier, provenance, source (a raw file/module path), and revision (an
   // optimistic-concurrency counter) are backend/audit internals, not operator-meaningful state -
   // they belong in an explicit detail disclosure, not the primary facts read at a glance.
-  const advanced = document.createElement("details");
-  const advancedSummary = document.createElement("summary");
-  advancedSummary.textContent = "Details";
-  advanced.appendChild(advancedSummary);
+  const advanced = disclosure("Details", `extensions:details:${detail.extension_id}`);
   const advancedFacts = document.createElement("dl");
   advancedFacts.className = "extensions-facts";
   labeledValue(advancedFacts, "Identifier", detail.extension_id);
+  labeledValue(advancedFacts, "Version", detail.version);
   labeledValue(advancedFacts, "Provenance", detail.provenance);
   labeledValue(advancedFacts, "Source", detail.source);
   labeledValue(advancedFacts, "Revision", detail.revision);
   advanced.appendChild(advancedFacts);
-  section.appendChild(advanced);
 
   const requested = requestedCapabilities(detail);
   if (requested.length) {
     const block = document.createElement("div");
-    block.className = "extensions-requested";
-    appendText(block, "Requested capabilities", "h4");
+    block.className = "panel-inset";
+    appendText(block, "What it asks for", "h4");
     appendText(
       block,
-      "These are requests recorded for you, not permissions this extension holds.",
+      "These are requests, not permissions. This extension does not hold them.",
       "p",
-      "extensions-help",
+      "panel-help",
     );
     const list = document.createElement("ul");
-    list.className = "extensions-list";
+    list.className = "panel-list";
     for (const capability of requested) {
       const item = document.createElement("li");
       appendText(item, capability);
@@ -1710,7 +1754,7 @@ function renderDetail(state) {
   }
 
   const buttons = document.createElement("div");
-  buttons.className = "extensions-buttons";
+  buttons.className = "panel-buttons";
   const enabled = extensionStateEnabled(detail, state.mutationPending);
   for (const next of ["enabled", "disabled", "retired"]) {
     if (next === detail.state) continue;
@@ -1727,15 +1771,26 @@ function renderDetail(state) {
     const body = document.createElement("button");
     body.type = "button";
     body.dataset.focusKey = `show-body:${detail.extension_id}`;
-    body.textContent = "Show body";
+    body.textContent = "Show contents";
     body.disabled = state.mutationPending;
     body.addEventListener("click", () => state.actions.loadBody(detail.extension_id));
     buttons.appendChild(body);
   }
   section.appendChild(buttons);
+  if (state.body) {
+    const body = document.createElement("details");
+    body.open = true;
+    appendText(body, "Contents", "summary");
+    appendText(body, state.body, "pre");
+    section.appendChild(body);
+  }
 
+  // Signing in and editing come before the tools they affect, which can run to dozens.
+  const connection = document.createElement("div");
+  connection.className = "panel-form";
+  section.appendChild(connection);
   const runtime = document.createElement("div");
-  runtime.className = "extensions-requested";
+  runtime.className = "extensions-runtime";
   if (state.runtime?.operations?.length) {
     const groups = new Map();
     for (const operation of state.runtime.operations) {
@@ -1749,8 +1804,15 @@ function renderDetail(state) {
       if (!operations?.length) continue;
       if (groupHeadings[kind]) appendText(runtime, groupHeadings[kind], "h4");
       for (const operation of operations) {
+        const operationKey = `extensions:operation:${detail.extension_id}:${operation.capability_id}`;
+        const block = kind === "discover" ? document.createElement("div") : disclosure("", operationKey, "extensions-operation");
+        appendText(
+          kind === "discover" ? block : block.children[0],
+          kind === "discover" ? operationDisplayName(operation) : operationShortLabel(operation),
+          "strong",
+        );
         const form = document.createElement("form");
-        appendText(form, kind === "discover" ? operationDisplayName(operation) : operationShortLabel(operation), "strong");
+        block.appendChild(form);
         const fields = operation.input_schema?.properties || {};
         const complex = Object.values(fields).some((schema) => ["object", "array"].includes(schema.type));
         const inputs = [];
@@ -1790,15 +1852,17 @@ function renderDetail(state) {
           }
           state.actions.invoke(detail.extension_id, operation.capability_id, argumentsValue);
         });
-        runtime.appendChild(form);
+        runtime.appendChild(block);
       }
     }
   }
   if (detail.family === "mcp") {
     // A server that demands authorization before it will answer discovery has no
     // operations yet, so the credential form must not depend on having any.
+    const credentialBlock = disclosure("Credential", `extensions:credential:${detail.extension_id}`, "extensions-operation");
+    if (!state.runtime?.operations?.length) credentialBlock.open = true;
     const credential = document.createElement("form");
-    appendText(credential, "Credential", "strong");
+    credentialBlock.appendChild(credential);
     const name = document.createElement("input");
     name.required = true;
     name.dataset.draftKey = `${detail.extension_id}:credential:name`;
@@ -1816,9 +1880,7 @@ function renderDetail(state) {
       state.actions.credential(detail.extension_id, name.value, secret.value);
       secret.value = "";
     });
-    runtime.appendChild(credential);
-    const manage = buttonRow();
-    runtime.appendChild(manage);
+    runtime.appendChild(credentialBlock);
     // Ends the held session without touching the definition or stored credentials -
     // distinct from "Remove connection" (deletes the definition) and "Forget
     // authorization" (clears a stored OAuth token) below. Safe to click regardless of
@@ -1828,17 +1890,17 @@ function renderDetail(state) {
       disabled: state.mutationPending,
       onClick: () => state.actions.disconnect(detail.extension_id),
     });
-    manage.appendChild(disconnect);
+    buttons.appendChild(disconnect);
     if (detail.definition_available) {
       if (state.definition?.extension_id === detail.extension_id) {
-        runtime.appendChild(renderEditMcpConnection(state));
+        connection.appendChild(renderEditMcpConnection(state));
       } else {
         const edit = button("Edit connection", {
           focusKey: `edit-connection:${detail.extension_id}`,
           disabled: state.mutationPending,
           onClick: () => state.actions.loadDefinition(detail.extension_id),
         });
-        manage.appendChild(edit);
+        buttons.appendChild(edit);
       }
     }
     if (isOperatorOwnedProvenance(detail)) {
@@ -1848,7 +1910,7 @@ function renderDetail(state) {
         disabled: state.mutationPending,
         onClick: () => state.actions.removeMcpConnection(detail.local_id),
       });
-      manage.appendChild(remove);
+      buttons.appendChild(remove);
     }
     // snapshot.health is a cached fact from the last discover call, not a live read - a
     // probe reproduced it still reading "ready" after Disconnect closed the session.
@@ -1859,7 +1921,7 @@ function renderDetail(state) {
     const connected = state.runtime?.connected;
     const healthLabel = connected === false ? "not connected" : health;
     if (healthLabel) {
-      appendText(runtime, `Connection health: ${healthLabel}`, "p");
+      appendText(connection, `Connection health: ${healthLabel}`, "p");
     }
     if (state.oauthStatus?.configured) {
       const oauth = document.createElement("div");
@@ -1910,23 +1972,21 @@ function renderDetail(state) {
           oauth.appendChild(forget);
         }
       }
-      runtime.appendChild(oauth);
+      connection.appendChild(oauth);
     }
   }
   const commandFamily = COMMAND_FAMILIES[detail.family];
   if (commandFamily && isOperatorOwnedProvenance(detail)) {
-    const manage = buttonRow();
-    runtime.appendChild(manage);
     if (detail.definition_available) {
       if (state.definition?.extension_id === detail.extension_id) {
-        runtime.appendChild(renderEditLocalTool(state));
+        connection.appendChild(renderEditLocalTool(state));
       } else {
         const edit = button(`Edit ${commandFamily.noun}`, {
           focusKey: `edit-${detail.family}:${detail.extension_id}`,
           disabled: state.mutationPending,
           onClick: () => state.actions.loadDefinition(detail.extension_id),
         });
-        manage.appendChild(edit);
+        buttons.appendChild(edit);
       }
     }
     const remove = button(`Remove ${commandFamily.noun}`, {
@@ -1935,7 +1995,7 @@ function renderDetail(state) {
       disabled: state.mutationPending,
       onClick: () => state.actions.removeLocalTool(detail.local_id, detail.family),
     });
-    manage.appendChild(remove);
+    buttons.appendChild(remove);
   }
   if (detail.family === "skill" && String(detail.provenance || "").startsWith("data/extensions")) {
     // Operator-authored skills live under data/extensions and carry external trust;
@@ -1967,14 +2027,14 @@ function renderDetail(state) {
       event.preventDefault();
       state.actions.saveSkill(detail.local_id, body.value);
     });
-    runtime.appendChild(editor);
+    connection.appendChild(editor);
   }
   if (runtime.childNodes.length) {
     section.appendChild(runtime);
   }
   const runs = state.runs.filter((run) => run.extension_id === detail.extension_id);
   if (runs.length) {
-    const block = document.createElement("div"); block.className = "extensions-requested";
+    const block = document.createElement("div"); block.className = "panel-inset";
     appendText(block, "Runs", "h4");
     for (const run of runs) {
       appendText(block, `${extensionRunTitle(run)} · ${formatRunStarted(run.started_at)}`, "strong");
@@ -2002,35 +2062,35 @@ function renderDetail(state) {
       if (run.events?.length) appendText(runDetails, JSON.stringify(run.events, null, 2), "pre");
       if (run.result) appendText(runDetails, JSON.stringify(run.result, null, 2), "pre");
       block.appendChild(runDetails);
-      if (run.error) appendText(block, run.error, "p", "extensions-row-meta");
+      if (run.error) appendText(block, run.error, "p", "panel-help");
       appendRunControls(block, run, state.actions);
       if (run.events?.length) {
         const event = run.events.at(-1);
-        appendText(block, `Latest event: ${String(event.type || event.kind || "update").replaceAll("_", " ")}`, "p", "extensions-row-meta");
+        appendText(block, `Latest event: ${String(event.type || event.kind || "update").replaceAll("_", " ")}`, "p", "panel-help");
       }
       if (run.result) {
         const messages = formatPromptMessages(run.result);
         const resourceContents = messages ? null : formatResourceContents(run.result);
         if (messages) {
-          for (const message of messages) appendText(block, `${message.role}: ${message.text}`, "p", "extensions-row-meta");
+          for (const message of messages) appendText(block, `${message.role}: ${message.text}`, "p", "panel-help");
         } else if (resourceContents) {
           for (const item of resourceContents) {
             if (item.kind === "text") {
-              appendText(block, item.text, "pre", "extensions-row-meta");
+              appendText(block, item.text, "pre", "panel-help");
             } else {
               const image = document.createElement("img");
               image.src = item.dataUrl;
               image.alt = item.uri || "resource content";
-              image.className = "extensions-row-meta";
+              image.className = "panel-help";
               block.appendChild(image);
             }
           }
         } else {
           const toolText = formatToolResult(run.result);
-          if (toolText !== null) appendText(block, toolText, "pre", "extensions-row-meta");
+          if (toolText !== null) appendText(block, toolText, "pre", "panel-help");
           else if (run.operation === "discover") {
-            appendText(block, `Discovered ${run.result.tools?.length || 0} tools, ${run.result.resources?.length || 0} resources, and ${run.result.prompts?.length || 0} prompts.`, "p", "extensions-row-meta");
-          } else appendText(block, "Result available in Run details.", "p", "extensions-row-meta");
+            appendText(block, `Discovered ${run.result.tools?.length || 0} tools, ${run.result.resources?.length || 0} resources, and ${run.result.prompts?.length || 0} prompts.`, "p", "panel-help");
+          } else appendText(block, "Result available in Run details.", "p", "panel-help");
         }
         const artifacts = run.result.artifacts || run.result.content?.artifacts;
         if (Array.isArray(artifacts) && artifacts.length) {
@@ -2042,60 +2102,39 @@ function renderDetail(state) {
     section.appendChild(block);
   }
 
-  if (state.body) {
-    const body = document.createElement("details");
-    body.open = true;
-    appendText(body, "Body", "summary");
-    appendText(body, state.body, "pre");
-    section.appendChild(body);
-  }
+  section.appendChild(advanced);
   return section;
 }
 
+// Shown only when something is wrong; a clean load needs no section of its own.
 function renderErrors(state) {
-  const section = document.createElement("section");
-  section.className = "extensions-section";
-  appendText(section, "Load errors", "h3");
-  if (state.errorsLoading) {
-    appendText(section, "Loading errors…", "p", "extensions-help");
-    return section;
-  }
-  if (state.errorsError) {
-    appendText(section, state.errorsError, "p", "extensions-error");
-    return section;
-  }
-  if (!state.errors.length) {
-    appendText(section, "Every extension loaded cleanly.", "p", "extensions-help");
-    return section;
-  }
+  if (!state.errorsError && !state.errors.length) return null;
+  const node = disclosure(
+    state.errorsError ? "Load problems could not be checked" : `${state.errors.length} could not load`,
+    "extensions:errors",
+    "extensions-problems",
+  );
+  if (state.errorsError) appendText(node, state.errorsError, "p", "panel-error");
   const list = document.createElement("ul");
-  list.className = "extensions-list";
+  list.className = "panel-list";
   for (const error of state.errors) {
     const item = document.createElement("li");
-    appendText(item, `${error.family} · ${error.source}`, "strong");
-    appendText(item, error.reason, "span", "extensions-row-meta");
+    appendText(item, `${humanize(error.family, FAMILY_TEXT)}: ${error.source}`, "strong");
+    appendText(item, error.reason, "span", "panel-help");
     list.appendChild(item);
   }
-  section.appendChild(list);
-  return section;
+  node.appendChild(list);
+  return node;
 }
 
 function renderPanel(state) {
-  const layout = document.createElement("div");
-  layout.className = "extensions-panel-layout";
-  const listColumn = document.createElement("div");
-  listColumn.className = "extensions-panel-list";
-  listColumn.dataset.scrollKey = "list";
-  listColumn.append(renderCatalog(state), renderErrors(state));
-  const detailColumn = document.createElement("div");
-  detailColumn.className = "extensions-panel-detail";
-  detailColumn.dataset.scrollKey = "detail";
-  detailColumn.appendChild(state.adding ? renderAddForm(state) : renderDetail(state));
-  layout.append(listColumn, detailColumn);
   return [
-    renderPanelHeader("Extensions"),
+    renderPanelHeader("Extensions", {
+      purpose: "Tools, connections, and skills JARVIS can use.",
+      action: renderAddMenu(state),
+    }),
     messageRegion({ notice: state.notice, error: state.conflict }),
-    layout,
+    splitView([renderErrors(state), ...renderCatalog(state)], [state.adding ? renderAddForm(state) : renderDetail(state)]),
   ];
 }
 
@@ -2114,6 +2153,7 @@ export function createExtensionsPanel(container, handlers, options = {}) {
       ? confirmed("Retire this extension? It stops being offered anywhere.", () => controller.setState(extensionId, next))()
       : controller.setState(extensionId, next)),
     filterFamily: (family) => controller.filterFamily(family),
+    setQuery: (query) => controller.setQuery(query),
     startAdd: (kind) => controller.startAdd(kind),
     cancelAdd: () => controller.cancelAdd(),
     invoke: (extensionId, capabilityId, argumentsValue) => controller.invoke(extensionId, capabilityId, argumentsValue),

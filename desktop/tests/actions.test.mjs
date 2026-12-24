@@ -91,6 +91,9 @@ test("an allow capability must offer a Run control, not a self-approval Propose 
       findElement(container, (node) => node.textContent === "Driven by its own control"),
       "a capability with no proposable executor must say it is driven elsewhere",
     );
+    const historyRow = findElement(container, (node) => node.dataset?.focusKey === "audit:p3");
+    assert.ok(historyRow, "an audit record must be inspectable from the rendered panel");
+    await historyRow.click();
     for (const raw of ["agent-invoke-coder", "backend.app.services.search_service.SearchService", "memory-policy-update", "p3"]) {
       const shown = findElements(container, (node) => node.tagName !== "pre" && !node.children?.length && String(node.textContent).includes(raw));
       assert.ok(shown.length, `${raw} must stay reachable for audit`);
@@ -127,8 +130,6 @@ test("an allow capability must offer a Run control, not a self-approval Propose 
       },
       "the rendered form must originate the action with its typed arguments",
     );
-    const auditStatus = findElements(container, (node) => node.tagName === "button" && node.textContent === "Status");
-    assert.ok(auditStatus.length >= 1, "an audit record must be inspectable from the rendered panel");
     panel.close();
   } finally {
     globalThis.document = previousDocument;

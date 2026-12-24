@@ -81,7 +81,7 @@ def _family_for(name: str) -> str:
         "stt": "onnx-whisper",
         "tts": "kokoro-onnx",
         "llm": "local-llm",
-        "wake": "openwakeword",
+        "wake": "onnx-wakeword",
     }[name]
 
 

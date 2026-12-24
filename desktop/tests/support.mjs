@@ -162,7 +162,7 @@ export function desktopResponses() {
     tts_voice: "bf_isabella", tts_supported_voices: ["bf_isabella", "am_adam"], tts_voice_restart_required: false,
   };
   const session = { session_id: "session-1", state: "IDLE", turn_count: 0, active: true };
-  const wake = { provider: "openwakeword", available: true, monitoring: false, active: false, enabled: true, reason: "" };
+  const wake = { provider: "onnx-wakeword", available: true, monitoring: false, active: false, enabled: true, reason: "" };
   return {
     start_backend: { session_id: "session-1", turn_count: 0, diagnostics: {} },
     stop_backend: "",

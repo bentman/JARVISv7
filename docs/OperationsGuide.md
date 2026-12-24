@@ -95,14 +95,14 @@ backend/.venv/bin/python scripts/provision.py dry-run
 
 ## Model Providers
 
-Open **Advanced Controls -> Providers & Models** in the desktop app.
+Open **Advanced Controls -> Models** in the desktop app.
 
-1. Create or select a profile.
-2. Enter endpoint, model ID, context window, timeout, and credential when applicable.
-3. Use **Test connection** to discover models, or enter a model manually.
-4. Select one primary profile and, if needed, a local fallback.
-5. To allow local-to-cloud or explicit cloud escalation, select a cloud profile and enable **Allow cloud escalation**.
-6. Save and restart the backend when prompted.
+1. Choose a profile from the list, or create one with **New profile**.
+2. Enter endpoint, model ID, and API key when applicable. Context window and time limit are under **More options**.
+3. Use **Test connection** to discover models, or enter a model manually, then save the profile.
+4. Under **Order of use**, choose the profile that answers first and, if needed, a local fallback.
+5. To allow local-to-cloud or explicit cloud escalation, enable **Allow cloud use** and choose a cloud profile.
+6. Select **Save order**, then **Restart now** when prompted.
 
 Provider credentials are encrypted in `data/operator.sqlite`. The first credential save generates `JARVIS_SECRET_STORE_KEY` in `.env`; do not replace it while encrypted credentials exist.
 

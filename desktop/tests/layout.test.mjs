@@ -71,9 +71,10 @@ test("desktop markup must not use inline styles", async () => {
     ".advanced-panel-rail",
     '.advanced-panel-rail button[aria-selected="true"]',
     ".advanced-panel-detail",
-    ".extensions-panel-layout",
-    ".extensions-panel-list",
-    ".extensions-panel-detail",
+    ".advanced-restart",
+    ".panel-split",
+    ".panel-split-list",
+    ".panel-split-detail",
     ".agents-panel",
     "--color-backdrop",
     ".btn-primary",
@@ -104,7 +105,7 @@ test("System State must be sized to the operator column", async () => {
   assert.ok(index.includes("system-state-card"), "desktop must size System State to Operator column");
 });
 
-test("every advanced-control category must be registered, including Agents and Providers & Models", async () => {
+test("every advanced-control category must be registered, including Agents and Models", async () => {
   const panelEvents = [];
   let dismissals = 0;
   function advancedCategory(id, openInitially = false) {
@@ -140,7 +141,7 @@ test("every advanced-control category must be registered, including Agents and P
   assert.deepEqual(
     coordinator.categoryIds(),
     ["providers", "settings", "memory", "actions", "extensions", "agents"],
-    "every advanced-control category must be registered, including Agents and Providers & Models",
+    "every advanced-control category must be registered, including Agents and Models",
   );
   assert.equal(coordinator.activeCategoryId(), "settings", "the rail must report which category is showing");
 

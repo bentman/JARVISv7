@@ -461,7 +461,7 @@ def test_voice_transient_state_marker_accepts_only_realtime_snapshot_phases(tmp_
 
 def test_select_personality_updates_engine_without_resetting_session_or_wake(tmp_path: Path) -> None:
     service = _service(tmp_path)
-    service.configure_wake_status(provider="openwakeword", available=True, reason="wake ready")
+    service.configure_wake_status(provider="onnx-wakeword", available=True, reason="wake ready")
     before = service.status()
     selected = _personality("warm", "Avery")
 
@@ -479,8 +479,8 @@ def test_select_personality_updates_engine_without_resetting_session_or_wake(tmp
 
 def test_wake_status_defaults_to_configured_readiness(tmp_path: Path) -> None:
     service = _service(tmp_path)
-    status = service.configure_wake_status(provider="openwakeword", available=True, reason="wake ready")
-    assert status.provider == "openwakeword"
+    status = service.configure_wake_status(provider="onnx-wakeword", available=True, reason="wake ready")
+    assert status.provider == "onnx-wakeword"
     assert status.available is True
     assert status.reason == "wake ready"
     assert status.active is False
@@ -493,7 +493,7 @@ def test_wake_status_defaults_to_configured_readiness(tmp_path: Path) -> None:
 
 def test_process_wake_chunks_records_positive_detection(tmp_path: Path) -> None:
     service = _service(tmp_path)
-    service.configure_wake_status(provider="openwakeword", available=True, reason="wake ready")
+    service.configure_wake_status(provider="onnx-wakeword", available=True, reason="wake ready")
     runtime = _FakeWakeRuntime(detections=[False, True])
     status = service.process_wake_chunks(runtime, [np.zeros(4), np.ones(4)])
     assert status.available is True
@@ -506,7 +506,7 @@ def test_process_wake_chunks_records_positive_detection(tmp_path: Path) -> None:
 
 def test_process_wake_chunks_records_no_detection_without_error(tmp_path: Path) -> None:
     service = _service(tmp_path)
-    service.configure_wake_status(provider="openwakeword", available=True, reason="wake ready")
+    service.configure_wake_status(provider="onnx-wakeword", available=True, reason="wake ready")
     status = service.process_wake_chunks(_FakeWakeRuntime(detections=[False]), [np.zeros(4)])
     assert status.available is True
     assert status.last_detected is None
@@ -519,7 +519,7 @@ def test_process_wake_chunks_records_no_detection_without_error(tmp_path: Path) 
 
 def test_wake_unavailable_degrades_to_ptt_only_without_error(tmp_path: Path) -> None:
     service = _service(tmp_path)
-    service.configure_wake_status(provider="openwakeword", available=False, reason="wake unavailable")
+    service.configure_wake_status(provider="onnx-wakeword", available=False, reason="wake unavailable")
     status = service.process_wake_chunks(_FakeWakeRuntime(available=False), [np.zeros(4)])
     assert status.available is False
     assert status.monitoring is False
@@ -532,7 +532,7 @@ def test_wake_unavailable_degrades_to_ptt_only_without_error(tmp_path: Path) -> 
 
 def test_wake_detection_error_records_last_error(tmp_path: Path) -> None:
     service = _service(tmp_path)
-    service.configure_wake_status(provider="openwakeword", available=True, reason="wake ready")
+    service.configure_wake_status(provider="onnx-wakeword", available=True, reason="wake ready")
     status = service.process_wake_chunks(_FakeWakeRuntime(error=RuntimeError("mic failed")), [np.zeros(4)])
     assert status.available is False
     assert status.monitoring is False
@@ -547,7 +547,7 @@ def test_wake_detection_error_records_last_error(tmp_path: Path) -> None:
 
 def test_start_and_stop_wake_monitor_updates_status_without_readiness_change(tmp_path: Path) -> None:
     service = _service(tmp_path)
-    started = service.start_wake_monitor(provider="openwakeword", available=True, reason="wake ready")
+    started = service.start_wake_monitor(provider="onnx-wakeword", available=True, reason="wake ready")
 
     assert started.available is True
     assert started.active is True

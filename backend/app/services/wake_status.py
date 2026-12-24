@@ -7,6 +7,8 @@ from typing import Protocol
 
 import numpy as np
 
+WAKE_PROVIDER = "onnx-wakeword"
+
 
 @dataclass(frozen=True, slots=True)
 class WakeMonitorStatus:

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { strict as assert } from "node:assert";
-import { createExtensionsPanel, createExtensionsPanelController, extensionActivityState, extensionStateEnabled, formatExtensionOrigin, formatPromptMessages, formatResourceContents, formatRunStarted, operationDisplayName, operationKind, operationShortLabel, operationSubmitLabel, parseAllowlist, parseCommandLines, requestedCapabilities, extensionLocalIdValid, extensionRunTitle, formatToolResult } from "../src/components/extensions-panel.js";
+import { createExtensionsPanel, createExtensionsPanelController, extensionActivityState, extensionShown, extensionStateEnabled, formatExtensionOrigin, formatPromptMessages, formatResourceContents, formatRunStarted, operationDisplayName, operationKind, operationShortLabel, operationSubmitLabel, parseAllowlist, parseCommandLines, requestedCapabilities, extensionLocalIdValid, extensionRunTitle, formatToolResult } from "../src/components/extensions-panel.js";
 import { main, apiClient, memoryPanel, actionsPanel, extensionsPanel, agentsPanel, backend, createElement, deferred, findElement, findElements } from "./support.mjs";
 
 // Returns the control inside the labeled field whose visible label is `text`.
@@ -683,20 +683,28 @@ test("extension activity state must follow backend readiness", async () => {
   }
 });
 
-test("extension origin must show family, trust, and version", async () => {
+test("extension origin must say what it is and who added it", async () => {
   assert.equal(
     formatExtensionOrigin({ family: "skill", trust: "external", version: "2" }),
-    "Skill · External · v2",
+    "Skill, external",
   );
+  assert.equal(formatExtensionOrigin({ family: "mcp", trust: "operator" }), "MCP connection, added by you");
 });
 
-test("extensions must render list and detail in separate columns", async () => {
+test("the extension list must open on add-ons and still reach every registered family", async () => {
+  const extensions = ["mcp", "skill", "capability", "setting"].map((family) => ({ family }));
+  const shown = (filter) => extensions.filter((extension) => extensionShown(extension, filter)).map((extension) => extension.family);
+  assert.deepEqual(shown(""), ["mcp", "skill"], "parts managed elsewhere must not bury what the operator added");
+  assert.deepEqual(shown("*"), ["mcp", "skill", "capability", "setting"]);
+  assert.deepEqual(shown("setting"), ["setting"]);
+});
+
+test("requested capabilities must be read from metadata, and no panel may add its own Close", async () => {
   assert.deepEqual(
     requestedCapabilities({ metadata_claims: { requested_capabilities: { ids: ["search-public-web"], trusted: false } } }),
     ["search-public-web"],
   );
   assert.deepEqual(requestedCapabilities({ metadata_claims: {} }), []);
-  assert.ok(extensionsPanel.includes("extensions-panel-layout"), "extensions must render list and detail in separate columns");
   assert.ok(!memoryPanel.includes('textContent = "Close"'), "advanced Memory must rely on the dialog Close button");
   assert.ok(!actionsPanel.includes('textContent = "Close"'), "advanced Actions must rely on the dialog Close button");
   assert.ok(!extensionsPanel.includes('textContent = "Close"'), "advanced Extensions must rely on the dialog Close button");

@@ -554,7 +554,7 @@ def test_readiness_returns_family_readiness() -> None:
     assert payload["families"]["stt"]["runtime"] == "fake-stt"
     assert payload["families"]["tts"]["runtime"] == "fake-tts"
     assert payload["families"]["llm"]["runtime"] == "fake-llm"
-    assert payload["families"]["wake"]["runtime"] == "openwakeword"
+    assert payload["families"]["wake"]["runtime"] == "onnx-wakeword"
     assert payload["families"]["wake"]["ready"] is True
 
 
@@ -1086,7 +1086,7 @@ def test_wake_status_uses_readiness_without_starting_monitor() -> None:
     response = _client().get("/status/wake")
     assert response.status_code == 200
     assert response.json() == {
-        "provider": "openwakeword",
+        "provider": "onnx-wakeword",
         "available": True,
         "reason": "wake ready",
         "active": False,
@@ -1187,7 +1187,7 @@ def test_wake_status_reflects_deterministic_detection_state() -> None:
             return True
 
     client.app.state.jarvis_state.session_service.configure_wake_status(  # type: ignore[attr-defined]
-        provider="openwakeword",
+        provider="onnx-wakeword",
         available=True,
         reason="wake ready",
     )
@@ -1195,7 +1195,7 @@ def test_wake_status_reflects_deterministic_detection_state() -> None:
     response = client.get("/status/wake")
     assert response.status_code == 200
     payload = response.json()
-    assert payload["provider"] == "openwakeword"
+    assert payload["provider"] == "onnx-wakeword"
     assert payload["available"] is True
 
 
@@ -1525,7 +1525,7 @@ def test_wake_status_reflects_error_state() -> None:
             raise RuntimeError("wake failed")
 
     client.app.state.jarvis_state.session_service.configure_wake_status(  # type: ignore[attr-defined]
-        provider="openwakeword",
+        provider="onnx-wakeword",
         available=True,
         reason="wake ready",
     )

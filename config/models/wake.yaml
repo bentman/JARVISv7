@@ -3,7 +3,7 @@ default_model: openwakeword-hey-jarvis
 models:
   openwakeword-hey-jarvis:
     family: wake
-    runtime: openwakeword
+    runtime: onnx_wakeword
     provider: openwakeword
     model: hey_jarvis_v0.1
     threshold: 0.5

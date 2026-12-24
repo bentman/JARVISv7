@@ -1,8 +1,8 @@
 import { createRenderStateKeeper } from "./render-state.js";
 import { confirmDestructive } from "./ui/confirm.js";
-import { button, buttonRow, field, option } from "./ui/dom.js";
+import { button, buttonRow, field, listRow, option, statusBadge } from "./ui/dom.js";
 import { errorMessage, humanize, statusText } from "./ui/format.js";
-import { renderPanelHeader } from "./ui/panel.js";
+import { disclosure, renderPanelHeader, section as panelSection, splitView } from "./ui/panel.js";
 
 export const PROVIDER_TYPES = {
   unsloth: {
@@ -123,16 +123,19 @@ function setStatus(node, text, kind = "notice") {
 
 function profileActiveStatus(profile, selection) {
   if (!profile) return null;
-  if (profile.profile_id === selection?.primary_profile_id) return "Primary provider";
-  if (profile.profile_id === selection?.local_fallback_profile_id) return "Local fallback";
-  if (profile.profile_id === selection?.cloud_profile_id) return "Cloud provider";
+  if (profile.profile_id === selection?.primary_profile_id) return "Answers first";
+  if (profile.profile_id === selection?.local_fallback_profile_id) return "Fallback";
+  if (profile.profile_id === selection?.cloud_profile_id) return "Cloud";
   return null;
 }
 
 function profileOption(profile, selectedId) {
-  const typeKey = profileToProviderType(profile);
-  const typeLabel = PROVIDER_TYPES[typeKey]?.label || humanize(profile.kind, KIND_LABELS);
-  return option(profile.profile_id, `${profile.name} · ${typeLabel}`, profile.profile_id === selectedId);
+  return option(profile.profile_id, profile.name, profile.profile_id === selectedId);
+}
+
+function profileMeta(profile) {
+  const typeLabel = PROVIDER_TYPES[profileToProviderType(profile)]?.label || humanize(profile.kind, KIND_LABELS);
+  return [profile.builtin ? "Built in" : typeLabel, profile.model].filter(Boolean).join(", ");
 }
 
 function fillProfileSelect(select, profiles, selectedId, emptyLabel = null) {
@@ -193,7 +196,7 @@ export function defaultEditingProfile(profiles, selection, preferredProfileId = 
 
 export function builtinProfileNotice(profile) {
   return profile?.builtin
-    ? "This built-in profile is managed by the backend and cannot be edited. Use 'New profile' or 'Duplicate' to create an editable one."
+    ? "JARVIS manages this profile, so it cannot be edited. Duplicate it to make a version you can change."
     : "";
 }
 
@@ -232,7 +235,7 @@ function setProfileFields(profile, controls, selection = null) {
   controls.context.value = String(profile?.context_window || typePreset.context_window);
   controls.timeout.value = String(profile?.timeout_seconds || typePreset.timeout_seconds);
   controls.credential.value = "";
-  controls.credential.placeholder = profile?.has_secret ? "Stored; enter replacement" : "Optional bearer or API key";
+  controls.credential.placeholder = profile?.has_secret ? "Stored. Enter a new one to replace it." : "Only if the server needs one";
   controls.removeCredential.checked = false;
   controls.removeCredential.disabled = !editable || !profile?.has_secret;
 
@@ -249,20 +252,7 @@ function setProfileFields(profile, controls, selection = null) {
   }
 
   const activeRole = profileActiveStatus(profile, selection);
-  if (controls.activeBadge) {
-    if (activeRole) {
-      controls.activeBadge.textContent = `Active: ${activeRole}`;
-      controls.activeBadge.className = "profile-status-badge active-role-badge";
-      controls.activeBadge.hidden = false;
-    } else if (profile?.builtin) {
-      controls.activeBadge.textContent = "Built-in";
-      controls.activeBadge.className = "profile-status-badge builtin-badge";
-      controls.activeBadge.hidden = false;
-    } else {
-      controls.activeBadge.textContent = "";
-      controls.activeBadge.hidden = true;
-    }
-  }
+  controls.heading.textContent = profile?.name || "New profile";
 
   if (controls.notice) {
     controls.notice.textContent = builtinProfileNotice(profile);
@@ -275,7 +265,7 @@ function setProfileFields(profile, controls, selection = null) {
   const isProtectedActive = Boolean(activeRole);
   controls.delete.disabled = !profile || profile.builtin || isProtectedActive;
   if (isProtectedActive) {
-    controls.delete.title = `Cannot delete: currently active as ${activeRole}. Change provider selection first.`;
+    controls.delete.title = "This profile is in use. Choose another one in the order above before deleting it.";
   } else if (profile?.builtin) {
     controls.delete.title = "Built-in profiles cannot be deleted.";
   } else {
@@ -292,30 +282,17 @@ export function createLlmProviderSettings(payload, handlers, callbacks = {}) {
   const section = document.createElement("section");
   section.className = "model-provider-settings";
 
-  const heading = element("h3", "Model providers");
-  const summary = element(
-    "p",
-    "Model providers · Configure active routing, fallback, and cloud escalation across profiles.",
-    "panel-help",
-  );
   const status = element("p");
   status.setAttribute("aria-live", "polite");
+  const locked = providerRestartDisabled(callbacks.restartScopes);
 
-  const selectionGroup = document.createElement("div");
-  selectionGroup.className = "model-provider-selection-column";
-  const selectionHeading = element("h4", "Provider Routing & Escalation");
-  const selectionSubtext = element(
-    "p",
-    "Assign the active primary model provider, optional local fallback, and authorized cloud escalation target.",
-    "panel-help",
-  );
-
+  const route = panelSection("Order of use");
   const primary = document.createElement("select");
   const fallback = document.createElement("select");
   const escalation = document.createElement("input");
   const cloud = document.createElement("select");
   const warning = element("p", "", "panel-help");
-  const saveSelection = button("Save routing selection", { variant: "primary", focusKey: "provider:save-selection" });
+  const saveSelection = button("Save order", { variant: "primary", focusKey: "provider:save-selection" });
 
   escalation.type = "checkbox";
   escalation.checked = Boolean(selection.cloud_escalation_enabled);
@@ -324,17 +301,17 @@ export function createLlmProviderSettings(payload, handlers, callbacks = {}) {
   escalation.dataset.draftKey = "provider-selection:escalation";
   cloud.dataset.draftKey = "provider-selection:cloud";
   fillProfileSelect(primary, profiles, selection.primary_profile_id);
-  fillProfileSelect(fallback, localProfiles(profiles), selection.local_fallback_profile_id, "No local fallback");
+  fillProfileSelect(fallback, localProfiles(profiles), selection.local_fallback_profile_id, "Nothing else");
   fillProfileSelect(cloud, cloudProfiles(profiles), selection.cloud_profile_id, "No cloud profile");
   cloud.disabled = !escalation.checked;
 
   const renderWarning = () => {
     const profile = selectedProfile(profiles, primary.value);
     warning.textContent = profile?.cloud_eligible
-      ? "Remote provider selected as primary. Normal turns may send bounded conversation and memory context to it."
+      ? "Your first model is in the cloud, so parts of each conversation and your memories may be sent to it."
       : escalation.checked
-        ? "Eligible local failures and explicit cloud requests may use the selected cloud profile."
-        : "Cloud escalation is disabled.";
+        ? "The cloud model can be used when you ask for it or when a local model fails."
+        : "No cloud model is used.";
   };
   primary.addEventListener("change", renderWarning);
   escalation.addEventListener("change", () => {
@@ -345,48 +322,46 @@ export function createLlmProviderSettings(payload, handlers, callbacks = {}) {
 
   const escalationLabel = document.createElement("label");
   escalationLabel.className = "panel-choice";
-  escalationLabel.append(escalation, element("span", "Allow cloud escalation"));
+  escalationLabel.append(escalation, element("span", "Allow cloud use"));
+  const cloudControls = document.createElement("div");
+  cloud.setAttribute("aria-label", "Cloud model");
+  cloudControls.append(escalationLabel, cloud);
 
-  selectionGroup.append(
-    selectionHeading,
-    selectionSubtext,
-    field("Primary provider", primary),
-    field("Local fallback", fallback),
-    escalationLabel,
-    field("Cloud provider", cloud),
-    warning,
-    buttonRow(saveSelection),
-  );
+  const steps = document.createElement("ol");
+  steps.className = "model-route";
+  for (const [className, control] of [
+    ["model-route-step", field("Answers first", primary)],
+    ["model-route-step", field("If that fails", fallback)],
+    ["model-route-step model-route-cloud", cloudControls],
+  ]) {
+    const step = document.createElement("li");
+    step.className = className;
+    step.appendChild(control);
+    steps.appendChild(step);
+  }
+  const routeFooter = document.createElement("div");
+  routeFooter.className = "model-route-footer";
+  routeFooter.append(warning, saveSelection);
+  route.append(steps, routeFooter, status);
+  if (locked) route.appendChild(element("p", "Restart the backend to make more changes here.", "panel-help"));
 
   saveSelection.addEventListener("click", async () => {
-    setStatus(status, "Saving provider selection…");
+    setStatus(status, "Saving the order…");
     try {
       await handlers.updateLlmSelection(
         providerSelectionPayload(primary.value, fallback.value, escalation.checked, cloud.value),
       );
-      setStatus(status, "Provider selection saved. It applies after a backend restart.");
+      setStatus(status, "Order saved. It applies after a restart.");
       callbacks.onRestartRequired?.();
     } catch (error) {
-      setStatus(status, `Provider selection failed: ${errorMessage(error)}`, "error");
+      setStatus(status, `The order could not be saved: ${errorMessage(error)}`, "error");
     }
   });
 
-  const profileGroup = document.createElement("div");
-  profileGroup.className = "model-provider-profile-column";
-  const profileHeading = element("h4", "Provider Profiles");
-  const profileSubtext = element(
-    "p",
-    "Configure local model servers (Unsloth, llama.cpp, Ollama, vLLM) and cloud API endpoints.",
-    "panel-help",
-  );
-  const profileSelect = document.createElement("select");
   const newProfile = button("New profile", { focusKey: "provider:new" });
   const duplicate = button("Duplicate", { focusKey: "provider:duplicate" });
-  duplicate.title = "Clone currently selected profile into an editable new profile";
-
-  const activeBadge = document.createElement("span");
-  activeBadge.className = "profile-status-badge";
-  activeBadge.hidden = true;
+  duplicate.title = "Copy this profile into a new one you can change";
+  const heading = element("h3");
 
   const name = document.createElement("input");
   const typeSelect = document.createElement("select");
@@ -411,11 +386,11 @@ export function createLlmProviderSettings(payload, handlers, callbacks = {}) {
   const save = button("Save profile", { variant: "primary", focusKey: "provider:save" });
   const test = button("Test connection", { focusKey: "provider:test" });
   const remove = button("Delete profile", { variant: "danger", focusKey: "provider:delete" });
-  const rotate = button("Rotate credential-store key", { variant: "danger", focusKey: "provider:rotate" });
+  const rotate = button("Rotate encryption key", { focusKey: "provider:rotate" });
   const profileStatus = element("p");
   profileStatus.setAttribute("aria-live", "polite");
   const profileNotice = element("p");
-  profileNotice.className = "model-provider-notice";
+  profileNotice.className = "panel-help";
 
   const controls = {
     name,
@@ -431,12 +406,23 @@ export function createLlmProviderSettings(payload, handlers, callbacks = {}) {
     test,
     delete: remove,
     notice: profileNotice,
-    activeBadge,
+    heading,
   };
 
   let editingProfile = defaultEditingProfile(profiles, selection, callbacks.preferredProfileId);
-  fillProfileSelect(profileSelect, profiles, editingProfile?.profile_id);
-  profileSelect.value = editingProfile?.profile_id || "";
+  const rows = new Map(profiles.map((profile) => {
+    const role = profileActiveStatus(profile, selection);
+    return [profile.profile_id, listRow(profile.name, {
+      meta: profileMeta(profile),
+      badge: role ? statusBadge(role, "ready") : null,
+      focusKey: `provider:row:${profile.profile_id}`,
+      onClick: () => showProfile(profile),
+    })];
+  }));
+  const markEditing = () => {
+    for (const [profileId, row] of rows) row.setAttribute("aria-pressed", String(profileId === editingProfile?.profile_id));
+  };
+  markEditing();
 
   modelList.id = "llm-provider-models";
   model.setAttribute("list", modelList.id);
@@ -504,26 +490,27 @@ export function createLlmProviderSettings(payload, handlers, callbacks = {}) {
     pendingProfileFeedback = null;
   }
 
-  profileSelect.addEventListener("change", () => {
-    editingProfile = selectedProfile(profiles, profileSelect.value);
-    callbacks.onEditingProfile?.(editingProfile?.profile_id || null);
+  function showProfile(profile) {
+    editingProfile = profile;
+    callbacks.onEditingProfile?.(profile.profile_id);
+    markEditing();
     keyFields();
     setProfileFields(editingProfile, controls, selection);
     modelSelect.replaceChildren();
     modelSelect.classList.add("hidden");
     profileStatus.textContent = "";
-  });
+  }
 
   newProfile.addEventListener("click", () => {
     editingProfile = null;
     callbacks.onEditingProfile?.(null);
-    profileSelect.value = "";
+    markEditing();
     keyFields();
     setProfileFields(null, controls, selection);
 
     modelSelect.replaceChildren();
     modelSelect.classList.add("hidden");
-    setStatus(profileStatus, 'New profile draft. Edit settings and click "Create profile".');
+    setStatus(profileStatus, "Choose a type, check the details, then create the profile.");
     typeSelect.focus();
   });
 
@@ -532,7 +519,7 @@ export function createLlmProviderSettings(payload, handlers, callbacks = {}) {
     if (!sourceProfile) return;
     editingProfile = null;
     callbacks.onEditingProfile?.(null);
-    profileSelect.value = "";
+    markEditing();
     keyFields();
 
     setProfileFields(null, controls, selection);
@@ -547,7 +534,7 @@ export function createLlmProviderSettings(payload, handlers, callbacks = {}) {
 
     modelSelect.replaceChildren();
     modelSelect.classList.add("hidden");
-    setStatus(profileStatus, `Cloned from "${sourceProfile.name}". Adjust parameters and click "Create profile".`);
+    setStatus(profileStatus, `Copied from "${sourceProfile.name}". Change what you need, then create the profile.`);
     controls.name.focus();
   });
 
@@ -583,15 +570,15 @@ export function createLlmProviderSettings(payload, handlers, callbacks = {}) {
 
       pendingProfileFeedback = {
         text: isNew
-          ? `Profile "${profileName}" created successfully.`
-          : `Profile "${profileName}" saved successfully.${wasSelected ? " Restart backend to apply to active turns." : ""}`,
+          ? `Profile "${profileName}" created.`
+          : `Profile "${profileName}" saved.${wasSelected ? " It applies after a restart." : ""}`,
         kind: "notice",
       };
 
       if (wasSelected) callbacks.onRestartRequired?.();
       await callbacks.reload?.({ selectProfileId: saved?.profile_id || editingProfile?.profile_id || null });
     } catch (error) {
-      setStatus(profileStatus, `Profile save failed: ${errorMessage(error)}`, "error");
+      setStatus(profileStatus, `The profile could not be saved: ${errorMessage(error)}`, "error");
     }
   });
 
@@ -627,16 +614,16 @@ export function createLlmProviderSettings(payload, handlers, callbacks = {}) {
       };
       await callbacks.reload?.({ selectProfileId: null });
     } catch (error) {
-      setStatus(profileStatus, `Profile delete failed: ${errorMessage(error)}`, "error");
+      setStatus(profileStatus, `The profile could not be deleted: ${errorMessage(error)}`, "error");
     }
   });
 
   rotate.addEventListener("click", async () => {
-    if (!(await confirm("Rotate the credential-store key? Stored credentials are re-encrypted with a new key."))) return;
-    setStatus(profileStatus, "Rotating credential-store key…");
+    if (!(await confirm("Rotate the encryption key? Your stored keys are encrypted again with a new one."))) return;
+    setStatus(profileStatus, "Rotating the encryption key…");
     try {
       await handlers.rotateSecretStoreKey();
-      setStatus(profileStatus, "Credential-store key rotated.");
+      setStatus(profileStatus, "Encryption key rotated.");
     } catch (error) {
       setStatus(profileStatus, `Key rotation failed: ${errorMessage(error)}`, "error");
     }
@@ -647,39 +634,40 @@ export function createLlmProviderSettings(payload, handlers, callbacks = {}) {
   removeCredentialLabel.append(removeCredential, element("span", "Remove stored credential"));
   const modelWrapper = document.createElement("div");
   modelWrapper.append(modelSelect, model);
-  const modelField = field("Model ID", modelWrapper);
 
-  const profileToolbar = document.createElement("div");
-  profileToolbar.className = "model-provider-toolbar";
-  profileToolbar.append(newProfile, duplicate);
-
-  profileGroup.append(
-    profileHeading,
-    profileSubtext,
-    field("Profile", profileSelect),
-    profileToolbar,
-    activeBadge,
+  const form = document.createElement("div");
+  form.className = "panel-columns";
+  form.append(
     field("Provider type", typeSelect),
     field("Display name", name),
     field("Endpoint", endpoint),
-    modelField,
-    modelList,
-    field("Context window", context),
-    field("Timeout seconds", timeout),
-    field("Credential", credential),
-    removeCredentialLabel,
-    buttonRow(save, test, remove),
-    profileNotice,
-    profileStatus,
+    field("Model ID", modelWrapper),
+    field("API key", credential),
+  );
+  const more = disclosure("More options", "provider:more");
+  const moreFields = document.createElement("div");
+  moreFields.className = "panel-columns";
+  moreFields.append(field("Context window (tokens)", context), field("Time limit (seconds)", timeout), removeCredentialLabel);
+  more.appendChild(moreFields);
+
+  const listHead = document.createElement("div");
+  listHead.className = "panel-split-head";
+  listHead.append(element("h3", "Profiles"), newProfile);
+  const list = document.createElement("div");
+  list.className = "panel-list";
+  list.append(...rows.values());
+  const storedKeys = disclosure("Stored API keys", "provider:keys");
+  storedKeys.append(
+    element("p", "API keys are encrypted on this computer.", "panel-help"),
     buttonRow(rotate),
   );
 
-  const layout = document.createElement("div");
-  layout.className = "model-provider-layout";
-  layout.append(selectionGroup, profileGroup);
-  section.append(heading, summary, layout, status);
+  section.append(route, splitView(
+    [listHead, list, storedKeys],
+    [heading, profileNotice, form, modelList, more, profileStatus, buttonRow(save, test, duplicate, remove)],
+  ));
 
-  if (providerRestartDisabled(callbacks.restartScopes)) {
+  if (locked) {
     for (const control of [
       saveSelection, save, remove, rotate, newProfile, duplicate,
       primary, fallback, escalation, cloud,
@@ -698,27 +686,16 @@ let providerHandlers = null;
 let providerOptions = {};
 let preferredProfileId = null;
 
+function providerHeader() {
+  return renderPanelHeader("Models", { purpose: "Choose which model answers you, and what happens when it can't." });
+}
+
 function providerUnavailable(containerEl, message) {
-  containerEl.replaceChildren(renderPanelHeader("Provider Model Profiles"), element("p", message, "panel-error"));
+  containerEl.replaceChildren(providerHeader(), element("p", message, "panel-error"));
 }
 
 function renderProviderPanel(containerEl, payload) {
   const scopes = providerOptions.restartRequiredScopes?.() || [];
-  const restartState = element("p", "Saved provider changes apply after a backend restart.", "panel-notice");
-  const restartButton = button("Restart backend", { variant: "primary", focusKey: "provider:restart" });
-  restartState.hidden = scopes.length === 0;
-  restartButton.hidden = scopes.length === 0;
-  restartButton.addEventListener("click", async () => {
-    setStatus(restartState, "Restarting the backend…");
-    try {
-      await providerOptions.restartBackend?.();
-      providerOptions.clearRestartRequired?.();
-      await loadProviderSettings(containerEl);
-    } catch (error) {
-      setStatus(restartState, errorMessage(error, "Restart failed."), "error");
-    }
-  });
-
   const settings = createLlmProviderSettings(payload, providerHandlers, {
     preferredProfileId,
     restartScopes: scopes,
@@ -735,7 +712,7 @@ function renderProviderPanel(containerEl, payload) {
     },
   });
 
-  const children = [renderPanelHeader("Provider Model Profiles"), restartState, buttonRow(restartButton), settings];
+  const children = [providerHeader(), settings];
   if (providerKeeper?.container === containerEl) providerKeeper.render(...children);
   else containerEl.replaceChildren(...children);
 }
@@ -743,7 +720,7 @@ function renderProviderPanel(containerEl, payload) {
 async function loadProviderSettings(containerEl) {
   const request = ++providerGeneration;
   if (!providerHandlers?.getLlmConfig) {
-    providerUnavailable(containerEl, "Providers are unavailable.");
+    providerUnavailable(containerEl, "Models are unavailable.");
     return;
   }
   let payload;
@@ -751,7 +728,7 @@ async function loadProviderSettings(containerEl) {
     payload = await providerHandlers.getLlmConfig();
   } catch (error) {
     if (request !== providerGeneration || activeProviderContainer !== containerEl) return;
-    providerUnavailable(containerEl, "Providers are unavailable.");
+    providerUnavailable(containerEl, `Models could not be loaded: ${errorMessage(error)}`);
     return;
   }
   if (request !== providerGeneration || activeProviderContainer !== containerEl) return;
@@ -766,7 +743,9 @@ export async function openProviderSettings(containerEl, options = {}) {
     providerKeeper = Object.assign(createRenderStateKeeper(containerEl), { container: containerEl });
   }
   containerEl.hidden = false;
-  if (!containerEl.childNodes?.length) containerEl.replaceChildren(renderPanelHeader("Provider Model Profiles"), element("p", "Loading providers…", "panel-help"));
+  if (!containerEl.childNodes?.length) {
+    containerEl.replaceChildren(providerHeader(), element("p", "Loading models…", "panel-help"));
+  }
   await loadProviderSettings(containerEl);
   if (activeProviderContainer !== containerEl) return;
   providerKeeper.release();

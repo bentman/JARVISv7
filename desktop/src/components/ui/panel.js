@@ -4,17 +4,57 @@ import { createRenderStateKeeper } from "../render-state.js";
 import { appendText } from "./dom.js";
 import { TEXT } from "./vocabulary.js";
 
-export function renderPanelHeader(title) {
+export function renderPanelHeader(title, { purpose = "", action = null } = {}) {
   const header = document.createElement("div");
   header.className = "panel-header";
-  const heading = appendText(header, title, "h2");
+  const text = document.createElement("div");
+  const heading = appendText(text, title, "h2");
   heading.tabIndex = -1;
+  if (purpose) appendText(text, purpose, "p", "panel-purpose");
+  header.appendChild(text);
+  if (action) header.appendChild(action);
   return header;
+}
+
+// A panel re-render replaces its DOM, so which disclosures are open is kept here.
+const openDisclosures = new Set();
+
+// For a control that re-renders the panel as it closes its own disclosure: the browser reports the
+// toggle only after that render has already reopened it.
+export function closeDisclosure(key) {
+  openDisclosures.delete(key);
+}
+
+// A list beside the item chosen from it. Each side scrolls on its own and keeps its position.
+export function splitView(list, detail) {
+  const layout = document.createElement("div");
+  layout.className = "panel-split";
+  for (const [key, children] of [["list", list], ["detail", detail]]) {
+    const column = document.createElement("div");
+    column.className = `panel-split-${key}`;
+    column.dataset.scrollKey = key;
+    column.append(...children.filter(Boolean));
+    layout.appendChild(column);
+  }
+  return layout;
+}
+
+export function disclosure(summary, key, className = "") {
+  const node = document.createElement("details");
+  if (className) node.className = className;
+  node.open = openDisclosures.has(key);
+  node.addEventListener("toggle", () => {
+    if (node.open) openDisclosures.add(key);
+    else openDisclosures.delete(key);
+  });
+  appendText(node, summary, "summary");
+  return node;
 }
 
 // Notices and errors are separate channels announced to assistive technology.
 export function messageRegion({ notice = "", error = "" } = {}) {
   const region = document.createElement("div");
+  region.className = "panel-messages";
   region.setAttribute("aria-live", "polite");
   if (notice) appendText(region, notice, "p", "panel-notice");
   if (error) appendText(region, error, "p", "panel-error");

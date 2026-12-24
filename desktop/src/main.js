@@ -45,6 +45,9 @@ const advancedDialogEl = document.querySelector("#advanced-panel");
 const advancedRailEl = document.querySelector("#advanced-panel-rail");
 const advancedCloseEl = document.querySelector("#advanced-panel-close");
 const advancedDetailEl = document.querySelector(".advanced-panel-detail");
+const advancedRestartEl = document.querySelector("#advanced-restart");
+const advancedRestartTextEl = document.querySelector("#advanced-restart-text");
+const advancedRestartButton = document.querySelector("#advanced-restart-now");
 const readinessEl = document.querySelector("#readiness-panel");
 const degradedEl = document.querySelector("#degraded-conditions");
 const serviceStatusEl = document.querySelector("#service-status");
@@ -88,10 +91,10 @@ const memoryPanel = createMemoryPanel(
     updateMemoryPolicy: (...args) => api.updateMemoryPolicy(...args),
     listMemories: (...args) => api.listMemories(...args),
     getMemoryDetail: (...args) => api.getMemoryDetail(...args),
-    confirmMemory: (...args) => api.confirmMemory(...args),
-    correctMemory: (...args) => api.correctMemory(...args),
-    disputeMemory: (...args) => api.disputeMemory(...args),
-    forgetMemory: (...args) => api.forgetMemory(...args),
+    confirmMemory: thenRecount((...args) => api.confirmMemory(...args)),
+    correctMemory: thenRecount((...args) => api.correctMemory(...args)),
+    disputeMemory: thenRecount((...args) => api.disputeMemory(...args)),
+    forgetMemory: thenRecount((...args) => api.forgetMemory(...args)),
     getMemoryCurationStatus: (...args) => api.getMemoryCurationStatus(...args),
   },
   { onClose: () => advancedPanel.requestClose() },
@@ -104,9 +107,9 @@ const actionsPanel = createActionsPanel(
     getPendingActions: (...args) => api.getPendingActions(...args),
     getActionAudit: (...args) => api.getActionAudit(...args),
     getActionStatus: (...args) => api.getActionStatus(...args),
-    proposeAction: (...args) => api.proposeAction(...args),
-    decideAction: (...args) => api.decideAction(...args),
-    cancelAction: (...args) => api.cancelAction(...args),
+    proposeAction: thenRecount((...args) => api.proposeAction(...args)),
+    decideAction: thenRecount((...args) => api.decideAction(...args)),
+    cancelAction: thenRecount((...args) => api.cancelAction(...args)),
   },
   { onClose: () => advancedPanel.requestClose() },
 );
@@ -186,10 +189,11 @@ const advancedPanel = createAdvancedPanelCoordinator({
             updateLlmSelection: api.updateLlmSelection,
             rotateSecretStoreKey: api.rotateSecretStoreKey,
           },
-          restartBackend: restartBackendForSettings,
           restartRequiredScopes,
-          markRestartRequired,
-          clearRestartRequired,
+          markRestartRequired: (scope) => {
+            markRestartRequired(scope);
+            updateSettingsRestartRequired(true);
+          },
           onClose: () => advancedPanel.requestClose(),
         }),
       close: () => closeProviderSettings(),
@@ -201,7 +205,6 @@ const advancedPanel = createAdvancedPanelCoordinator({
         openSettings(settingsPanelEl, {
           getOperatorConfig: api.getOperatorConfig,
           writeOperatorConfig: api.writeOperatorConfig,
-          restartBackend: restartBackendForSettings,
           onRestartRequiredChange: updateSettingsRestartRequired,
         }),
       close: () => closeSettings(),
@@ -232,23 +235,44 @@ function closeAdvancedDialog() {
 function renderAdvancedRail() {
   const active = advancedPanel.activeCategoryId();
   for (const button of advancedRailEl.querySelectorAll("button[data-category]")) {
-    button.setAttribute("aria-selected", button.dataset.category === active ? "true" : "false");
     const category = button.dataset.category;
-    if (category === "settings") {
-      let badge = button.querySelector(".rail-badge");
-      const needsRestart = restartRequiredScopes().length > 0;
-      if (needsRestart) {
-        if (!badge) {
-          badge = document.createElement("span");
-          badge.className = "rail-badge badge-warning";
-          button.appendChild(badge);
-        }
-        badge.textContent = "Restart";
-      } else if (badge) {
-        badge.remove();
-      }
-    }
+    button.setAttribute("aria-selected", category === active ? "true" : "false");
+    button.querySelector(".rail-badge")?.remove();
+    const count = advancedCounts[category];
+    if (!count) continue;
+    const badge = document.createElement("span");
+    badge.className = "rail-badge";
+    badge.textContent = count.text;
+    badge.title = count.title;
+    button.querySelector(".rail-name").appendChild(badge);
   }
+}
+
+// Counts of what is waiting on the operator, so it is visible from every section.
+let advancedCounts = {};
+
+async function refreshAdvancedCounts() {
+  if (!advancedDialogEl.open) return;
+  const [pending, review] = await Promise.all([
+    api.getPendingActions().then((payload) => payload?.pending?.length || 0).catch(() => 0),
+    api.listMemories({ lifecycleState: "pending_review" }).catch(() => null),
+  ]);
+  const reviews = review?.records?.length || 0;
+  advancedCounts = {
+    actions: pending ? { text: String(pending), title: `${pending} waiting for your approval` } : null,
+    memory: reviews ? { text: `${reviews}${review.results_truncated ? "+" : ""}`, title: "Memories waiting for your review" } : null,
+  };
+  renderAdvancedRail();
+}
+
+function thenRecount(run) {
+  return async (...args) => {
+    try {
+      return await run(...args);
+    } finally {
+      refreshAdvancedCounts();
+    }
+  };
 }
 
 async function openAdvancedCategory(categoryId) {
@@ -259,6 +283,7 @@ async function openAdvancedCategory(categoryId) {
     if (advancedDetailEl) advancedDetailEl.scrollTop = advancedScrollPositions.get(opened) || 0;
   }
   renderAdvancedRail();
+  refreshAdvancedCounts();
   return opened;
 }
 
@@ -716,11 +741,19 @@ async function restartBackendForSettings() {
 }
 
 function updateSettingsRestartRequired(required) {
+  // One notice covers every category: the dialog's bar while it is open, the sidebar badge while
+  // it is dismissed.
+  advancedRestartEl.hidden = !required;
+  advancedRestartTextEl.textContent = required ? "Your changes are saved. Restart the backend to start using them." : "";
   if (!settingsRestartRequiredEl) return;
-  // The badge stands in for the advanced-control surface while it is dismissed; with the surface
-  // open the mounted category shows its own restart state.
   settingsRestartRequiredEl.hidden = !(required && !advancedDialogEl.open);
   settingsRestartRequiredEl.textContent = required ? "Restart required" : "";
+}
+
+async function applySavedChanges() {
+  await restartBackendForSettings();
+  clearRestartRequired();
+  updateSettingsRestartRequired(false);
 }
 
 async function invokeResidentPtt() {
@@ -880,6 +913,22 @@ advancedTriggerEl.addEventListener("click", () => {
   openAdvancedCategory(lastAdvancedCategoryId).catch((error) => showError(String(error)));
 });
 
+advancedRestartButton.addEventListener("click", async () => {
+  advancedRestartButton.disabled = true;
+  advancedRestartTextEl.textContent = "Restarting the backend…";
+  try {
+    await applySavedChanges();
+    // Remounting reloads the open category from the restarted backend and keeps its drafts.
+    const active = advancedPanel.activeCategoryId();
+    advancedPanel.closeActive();
+    if (active) await openAdvancedCategory(active);
+  } catch (error) {
+    advancedRestartTextEl.textContent = `The restart failed: ${errorMessage(error)}`;
+  } finally {
+    advancedRestartButton.disabled = false;
+  }
+});
+
 advancedCloseEl.addEventListener("click", () => closeAdvancedDialog());
 // Escape closes a modal dialog natively; its cancel event is the last moment its content is laid out.
 advancedDialogEl.addEventListener("cancel", () => rememberAdvancedScroll());
@@ -940,7 +989,7 @@ if (settingsRestartRequiredEl) {
   settingsRestartRequiredEl.setAttribute("tabindex", "0");
   settingsRestartRequiredEl.title = "Click to restart backend now";
   const triggerRestart = () => {
-    restartBackendForSettings().catch((error) => showError(errorMessage(error)));
+    applySavedChanges().catch((error) => showError(errorMessage(error)));
   };
   settingsRestartRequiredEl.addEventListener("click", triggerRestart);
   settingsRestartRequiredEl.addEventListener("keydown", (event) => {

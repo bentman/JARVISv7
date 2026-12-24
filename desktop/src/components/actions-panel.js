@@ -1,7 +1,7 @@
 import { confirmDestructive } from "./ui/confirm.js";
-import { appendText, button, buttonRow, details, facts, field, option } from "./ui/dom.js";
+import { appendText, button, buttonRow, details, facts, field, listRow, option, statusBadge } from "./ui/dom.js";
 import { errorMessage, formatTime, humanize, isConflict, statusText } from "./ui/format.js";
-import { createPanelLifecycle, messageRegion, renderPanelHeader, section, sectionState } from "./ui/panel.js";
+import { createPanelLifecycle, disclosure, messageRegion, renderPanelHeader, section, sectionState, splitView } from "./ui/panel.js";
 import { VERB } from "./ui/vocabulary.js";
 
 const AUDIT_LIMITS = [10, 20, 50, 100];
@@ -558,41 +558,43 @@ function renderProposeForm(state, capability) {
   return form;
 }
 
-// A panel re-render replaces its DOM, so the disclosure's open state is kept here.
-let runManuallyOpen = false;
-
 function renderCapabilities(state) {
-  const outer = section("");
-  const node = details([], null, "Advanced: run a registered action");
-  node.open = runManuallyOpen;
-  node.addEventListener("toggle", () => {
-    runManuallyOpen = node.open;
-  });
-  outer.appendChild(node);
-  appendText(node, "Registered actions that can be run directly, for audit and as a fallback when no dedicated control exists.", "p", "panel-help");
-  if (sectionState(node, { loading: state.capabilitiesLoading, error: state.capabilitiesError, thing: "actions" })) return outer;
+  const node = disclosure("Run an action yourself", "actions:run");
+  appendText(node, "Most actions run from their own section or from the conversation. Use this when there is no other way to run one.", "p", "panel-help");
+  if (sectionState(node, { loading: state.capabilitiesLoading, error: state.capabilitiesError, thing: "actions" })) return node;
   const problems = state.capabilities?.problems || [];
   if (problems.length) {
     appendText(node, "Could not load", "h4");
     for (const problem of problems) {
       const row = document.createElement("div");
-      row.className = "actions-pending";
+      row.className = "panel-inset";
       appendText(row, `${capabilityTitle(problem.capability_id)}: ${problem.reason}`, "p", "panel-error");
       row.appendChild(details([["Capability", problem.capability_id]]));
       node.appendChild(row);
     }
   }
   const capabilities = state.capabilities?.capabilities || [];
-  if (sectionState(node, { empty: !capabilities.length, thing: "actions" })) return outer;
+  if (sectionState(node, { empty: !capabilities.length, thing: "actions" })) return node;
+  const runnable = capabilities.filter((capability) => proposeEnabled(capability, false));
+  const others = capabilities.filter((capability) => !runnable.includes(capability));
+  node.appendChild(renderCapabilityList(state, runnable));
+  if (others.length) {
+    const rest = disclosure(`Actions you can't run from here (${others.length})`, "actions:elsewhere");
+    rest.appendChild(renderCapabilityList(state, others));
+    node.appendChild(rest);
+  }
+  return node;
+}
+
+function renderCapabilityList(state, capabilities) {
   const list = document.createElement("ul");
-  list.className = "panel-list";
+  list.className = "panel-list actions-catalog";
   for (const capability of capabilities) {
     const item = document.createElement("li");
-    const status = appendText(item, capabilityTitle(capability.capability_id), "span", "actions-status");
+    const status = appendText(item, capabilityTitle(capability.capability_id), "strong", "actions-status");
     status.dataset.state = capabilityActivityState(capability);
     appendText(item, formatCapabilityRisk(capability), "span", "panel-help");
-    const approvalText = formatCapabilityApproval(capability);
-    if (approvalText) appendText(item, approvalText, "span", "panel-help");
+    if (capability.approval_mode === "turn_boundary") appendText(item, "Approved in the conversation", "span", "panel-help");
     if (!capability.executable) appendText(item, "Driven by its own control", "span", "panel-help");
     const readiness = capabilityReadinessText(capability);
     if (readiness) appendText(item, readiness, "p", "panel-help");
@@ -615,8 +617,7 @@ function renderCapabilities(state) {
     ]));
     list.appendChild(item);
   }
-  node.appendChild(list);
-  return outer;
+  return list;
 }
 
 function renderPending(state) {
@@ -628,10 +629,10 @@ function renderPending(state) {
   }
   for (const pending of state.pending) {
     const row = document.createElement("div");
-    row.className = "actions-pending";
+    row.className = "panel-inset panel-attention";
     const fromConversation = pending.origin === "conversation";
-    appendText(row, pending.label || capabilityTitle(pending.capability_id), "strong");
-    appendText(row, fromConversation ? `Asked in the conversation · ${pending.reason}` : pending.reason, "p", "panel-help");
+    appendText(row, pending.label || capabilityTitle(pending.capability_id), "h4");
+    appendText(row, fromConversation ? `Asked in the conversation: ${pending.reason}` : pending.reason, "p", "panel-help");
     renderArguments(row, pending.arguments);
     if (pending.expires_at) appendText(row, `Expires ${formatActionTime(pending.expires_at)}`, "p", "panel-help");
 
@@ -654,12 +655,6 @@ function renderPending(state) {
         onClick: () => state.actions.cancel(pending.proposal_id),
         disabled: !enabled,
       }),
-      button("Status", {
-        variant: "ghost",
-        focusKey: `pending:${pending.proposal_id}:status`,
-        onClick: () => state.actions.selectProposal(pending.proposal_id),
-        disabled: state.mutationPending,
-      }),
     ));
     row.appendChild(details([
       ["Capability", pending.capability_id],
@@ -672,93 +667,96 @@ function renderPending(state) {
   return node;
 }
 
-function renderDetail(state) {
-  const node = section("Action status");
+function renderDetail(state, groups) {
+  const node = section("");
   if (sectionState(node, { loading: state.detailLoading, error: state.detailError, thing: "the action" })) return node;
   if (!state.detail) {
-    appendText(node, "Select an action to see its status.", "p", "panel-help");
+    appendText(node, "Choose an action to see what it did and why.", "p", "panel-empty");
     return node;
   }
   const detail = state.detail;
-  appendText(node, capabilityTitle(detail.capability_id), "strong");
-  const status = appendText(node, actionStatusText(detail.status), "p", "actions-status");
-  status.dataset.state = executionActivityState(detail.execution || { status: detail.status });
+  appendText(node, capabilityTitle(detail.capability_id), "h3");
+  node.appendChild(statusBadge(
+    actionStatusText(detail.status),
+    executionActivityState(detail.execution || { status: detail.status }),
+  ));
+  const execution = detail.execution;
+  if (execution?.error) appendText(node, execution.error, "p", "panel-error");
   const entries = [["Reason", detail.reason], ["Decision", AUTHORIZATION_TEXT[detail.outcome] || detail.outcome]];
   if (detail.expires_at) entries.push(["Expires", formatActionTime(detail.expires_at)]);
-  const execution = detail.execution;
-  if (execution) {
-    if (execution.error) entries.push(["Error", execution.error]);
-    if (execution.started_at) entries.push(["Started", formatActionTime(execution.started_at)]);
-    if (execution.completed_at) entries.push(["Finished", formatActionTime(execution.completed_at)]);
-  }
+  if (execution?.started_at) entries.push(["Started", formatActionTime(execution.started_at)]);
+  if (execution?.completed_at) entries.push(["Finished", formatActionTime(execution.completed_at)]);
   node.appendChild(facts(entries));
-  renderArguments(node, detail.arguments);
+  if (Object.keys(detail.arguments || {}).length) {
+    appendText(node, "What it was given", "h4");
+    renderArguments(node, detail.arguments);
+  }
+  const group = groups.find((item) => item.proposalId && item.proposalId === detail.proposal_id);
+  if (group) {
+    appendText(node, "What happened", "h4");
+    node.appendChild(renderAuditSteps(group.records));
+  }
   node.appendChild(details([
     ["Capability", detail.capability_id],
     ["Proposal", detail.proposal_id],
     ["Approval", detail.approval_id],
     ["Status", detail.status],
     ["Outcome", detail.outcome],
-  ], execution || null));
+  ], group || execution ? { execution, records: group?.records } : null));
   return node;
 }
 
-function renderAudit(state) {
-  const node = section("Audit");
-
-  const form = document.createElement("form");
-  form.className = "actions-filters";
-  const select = document.createElement("select");
-  select.name = "limit";
-  select.dataset.focusKey = "audit:limit";
-  for (const limit of AUDIT_LIMITS) select.appendChild(option(String(limit), String(limit), limit === state.auditLimit));
-  form.append(field("Records", select), buttonRow(button(VERB.refresh, { type: "submit", focusKey: "audit:refresh" })));
-  form.addEventListener("submit", (event) => {
-    event.preventDefault();
-    state.actions.refreshAudit(Number(select.value));
-  });
-  node.appendChild(form);
-
-  if (sectionState(node, { loading: state.auditLoading, error: state.auditError, thing: "the audit" })) return node;
-  const records = state.audit?.records || [];
-  if (!records.length) {
-    appendText(node, "No action evidence has been recorded.", "p", "panel-help");
-    return node;
+// One request read as a timeline, oldest step first.
+export function renderAuditSteps(records) {
+  const steps = document.createElement("ol");
+  steps.className = "audit-steps";
+  for (const record of records) {
+    const step = appendText(steps, `${formatActionTime(record.recorded_at)}: ${describeAuditRecord(record)}`, "li", "audit-step");
+    step.dataset.state = auditRecordState(record);
   }
-  const list = document.createElement("ul");
+  return steps;
+}
+
+function renderHistory(state, groups) {
+  const head = document.createElement("div");
+  head.className = "panel-split-head";
+  appendText(head, "History", "h3");
+  const limits = document.createElement("select");
+  limits.name = "limit";
+  limits.setAttribute("aria-label", "How many records to show");
+  limits.dataset.focusKey = "audit:limit";
+  for (const limit of AUDIT_LIMITS) limits.appendChild(option(String(limit), `Last ${limit} records`, limit === state.auditLimit));
+  limits.addEventListener("change", () => state.actions.refreshAudit(Number(limits.value)));
+  head.appendChild(limits);
+
+  const list = document.createElement("div");
   list.className = "panel-list";
-  for (const group of groupAuditRecords(records)) {
-    const item = document.createElement("li");
-    appendText(item, capabilityTitle(group.capabilityId), "strong");
-    const steps = document.createElement("ol");
-    steps.className = "audit-steps";
-    for (const record of group.records) {
-      const step = appendText(steps, `${formatActionTime(record.recorded_at)} · ${describeAuditRecord(record)}`, "li", "actions-status");
-      step.dataset.state = auditRecordState(record);
-    }
-    item.appendChild(steps);
-    if (group.proposalId) {
-      item.appendChild(buttonRow(button("Status", {
-        variant: "ghost",
-        focusKey: `audit:${group.proposalId}:status`,
-        onClick: () => state.actions.selectProposal(group.proposalId),
-        disabled: state.mutationPending,
-      })));
-    }
-    item.appendChild(details([["Capability", group.capabilityId], ["Proposal", group.proposalId]], group.records));
-    list.appendChild(item);
+  if (!state.audit && sectionState(list, { loading: state.auditLoading, error: state.auditError, thing: "history" })) return [head, list];
+  if (state.auditError) appendText(list, state.auditError, "p", "panel-error");
+  else if (!groups.length) appendText(list, "Nothing has run yet. Actions JARVIS takes are listed here.", "p", "panel-help");
+  for (const group of groups) {
+    const last = group.records.at(-1);
+    const failed = auditRecordState(last) === "failed";
+    const row = listRow(capabilityTitle(group.capabilityId), {
+      meta: `${describeAuditRecord(last)}, ${formatActionTime(last.recorded_at)}`,
+      badge: failed ? statusBadge("Failed", "failed") : null,
+      selected: Boolean(group.proposalId) && group.proposalId === state.selectedProposalId,
+      focusKey: `audit:${group.proposalId}`,
+      onClick: () => state.actions.selectProposal(group.proposalId),
+    });
+    row.disabled = !group.proposalId;
+    list.appendChild(row);
   }
-  node.appendChild(list);
-  return node;
+  return [head, list];
 }
 
 function renderPanel(state) {
+  const groups = groupAuditRecords(state.audit?.records || []);
   return [
-    renderPanelHeader("Actions"),
+    renderPanelHeader("Actions", { purpose: "Approve what JARVIS wants to do, and see what it has done." }),
     messageRegion({ notice: state.notice, error: state.conflict }),
     renderPending(state),
-    renderDetail(state),
-    renderAudit(state),
+    splitView(renderHistory(state, groups), [renderDetail(state, groups)]),
     renderCapabilities(state),
   ];
 }

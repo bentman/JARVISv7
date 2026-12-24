@@ -121,7 +121,7 @@ test("a disabled agent must not be invoked", async () => {
   assert.equal(profileIdFromName("  Meeting Notes! v2 "), "meeting-notes-v2");
   assert.equal(
     agentModesSummary(["direct", "handoff"]),
-    "Run it from this panel · Let it take over the conversation",
+    "this panel, handing over the conversation",
     "invocation modes must be described in operator language, not internal ids",
   );
 
@@ -361,17 +361,17 @@ test("the rendered agent detail must expose connection testing, permission answe
     });
     await panel.open();
     assert.ok(findElement(container, (node) => node.textContent === "Could not load broken: unknown ACP definition"), "refused profiles must be listed");
+    assert.ok(
+      findElement(container, (node) => node.tagName === "li" && node.children[0]?.tagName === "strong" && node.children[0].textContent === "Coder"
+        && node.children[1]?.className === "audit-steps"),
+      "a run must be titled by its agent's name and read as a timeline",
+    );
     panel.controller.selectAgent("coder");
     await panel.controller.refreshRuntime("coder");
     const text = (value) => findElement(container, (node) => node.textContent === value);
     assert.ok(text("Ready · connected"), "an external agent must show its definition status");
     assert.ok(text("Test connection"), "an external agent must offer a connection test");
     assert.ok(text("Accept") && text("Allow (allow_once)"), "a pending permission request must be answerable from the agent detail");
-    assert.ok(
-      findElement(container, (node) => node.tagName === "li" && node.children[0]?.tagName === "strong" && node.children[0].textContent === "Coder"
-        && node.children[1]?.className === "actions-audit-steps"),
-      "a run must be titled by its agent's name and read as a timeline",
-    );
     await panel.controller.startEdit("coder");
     const picker = findElement(container, (node) => node.tagName === "select" && node.name === "adapter_id");
     assert.deepEqual(picker.children.map((option) => [option.value, option.textContent]),

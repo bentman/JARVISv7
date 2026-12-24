@@ -52,15 +52,15 @@ def _service() -> SessionService:
 @pytest.mark.skipif(SKIP_UNLESS_LIVE, reason="JARVISV7_LIVE_TESTS not set")
 def test_wake_monitoring_starts_and_stops_cleanly_on_current_host() -> None:
     service = _service()
-    service.configure_wake_status(provider="openwakeword", available=True, reason="wake ready")
-    print("[desktop-live][wake] configured provider=openwakeword available=true")
+    service.configure_wake_status(provider="onnx-wakeword", available=True, reason="wake ready")
+    print("[desktop-live][wake] configured provider=onnx-wakeword available=true")
 
     status = service.process_wake_chunks(
         _WakeRuntime(available=True, should_detect=False),
         [np.zeros(4, dtype=np.float32), np.zeros(4, dtype=np.float32)],
     )
     print(f"[desktop-live][wake] status after nondetect: {status}")
-    assert status.provider == "openwakeword"
+    assert status.provider == "onnx-wakeword"
     assert status.available is True
     assert status.reason == "wake not detected"
     assert status.monitoring is False
@@ -78,14 +78,14 @@ def test_wake_monitoring_starts_and_stops_cleanly_on_current_host() -> None:
 @pytest.mark.skipif(SKIP_UNLESS_LIVE, reason="JARVISV7_LIVE_TESTS not set")
 def test_hey_jarvis_fixture_triggers_detection_in_resident_loop() -> None:
     service = _service()
-    service.configure_wake_status(provider="openwakeword", available=True, reason="wake ready")
+    service.configure_wake_status(provider="onnx-wakeword", available=True, reason="wake ready")
 
     detected = service.process_wake_chunk(
         _WakeRuntime(available=True, should_detect=True),
         np.ones(8, dtype=np.float32),
     )
     print(f"[desktop-live][wake] status after deterministic detection: {detected}")
-    assert detected.provider == "openwakeword"
+    assert detected.provider == "onnx-wakeword"
     assert detected.available is True
     assert detected.reason == "wake detected"
     assert detected.last_detected is not None

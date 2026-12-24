@@ -2,7 +2,26 @@ import { createAppearanceControls } from "./appearance-controls.js";
 import { createRenderStateKeeper } from "./render-state.js";
 import { appendText, button, buttonRow, field as labeledField } from "./ui/dom.js";
 import { errorMessage } from "./ui/format.js";
-import { renderPanelHeader } from "./ui/panel.js";
+import { disclosure, renderPanelHeader, section as panelSection } from "./ui/panel.js";
+
+// Operator words for the settings this panel knows; anything else shows the backend's description.
+const FIELD_LABELS = {
+  JARVIS_LANGUAGE: "Assistant language",
+  SEARXNG_PORT: "Port",
+  SEARXNG_BASE_URL: "Server address",
+  TAVILY_API_KEY: "API key",
+};
+
+const FIELD_HELP = {
+  SEARXNG_BASE_URL: "Leave empty to use the server on this computer.",
+};
+
+// Each search service shows its own settings only while it is on.
+const SEARCH_SERVICES = [
+  { toggle: "USE_SEARXNG", name: "SearXNG", about: "Your own SearXNG server.", keys: ["SEARXNG_PORT", "SEARXNG_BASE_URL"] },
+  { toggle: "USE_DDGS", name: "DuckDuckGo", about: "Nothing to set up.", keys: [] },
+  { toggle: "USE_TAVILY", name: "Tavily", about: "Needs a Tavily API key.", keys: ["TAVILY_API_KEY"] },
+];
 
 const restartScopes = new Set();
 
@@ -12,8 +31,10 @@ let loadedFields = [];
 let fieldControls = new Map();
 let statusEl = null;
 let dirtyEl = null;
+let saveButton = null;
+let discardButton = null;
+let serviceSettings = [];
 let settingsGeneration = 0;
-let restartHandler = null;
 let restartRequiredChangeHandler = null;
 let getConfigHandler = null;
 let writeConfigHandler = null;
@@ -48,7 +69,7 @@ function anyRestartRequired() {
 }
 
 function fieldLabel(field) {
-  return field.description || field.key;
+  return FIELD_LABELS[field.key] || String(field.description || field.key).replace(/\.$/, "");
 }
 
 function isBooleanField(field) {
@@ -76,18 +97,28 @@ function changedFields() {
 }
 
 function updateDirtyState() {
-  if (operatorRestartRequired()) {
-    if (dirtyEl) {
-      dirtyEl.hidden = true;
-      dirtyEl.textContent = "";
-    }
-    return;
+  for (const { toggle, body } of serviceSettings) {
+    body.hidden = (toggle.type === "checkbox" ? String(toggle.checked) : toggle.value) !== "true";
   }
-  const isDirty = Object.keys(changedFields()).length > 0;
-  if (dirtyEl) {
-    dirtyEl.hidden = !isDirty;
-    dirtyEl.textContent = isDirty ? "Unsaved changes" : "";
+  if (!dirtyEl) return;
+  const count = Object.keys(changedFields()).length;
+  const locked = operatorRestartRequired();
+  if (locked) dirtyEl.textContent = "Restart the backend to make more changes.";
+  else if (count) dirtyEl.textContent = `${count} unsaved change${count === 1 ? "" : "s"}`;
+  else dirtyEl.textContent = "Language and search changes apply after a restart.";
+  saveButton.disabled = locked || !count;
+  discardButton.hidden = locked || !count;
+}
+
+function discardChanges() {
+  for (const field of loadedFields) {
+    const control = fieldControls.get(field.key);
+    if (!control) continue;
+    if (control.type === "checkbox") control.checked = String(field.value).toLowerCase() === "true";
+    else control.value = field.secret ? "" : field.value ?? "";
   }
+  setStatus("");
+  updateDirtyState();
 }
 
 function setStatus(message, kind = "notice") {
@@ -102,10 +133,11 @@ function notifyRestartRequiredChange() {
   }
 }
 
-function renderField(field, { hideDescription = false } = {}) {
+function renderField(field, { label: labelText = fieldLabel(field), help = FIELD_HELP[field.key] || "" } = {}) {
   const input = Array.isArray(field.options) && field.options.length > 0 ? document.createElement("select") : document.createElement("input");
 
   input.name = field.key;
+  input.title = field.key;
   input.disabled = !field.editable || operatorRestartRequired();
   // Secrets are never kept as drafts; everything else survives a re-render.
   if (!field.secret) input.dataset.draftKey = `setting:${field.key}`;
@@ -113,7 +145,7 @@ function renderField(field, { hideDescription = false } = {}) {
   if (field.secret) {
     input.type = "password";
     input.value = "";
-    input.placeholder = field.has_value ? "Enter replacement" : "Unset";
+    input.placeholder = field.has_value ? "Stored. Enter a new one to replace it." : "Not set";
   } else if (input.tagName === "SELECT") {
     for (const optionValue of field.options) {
       const option = document.createElement("option");
@@ -134,23 +166,14 @@ function renderField(field, { hideDescription = false } = {}) {
   input.addEventListener("change", updateDirtyState);
   fieldControls.set(field.key, input);
 
-  const help = [
-    field.key,
-    field.secret ? (field.has_value ? "value stored" : "not set") : `current ${field.value || "—"}`,
-    field.restart_required ? "applies after restart" : "",
-  ].filter(Boolean).join(" · ");
   if (input.type === "checkbox") {
     const label = document.createElement("label");
     label.className = "panel-choice";
     label.appendChild(input);
-    appendText(label, fieldLabel(field));
-    const row = document.createElement("div");
-    row.className = "panel-field";
-    row.appendChild(label);
-    appendText(row, help, "span", "panel-help");
-    return row;
+    appendText(label, labelText);
+    if (help) appendText(label, help, "span", "panel-help");
+    return label;
   }
-  const labelText = hideDescription ? "" : fieldLabel(field);
   return labeledField(labelText, input, { help });
 }
 
@@ -174,28 +197,50 @@ function groupedFields(fields) {
 }
 
 function renderFieldGroup(group) {
-  const section = document.createElement("section");
-  const heading = document.createElement("h3");
-  section.className = "settings-subsection";
-  heading.textContent = group.title;
-  section.appendChild(heading);
-  for (const field of group.primary) section.appendChild(renderField(field));
+  const section = panelSection(group.title);
+  const columns = document.createElement("div");
+  columns.className = "panel-columns";
+  for (const field of group.primary) columns.appendChild(renderField(field));
+  section.appendChild(columns);
   if (group.advanced.length > 0) {
-    const details = document.createElement("details");
-    const summary = document.createElement("summary");
-    summary.textContent = "Advanced";
-    details.appendChild(summary);
-    for (const field of group.advanced) details.appendChild(renderField(field));
-    section.appendChild(details);
+    const more = disclosure("More options", `settings:${group.title}`);
+    for (const field of group.advanced) more.appendChild(renderField(field));
+    section.appendChild(more);
   }
   return section;
+}
+
+function renderSearchServices(fields) {
+  const section = panelSection("Web search");
+  appendText(section, "Turn on the services JARVIS may use to look things up.", "p", "panel-help");
+  for (const service of SEARCH_SERVICES) {
+    const toggle = fields.get(service.toggle);
+    if (!toggle) continue;
+    const row = document.createElement("div");
+    row.className = "settings-service";
+    row.appendChild(renderField(toggle, { label: service.name, help: service.about }));
+    const settings = service.keys.map((key) => fields.get(key)).filter(Boolean);
+    if (settings.length) {
+      const body = document.createElement("div");
+      body.className = "panel-columns settings-service-body";
+      for (const field of settings) body.appendChild(renderField(field));
+      row.appendChild(body);
+      serviceSettings.push({ toggle: fieldControls.get(service.toggle), body });
+    }
+    section.appendChild(row);
+  }
+  return section;
+}
+
+function settingsHeader() {
+  return renderPanelHeader("Settings", { purpose: "Language, look, and where JARVIS searches the web." });
 }
 
 function renderMessage(containerEl, text, kind = "panel-help") {
   const message = document.createElement("p");
   message.className = kind;
   message.textContent = text;
-  containerEl.replaceChildren(renderPanelHeader("Settings"), message);
+  containerEl.replaceChildren(settingsHeader(), message);
 }
 
 function renderMissingEnv(containerEl) {
@@ -203,152 +248,49 @@ function renderMissingEnv(containerEl) {
 }
 
 function renderPanel(containerEl, fields) {
-  const visibleFields = (fields || []).filter((f) => !f.key.startsWith("REDIS_"));
-  loadedFields = visibleFields;
+  loadedFields = (fields || []).filter((field) => !field.key.startsWith("REDIS_"));
   fieldControls = new Map();
+  serviceSettings = [];
 
-  const appearance = createAppearanceControls();
-  dirtyEl = document.createElement("p");
-  dirtyEl.className = "panel-help";
-  dirtyEl.hidden = true;
-  const form = document.createElement("form");
-  const restartState = document.createElement("p");
-  restartState.className = "panel-notice";
-  statusEl = document.createElement("p");
-  statusEl.setAttribute("aria-live", "polite");
-
-  const langField = visibleFields.find((f) => f.key === "JARVIS_LANGUAGE");
-  const searxngEnable = visibleFields.find((f) => f.key === "USE_SEARXNG");
-  const searxngPort = visibleFields.find((f) => f.key === "SEARXNG_PORT");
-  const searxngUrl = visibleFields.find((f) => f.key === "SEARXNG_BASE_URL");
-  const ddgsEnable = visibleFields.find((f) => f.key === "USE_DDGS");
-  const tavilyEnable = visibleFields.find((f) => f.key === "USE_TAVILY");
-  const tavilyKey = visibleFields.find((f) => f.key === "TAVILY_API_KEY");
-
-  const isOperatorServicesLayout = Boolean(langField || searxngEnable || ddgsEnable || tavilyEnable);
-
-  if (isOperatorServicesLayout) {
-    const row1 = document.createElement("div");
-    row1.className = "settings-row-2col";
-
-    const langSection = document.createElement("section");
-    langSection.className = "settings-subsection";
-    const langHeading = document.createElement("h3");
-    langHeading.textContent = "Display Language";
-    langSection.appendChild(langHeading);
-    if (langField) {
-      langSection.appendChild(renderField(langField, { hideDescription: true }));
-    }
-    row1.append(langSection, appearance);
-    form.appendChild(row1);
-
-    if (searxngEnable || ddgsEnable || tavilyEnable || searxngPort || tavilyKey) {
-      const searchHeading = document.createElement("h3");
-      searchHeading.className = "settings-heading-separator";
-      searchHeading.textContent = "Search Services";
-      form.appendChild(searchHeading);
-
-      if (searxngEnable || searxngPort) {
-        const row3 = document.createElement("div");
-        row3.className = "settings-service-row";
-        const leftCol = document.createElement("div");
-        leftCol.className = "settings-service-col";
-        if (searxngEnable) leftCol.appendChild(renderField(searxngEnable));
-        const rightCol = document.createElement("div");
-        rightCol.className = "settings-service-col";
-        if (searxngPort) rightCol.appendChild(renderField(searxngPort));
-        if (searxngUrl) {
-          const details = document.createElement("details");
-          const summary = document.createElement("summary");
-          summary.textContent = "Advanced URL";
-          details.appendChild(summary);
-          details.appendChild(renderField(searxngUrl));
-          rightCol.appendChild(details);
-        }
-        row3.append(leftCol, rightCol);
-        form.appendChild(row3);
-      }
-
-      if (ddgsEnable) {
-        const row4 = document.createElement("div");
-        row4.className = "settings-service-row";
-        const leftCol = document.createElement("div");
-        leftCol.className = "settings-service-col";
-        leftCol.appendChild(renderField(ddgsEnable));
-        const rightCol = document.createElement("div");
-        rightCol.className = "settings-service-col settings-no-config";
-        const noConfigText = document.createElement("span");
-        noConfigText.textContent = "No configuration required";
-        rightCol.appendChild(noConfigText);
-        row4.append(leftCol, rightCol);
-        form.appendChild(row4);
-      }
-
-      if (tavilyEnable || tavilyKey) {
-        const row5 = document.createElement("div");
-        row5.className = "settings-service-row";
-        const leftCol = document.createElement("div");
-        leftCol.className = "settings-service-col";
-        if (tavilyEnable) leftCol.appendChild(renderField(tavilyEnable));
-        const rightCol = document.createElement("div");
-        rightCol.className = "settings-service-col";
-        if (tavilyKey) rightCol.appendChild(renderField(tavilyKey));
-        row5.append(leftCol, rightCol);
-        form.appendChild(row5);
-      }
-    }
-
-    const handledKeys = new Set([
-      "JARVIS_LANGUAGE",
-      "USE_SEARXNG",
-      "SEARXNG_PORT",
-      "SEARXNG_BASE_URL",
-      "USE_DDGS",
-      "USE_TAVILY",
-      "TAVILY_API_KEY",
-    ]);
-    const otherFields = visibleFields.filter((f) => !handledKeys.has(f.key));
-    if (otherFields.length > 0) {
-      const grid = document.createElement("div");
-      grid.className = "settings-grid";
-      for (const group of groupedFields(otherFields)) grid.appendChild(renderFieldGroup(group));
-      form.appendChild(grid);
-    }
-  } else {
-    const grid = document.createElement("div");
-    grid.className = "settings-grid";
-    for (const group of groupedFields(visibleFields)) grid.appendChild(renderFieldGroup(group));
-    form.append(appearance, grid);
+  const byKey = new Map(loadedFields.map((field) => [field.key, field]));
+  const placed = new Set(["JARVIS_LANGUAGE"]);
+  for (const service of SEARCH_SERVICES) {
+    // Settings of a service without its toggle fall through to their backend section.
+    if (byKey.has(service.toggle)) for (const key of [service.toggle, ...service.keys]) placed.add(key);
   }
 
-  restartState.textContent = "Saved changes apply after a backend restart.";
-  restartState.hidden = !anyRestartRequired();
-  const saveButton = button("Save", { type: "submit", focusKey: "settings:save" });
-  saveButton.hidden = operatorRestartRequired();
-  const restartButton = button("Restart backend", { variant: "primary", focusKey: "settings:restart", onClick: restartBackend });
-  restartButton.hidden = !anyRestartRequired();
-  form.appendChild(buttonRow(saveButton, restartButton));
+  const form = document.createElement("form");
+  const language = byKey.get("JARVIS_LANGUAGE");
+  if (language) {
+    const section = panelSection("Language");
+    const columns = document.createElement("div");
+    columns.className = "panel-columns";
+    columns.appendChild(renderField(language));
+    section.appendChild(columns);
+    form.appendChild(section);
+  }
+  form.appendChild(createAppearanceControls());
+  if (SEARCH_SERVICES.some((service) => byKey.has(service.toggle))) form.appendChild(renderSearchServices(byKey));
+  for (const group of groupedFields(loadedFields.filter((field) => !placed.has(field.key)))) {
+    form.appendChild(renderFieldGroup(group));
+  }
+
+  dirtyEl = document.createElement("p");
+  dirtyEl.className = "panel-help";
+  statusEl = document.createElement("p");
+  statusEl.setAttribute("aria-live", "polite");
+  saveButton = button("Save changes", { type: "submit", focusKey: "settings:save" });
+  discardButton = button("Discard", { focusKey: "settings:discard", onClick: discardChanges });
+  const footer = document.createElement("div");
+  footer.className = "settings-footer";
+  footer.append(dirtyEl, statusEl, buttonRow(discardButton, saveButton));
+  form.appendChild(footer);
   form.addEventListener("submit", saveSettings);
 
-  const children = [renderPanelHeader("Settings"), dirtyEl, restartState, form, statusEl];
+  const children = [settingsHeader(), form];
   if (keeper) keeper.render(...children);
   else containerEl.replaceChildren(...children);
   updateDirtyState();
-}
-
-async function restartBackend() {
-  if (!restartHandler) {
-    setStatus("Restart unavailable.");
-    return;
-  }
-  setStatus("Restarting the backend…");
-  try {
-    await restartHandler();
-    clearRestartRequired();
-    if (activeContainer) await loadSettings(activeContainer);
-  } catch (error) {
-    setStatus(errorMessage(error, "Restart failed."), "error");
-  }
 }
 
 async function saveSettings(event) {
@@ -412,7 +354,6 @@ async function loadSettings(containerEl) {
 
 export async function openSettings(containerEl, options = {}) {
   activeContainer = containerEl;
-  restartHandler = options.restartBackend || restartHandler;
   restartRequiredChangeHandler = options.onRestartRequiredChange || restartRequiredChangeHandler;
   getConfigHandler = options.getOperatorConfig || getConfigHandler;
   writeConfigHandler = options.writeOperatorConfig || writeConfigHandler;

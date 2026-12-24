@@ -95,6 +95,7 @@ function option(value, labelText) {
 
 function control(labelText, value, choices, onChange) {
   const label = document.createElement("label");
+  label.className = "panel-field";
   const text = document.createElement("span");
   const select = document.createElement("select");
 
@@ -116,23 +117,24 @@ export function createAppearanceControls() {
   const prefs = loadPrefs();
   const section = document.createElement("section");
   const heading = document.createElement("h3");
+  const help = document.createElement("p");
+  const choices = document.createElement("div");
   const update = (key, value) => {
     const nextPrefs = { ...loadPrefs(), [key]: value };
     savePrefs(nextPrefs);
     applyPrefs(nextPrefs);
   };
 
-  section.className = "appearance-panel settings-subsection";
+  section.className = "appearance-panel panel-box";
   heading.textContent = "Appearance";
-  section.append(
-    heading,
-    control("Font", prefs.fontSize, [["default", "Default"], ["larger", "Larger"]], (value) => update("fontSize", value)),
+  help.className = "panel-help";
+  help.textContent = "Applies right away.";
+  choices.className = "panel-columns";
+  choices.append(
+    control("Font size", prefs.fontSize, [["default", "Default"], ["larger", "Larger"]], (value) => update("fontSize", value)),
     control("Density", prefs.density, [["default", "Default"], ["compact", "Compact"]], (value) => update("density", value)),
-    control("Accent", prefs.accent, [["default", "Default"], ["neutral", "Neutral"]], (value) => update("accent", value)),
+    control("Accent color", prefs.accent, [["default", "Blue"], ["neutral", "Gray"]], (value) => update("accent", value)),
   );
+  section.append(heading, help, choices);
   return section;
-}
-
-export function initAppearanceControls(containerEl) {
-  containerEl.replaceChildren(createAppearanceControls());
 }

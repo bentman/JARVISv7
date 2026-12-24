@@ -323,7 +323,7 @@ test("Advanced Controls must open one dialog, switch categories through the rail
     app.$("#advanced-controls-trigger").click();
     assert.equal(dialog.open, true);
     await app.until(() => selected().join() === "providers", "the providers category");
-    assert.ok(app.commands().includes("get_llm_config"), "Providers & Models must mount from the backend config");
+    assert.ok(app.commands().includes("get_llm_config"), "Models must mount from the backend config");
     assert.equal(app.$("#providers-panel").hidden, false);
     const detailPane = app.document.querySelector(".advanced-panel-detail");
     const choose = async (category) => {
@@ -361,6 +361,47 @@ test("Advanced Controls must open one dialog, switch categories through the rail
     await app.until(() => selected().join() === "agents", "reopening on the last category");
     app.$("#advanced-panel-close").click();
     assert.equal(dialog.open, false, "the Close control must close the dialog");
+  } finally {
+    app.close();
+  }
+});
+
+test("Advanced Controls must count what waits on the operator and restart once for saved changes", async () => {
+  const fields = [{ key: "JARVIS_LANGUAGE", section: "App Defaults", description: "Primary assistant language.", value: "english", editable: true }];
+  const app = await started({
+    responses: {
+      get_pending_actions: { pending: [{ proposal_id: "p-1" }, { proposal_id: "p-2" }] },
+      list_memories: { records: [{ fact_id: "m-1" }], results_truncated: true },
+      get_operator_config: { fields },
+      write_operator_config: { written: ["JARVIS_LANGUAGE"], rejected: [] },
+    },
+  });
+  try {
+    const badge = (category) => text(app, `#advanced-panel-rail button[data-category="${category}"] .rail-badge`);
+    const bar = app.$("#advanced-restart");
+    app.$("#advanced-controls-trigger").click();
+    await app.until(() => badge("actions") === "2" && badge("memory") === "1+", "the waiting counts");
+    assert.equal(badge("settings"), "", "a section with nothing waiting must show no count");
+    assert.equal(bar.hidden, true);
+
+    app.document.querySelector('#advanced-panel-rail button[data-category="settings"]').click();
+    const save = () => app.document.querySelector('#settings-panel [data-focus-key="settings:save"]');
+    const language = () => app.document.querySelector('#settings-panel [name="JARVIS_LANGUAGE"]');
+    await app.until(() => save(), "the settings form");
+    assert.equal(save().disabled, true, "there must be nothing to save before a change");
+    language().value = "french";
+    language().dispatchEvent(new app.window.Event("input"));
+    assert.equal(save().disabled, false);
+    save().click();
+    await app.until(() => !bar.hidden, "the restart notice");
+    app.document.querySelector('#advanced-panel-rail button[data-category="agents"]').click();
+    await app.until(() => !app.$("#agents-panel").hidden, "another section");
+    assert.equal(bar.hidden, false, "the restart notice must follow the operator to every section");
+
+    app.$("#advanced-restart-now").click();
+    await app.until(() => bar.hidden, "the restart");
+    assert.ok(app.commands().includes("stop_backend"), "Restart now must restart the backend");
+    assert.equal(app.$("#agents-panel").hidden, false, "the open section must survive the restart");
   } finally {
     app.close();
   }

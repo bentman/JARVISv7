@@ -16,7 +16,12 @@ from backend.app.memory.semantic import SemanticMemory
 from backend.app.personality.schema import PersonalityProfile
 from backend.app.services.llm_execution_coordinator import LLMExecutionCoordinator
 from backend.app.services.memory_curation_service import MemoryCurationService
-from backend.app.services.wake_status import WakeMonitorStatus, WakeRuntime, WakeStatusStore
+from backend.app.services.wake_status import (
+    WAKE_PROVIDER,
+    WakeMonitorStatus,
+    WakeRuntime,
+    WakeStatusStore,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,7 +108,7 @@ class SessionService:
         self._memory_curation_service = memory_curation_service
         self._llm_coordinator = llm_coordinator
         self._wake_status_store = WakeStatusStore(
-            provider="openwakeword",
+            provider=WAKE_PROVIDER,
             available=False,
             reason="wake readiness has not been configured",
         )

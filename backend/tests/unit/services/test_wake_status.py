@@ -26,10 +26,10 @@ class _WakeRuntime:
 
 
 def test_wake_status_store_preserves_detection_state_over_readiness_refresh() -> None:
-    store = WakeStatusStore(provider="openwakeword", available=True, reason="wake ready")
+    store = WakeStatusStore(provider="onnx-wakeword", available=True, reason="wake ready")
 
     detected = store.process_chunk(_WakeRuntime(detections=[True]), np.zeros(4))
-    refreshed = store.configure(provider="openwakeword", available=False, reason="wake unavailable")
+    refreshed = store.configure(provider="onnx-wakeword", available=False, reason="wake unavailable")
 
     assert detected.reason == "wake detected"
     assert refreshed.reason == "wake detected"
@@ -38,7 +38,7 @@ def test_wake_status_store_preserves_detection_state_over_readiness_refresh() ->
 
 
 def test_wake_status_store_records_unavailable_and_error_as_ptt_fallback() -> None:
-    store = WakeStatusStore(provider="openwakeword", available=True, reason="wake ready")
+    store = WakeStatusStore(provider="onnx-wakeword", available=True, reason="wake ready")
 
     unavailable = store.process_chunk(_WakeRuntime(available=False), np.zeros(4))
     errored = store.record_error("mic failed")

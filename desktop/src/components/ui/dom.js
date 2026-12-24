@@ -33,6 +33,23 @@ export function button(text, { variant = "", focusKey = "", onClick = null, disa
   return node;
 }
 
+// One entry in a panel's list. `badge` is a status badge shown only when the entry needs a look.
+export function listRow(title, { meta = "", badge = null, selected = false, focusKey = "", onClick = null } = {}) {
+  const node = document.createElement("button");
+  node.type = "button";
+  node.className = "panel-row";
+  node.setAttribute("aria-pressed", String(selected));
+  if (focusKey) node.dataset.focusKey = focusKey;
+  const head = document.createElement("span");
+  head.className = "panel-row-head";
+  appendText(head, title, "strong");
+  if (badge) head.appendChild(badge);
+  node.appendChild(head);
+  if (meta) appendText(node, meta, "span", "panel-help");
+  if (onClick) node.addEventListener("click", onClick);
+  return node;
+}
+
 export function buttonRow(...buttons) {
   const row = document.createElement("div");
   row.className = "panel-buttons";

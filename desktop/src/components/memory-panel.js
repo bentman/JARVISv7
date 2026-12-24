@@ -1,7 +1,7 @@
 import { confirmDestructive } from "./ui/confirm.js";
-import { appendText, button, buttonRow, details, facts, field, option, statusBadge } from "./ui/dom.js";
+import { appendText, button, buttonRow, details, facts, field, listRow, option, statusBadge } from "./ui/dom.js";
 import { errorMessage, formatTime, humanize, isConflict, statusText } from "./ui/format.js";
-import { createPanelLifecycle, messageRegion, renderPanelHeader, section, sectionState } from "./ui/panel.js";
+import { createPanelLifecycle, disclosure, messageRegion, renderPanelHeader, section, sectionState, splitView } from "./ui/panel.js";
 import { TEXT } from "./ui/vocabulary.js";
 
 const MEMORY_KINDS = [
@@ -174,7 +174,7 @@ export function createMemoryPanelController(handlers, render = () => undefined) 
     emit();
     try {
       state.policy = await handlers.updateMemoryPolicy(enabled, state.policy.revision);
-      state.notice = `Automatic retention ${state.policy.automatic_curation_enabled ? "enabled" : "disabled"}.`;
+      state.notice = `Learning from conversations is ${state.policy.automatic_curation_enabled ? "on" : "off"}.`;
       await refreshCuration();
       return state.policy;
     } catch (error) {
@@ -217,13 +217,13 @@ export function createMemoryPanelController(handlers, render = () => undefined) 
           payload.reason || null,
         );
         state.correction = result;
-        state.notice = "Correction saved. Original and replacement records were reloaded.";
+        state.notice = "Correction saved.";
         await reloadAfterMutation(result.replacement.fact_id);
       } else {
         result = await operation(current.fact_id, current.revision, payload.reason || null);
         state.notice =
           action === "forget"
-            ? "Memory record forgotten."
+            ? "Memory forgotten."
             : action === "confirm"
               ? "Memory confirmed."
               : "Memory disputed.";
@@ -248,7 +248,7 @@ export function createMemoryPanelController(handlers, render = () => undefined) 
     const current = state.detail?.record;
     if (!current) return null;
     const confirmed = await confirmForget(
-      "Forget this semantic memory? It will stop being used, but source conversation and session artifacts are separate and are not erased by this operation.",
+      "Forget this memory? JARVIS stops using it. The conversations it came from are not erased.",
     );
     if (!confirmed) return null;
     return mutate("forget");
@@ -297,30 +297,12 @@ export function curationActivityState(status) {
 }
 
 const CURATION_TEXT = { blocked: "Unavailable", degraded: "Degraded", running: "Processing", idle: "Idle" };
-const LIFECYCLE_TEXT = { pending_review: "Waiting for review" };
+const LIFECYCLE_TEXT = { pending_review: "Needs your review", active: "In use" };
 
-// A panel re-render replaces its DOM, so a disclosure's open state is kept here.
-const openDisclosures = new Set();
-
-function rememberOpen(node, key) {
-  node.open = openDisclosures.has(key);
-  node.addEventListener("toggle", () => {
-    if (node.open) openDisclosures.add(key);
-    else openDisclosures.delete(key);
-  });
-  return node;
-}
-
-function renderCuration(state) {
-  const node = section("Policy");
-
+function renderAutomaticMemory(state) {
+  const node = document.createElement("div");
+  node.className = "memory-automatic";
   if (state.policy) {
-    appendText(
-      node,
-      "Model-proposed memories remain application-governed. Enabling this allows automatic review; it does not bypass lifecycle controls.",
-      "p",
-      "panel-help",
-    );
     const label = document.createElement("label");
     label.className = "panel-choice";
     const toggle = document.createElement("input");
@@ -329,58 +311,56 @@ function renderCuration(state) {
     toggle.disabled = state.policyPending;
     toggle.dataset.focusKey = "memory:policy";
     toggle.addEventListener("change", () => state.actions.updatePolicy(toggle.checked));
-    label.append(toggle, document.createTextNode("Automatic retention (opt-in)"));
+    label.append(toggle, document.createTextNode("Learn from conversations"));
     node.appendChild(label);
+    appendText(node, "JARVIS saves things worth remembering as you talk. You can correct or forget any of them.", "p", "panel-help");
   } else if (!state.policyError) {
-    appendText(node, TEXT.loading("memory policy"), "p", "panel-help");
-  }
-
-  const status = state.curation;
-  if (status) {
-    const statusName = curationActivityState(status);
-    node.appendChild(statusBadge(CURATION_TEXT[statusName], statusName));
-    const result = status.last_result;
-    const rows = facts([
-      ["Updated", formatTime(status.last_updated_at)],
-      ["Pending", status.pending_count],
-      ["Processing", status.processing_count],
-      ["Failed", status.failed_count],
-      ["Results", humanize(status.degraded_reason || status.last_result_reason)],
-    ]);
-    if (result) {
-      const results = rows.lastElementChild;
-      results.title = formatCurationResult(result).split(" · ").slice(1).join(" · ");
-      results.lastElementChild.classList.add("panel-hint");
-    }
-    node.appendChild(rows);
-  } else if (!state.curationError) {
-    appendText(node, TEXT.loading("curation status"), "p", "panel-help");
+    appendText(node, TEXT.loading("memory settings"), "p", "panel-help");
   }
   return node;
 }
 
-function renderJobs(state) {
+// The curation queue and layer contracts explain how memory behaves; they are not needed to use it.
+function renderInternals(state) {
+  const node = disclosure("How memory is working", "memory:internals", "panel-internals");
+  const columns = document.createElement("div");
+  columns.className = "panel-columns";
+  columns.append(renderCuration(state), renderContracts(state));
+  node.appendChild(columns);
+  return node;
+}
+
+function renderCuration(state) {
+  const node = section("Learning");
   const status = state.curation;
-  if (!status) return null;
-  const node = section("");
-  const jobs = rememberOpen(
-    details([["Current job", status.current_job_id]], null, `Recent jobs (${status.jobs_returned || 0})`),
-    "jobs",
-  );
+  if (!status) {
+    if (!state.curationError) appendText(node, TEXT.loading("status"), "p", "panel-help");
+    return node;
+  }
+  const statusName = curationActivityState(status);
+  node.appendChild(statusBadge(CURATION_TEXT[statusName], statusName));
+  node.appendChild(facts([
+    ["Updated", formatTime(status.last_updated_at)],
+    ["Waiting", status.pending_count],
+    ["In progress", status.processing_count],
+    ["Failed", status.failed_count],
+    ["Last result", humanize(status.degraded_reason || status.last_result_reason)],
+  ]));
+  const jobs = details([["Current job", status.current_job_id]], null, `Recent jobs (${status.jobs_returned || 0})`);
   for (const job of status.recent_jobs || []) {
     const jobResult = formatCurationResult(job.result);
-    appendText(jobs, `${statusText(job.status)} · ${jobResult || humanize(job.last_reason || job.blocked_reason || "no reason")} · queued ${formatTime(job.enqueued_at)} · finished ${formatTime(job.completed_at)}`, "p", "panel-help");
+    appendText(jobs, `${statusText(job.status)}: ${jobResult || humanize(job.last_reason || job.blocked_reason || "no reason")}. Queued ${formatTime(job.enqueued_at)}, finished ${formatTime(job.completed_at)}.`, "p", "panel-help");
   }
   node.appendChild(jobs);
   return node;
 }
 
 function renderContracts(state) {
-  const node = section("Layers");
+  const node = section("Storage");
   if (sectionState(node, { error: state.contractError })) return node;
   const layerRows = state.layers?.layers || [];
   if (!layerRows.length && !state.retentionPolicy) {
-    appendText(node, TEXT.loading("memory contracts"), "p", "panel-help");
+    appendText(node, TEXT.loading("storage rules"), "p", "panel-help");
     return node;
   }
   const count = (value) => layerRows.filter((item) => item.implementation_state === value).length;
@@ -403,99 +383,93 @@ function renderFilters(state) {
   const search = document.createElement("input");
   search.type = "search";
   search.maxLength = 240;
+  search.placeholder = "Search memories";
+  search.setAttribute("aria-label", "Search memories");
   search.value = state.filters.query || "";
   search.dataset.draftKey = "memory:search";
 
   const kind = document.createElement("select");
-  kind.dataset.draftKey = "memory:kind";
-  kind.appendChild(option("", "Default kinds"));
+  kind.setAttribute("aria-label", "Kind of memory");
+  kind.dataset.focusKey = "memory:kind";
+  kind.appendChild(option("", "Every kind"));
   for (const value of MEMORY_KINDS) kind.appendChild(option(value, humanize(value)));
   kind.value = state.filters.kind || "";
 
   const lifecycle = document.createElement("select");
-  lifecycle.dataset.draftKey = "memory:lifecycle";
-  lifecycle.appendChild(option("", "Active + review"));
+  lifecycle.setAttribute("aria-label", "State of the memory");
+  lifecycle.dataset.focusKey = "memory:lifecycle";
+  lifecycle.appendChild(option("", "In use or needs review"));
   for (const value of MEMORY_STATES) lifecycle.appendChild(option(value, humanize(value, LIFECYCLE_TEXT)));
   lifecycle.value = state.filters.lifecycleState || "";
 
-  form.append(
-    field("Search", search),
-    field("Kind", kind),
-    field("Lifecycle", lifecycle),
-    buttonRow(button("Apply", { type: "submit", disabled: state.listLoading, focusKey: "memory:apply" })),
-  );
+  const apply = () => state.actions.refreshList({
+    query: search.value.trim() || null,
+    kind: kind.value || null,
+    lifecycleState: lifecycle.value || null,
+    offset: 0,
+  });
+  kind.addEventListener("change", apply);
+  lifecycle.addEventListener("change", apply);
+  const submit = button("Search", { type: "submit", disabled: state.listLoading, focusKey: "memory:apply" });
+  submit.className = "btn-secondary";
+  form.append(search, submit, lifecycle, kind);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    state.actions.refreshList({
-      query: search.value.trim() || null,
-      kind: kind.value || null,
-      lifecycleState: lifecycle.value || null,
-      offset: 0,
-    });
+    apply();
   });
   return form;
 }
 
-function renderRecords(state) {
-  const node = section("Records");
-  node.appendChild(renderFilters(state));
-  return node;
-}
-
 function renderList(state) {
-  const node = section("");
-  const body = rememberOpen(
-    details([], null, `Recent memories (${state.list?.records?.length || 0})`),
-    "memories",
-  );
-  node.appendChild(body);
-  if (state.listLoading) appendText(body, TEXT.loading("records"), "p", "panel-help");
-  if (state.listError) appendText(body, state.listError, "p", "panel-error");
-  const records = [...(state.list?.records || [])].sort(
-    (a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")),
-  );
-  if (!state.listLoading && !state.listError && records.length === 0) {
-    appendText(body, "No memories match these filters.", "p", "panel-help");
-  }
+  if (state.listError) return [appendText(document.createElement("div"), state.listError, "p", "panel-error")];
+  if (!state.list) return [appendText(document.createElement("div"), TEXT.loading("memories"), "p", "panel-help")];
+  const records = [...(state.list.records || [])].sort((a, b) => (
+    Number(b.lifecycle_state === "pending_review") - Number(a.lifecycle_state === "pending_review")
+      || String(b.updated_at || "").localeCompare(String(a.updated_at || ""))
+  ));
   const list = document.createElement("div");
-  list.className = "memory-list";
-  list.dataset.scrollKey = "memory:list";
-  for (const record of records) {
-    const row = document.createElement("button");
-    row.type = "button";
-    row.className = "memory-row";
-    row.dataset.state = record.lifecycle_state;
-    row.dataset.focusKey = `memory:${record.fact_id}`;
-    row.setAttribute("aria-pressed", state.detail?.record?.fact_id === record.fact_id ? "true" : "false");
-    appendText(row, record.text, "strong");
+  list.className = "panel-list";
+  const { query, kind, lifecycleState } = state.filters;
+  if (!records.length) {
     appendText(
-      row,
-      `Time: ${formatTime(record.updated_at)} · ${humanize(record.kind)} · ${humanize(record.lifecycle_state, LIFECYCLE_TEXT)}`,
-      "span",
+      list,
+      query || kind || lifecycleState
+        ? "No memories match. Try a different search or filter."
+        : "Nothing is remembered yet. With learning turned on, memories appear here as you talk.",
+      "p",
       "panel-help",
     );
-    row.addEventListener("click", () => state.actions.selectMemory(record.fact_id));
-    list.appendChild(row);
   }
-  body.appendChild(list);
-  if (state.list?.results_truncated) {
-    appendText(body, "More memories match; narrow the filters to see them.", "p", "panel-help");
+  for (const record of records) {
+    list.appendChild(listRow(record.text, {
+      meta: `${humanize(record.kind)}, ${formatTime(record.updated_at)}`,
+      badge: record.lifecycle_state === "active" ? null : statusBadge(
+        record.lifecycle_state === "pending_review" ? "Review" : humanize(record.lifecycle_state),
+        record.lifecycle_state === "pending_review" ? "degraded" : "idle",
+      ),
+      selected: state.detail?.record?.fact_id === record.fact_id,
+      focusKey: `memory:${record.fact_id}`,
+      onClick: () => state.actions.selectMemory(record.fact_id),
+    }));
   }
-  return node;
+  if (state.list.results_truncated) {
+    appendText(list, "More memories match. Search or filter to see them.", "p", "panel-help");
+  }
+  return [list];
 }
 
 function renderEvidence(detail) {
   const container = document.createElement("div");
-  const evidence = details([], null, `Evidence (${detail.evidence_returned}/${detail.evidence_total})`);
+  const evidence = details([], null, `Where it came from (${detail.evidence_total})`);
   for (const item of detail.evidence || []) {
-    appendText(evidence, `${humanize(item.authority)} · ${formatTime(item.observed_at)}`, "p", "panel-help");
+    appendText(evidence, `${humanize(item.authority)}, ${formatTime(item.observed_at)}`, "p", "panel-help");
     evidence.appendChild(facts([["Session", item.source_session_id], ["Turn", item.source_turn_id], ["Field", item.source_field]]));
   }
   if (detail.evidence_truncated) appendText(evidence, "Additional evidence is not shown.", "p", "panel-help");
 
-  const events = details([], null, `Lifecycle (${detail.events_returned}/${detail.events_total})`);
+  const events = details([], null, `History (${detail.events_total})`);
   for (const item of detail.events || []) {
-    appendText(events, `${humanize(item.event_type)}: ${humanize(item.prior_state, LIFECYCLE_TEXT)} → ${humanize(item.resulting_state, LIFECYCLE_TEXT)} · ${humanize(item.reason_code)} · ${formatTime(item.occurred_at)}`, "p", "panel-help");
+    appendText(events, `${formatTime(item.occurred_at)}: ${humanize(item.event_type)}, from ${humanize(item.prior_state, LIFECYCLE_TEXT)} to ${humanize(item.resulting_state, LIFECYCLE_TEXT)} (${humanize(item.reason_code)})`, "p", "panel-help");
   }
   if (detail.events_truncated) appendText(events, "Additional lifecycle events are not shown.", "p", "panel-help");
   container.append(evidence, events);
@@ -503,11 +477,15 @@ function renderEvidence(detail) {
 }
 
 function renderReview(state, record) {
-  const node = document.createElement("section");
-  node.className = "memory-actions";
-  appendText(node, "Review", "h4");
   const enabled = memoryActionsEnabled(record, state.mutationPending);
+  return buttonRow(
+    button("Confirm", { variant: record.lifecycle_state === "active" ? "" : "primary", title: "This is right", disabled: !enabled, onClick: () => state.actions.confirm(), focusKey: "memory:confirm" }),
+    button("Dispute", { title: "This may be wrong", disabled: !enabled, onClick: () => state.actions.dispute(), focusKey: "memory:dispute" }),
+    button("Forget", { variant: "danger", title: "Stop using this memory", disabled: !enabled, onClick: () => state.actions.forget(), focusKey: "memory:forget" }),
+  );
+}
 
+function renderCorrection(state, record) {
   const text = document.createElement("textarea");
   text.required = true;
   text.maxLength = 240;
@@ -518,65 +496,42 @@ function renderReview(state, record) {
   value.maxLength = 160;
   value.value = record.value || "";
   value.dataset.draftKey = `memory:${record.fact_id}:replacement-value`;
-  const correction = document.createElement("form");
-  correction.className = "memory-correction";
-  correction.append(
-    field("Replacement text", text),
-    field("Replacement value (optional)", value),
-    buttonRow(button("Correct", { type: "submit", disabled: !enabled, focusKey: "memory:correct" })),
+  const form = document.createElement("form");
+  form.className = "panel-form";
+  form.append(
+    field("What it should say", text),
+    field("Short value (optional)", value),
+    buttonRow(button("Save correction", {
+      type: "submit",
+      disabled: !memoryActionsEnabled(record, state.mutationPending),
+      focusKey: "memory:correct",
+    })),
   );
-  correction.addEventListener("submit", (event) => {
+  form.addEventListener("submit", (event) => {
     event.preventDefault();
     const replacementText = text.value.trim();
     if (!replacementText) return;
     state.actions.correct({ replacementText, replacementValue: value.value.trim() || null });
   });
-
-  node.append(
-    buttonRow(
-      button("Confirm", { variant: "primary", disabled: !enabled, onClick: () => state.actions.confirm(), focusKey: "memory:confirm" }),
-      button("Dispute", { disabled: !enabled, onClick: () => state.actions.dispute(), focusKey: "memory:dispute" }),
-      button("Forget", { variant: "danger", disabled: !enabled, onClick: () => state.actions.forget(), focusKey: "memory:forget" }),
-    ),
-    correction,
-  );
-  appendText(
-    node,
-    "Forgetting stops use of this memory. The conversations it came from are separate and are not erased by this operation.",
-    "p",
-    "panel-help",
-  );
+  const node = disclosure("Correct this memory", "memory:correct");
+  node.appendChild(form);
   return node;
 }
 
 function renderDetail(state) {
-  const node = section("Memory detail");
+  const node = section("");
   if (state.detailLoading) appendText(node, TEXT.loading("the memory"), "p", "panel-help");
   if (state.detailError) appendText(node, state.detailError, "p", "panel-error");
   const detail = state.detail;
   if (!detail) {
-    if (!state.detailLoading && !state.detailError) appendText(node, "Select a memory below to view it.", "p", "panel-help");
+    if (!state.detailLoading && !state.detailError) {
+      appendText(node, "Choose a memory to confirm, correct, or forget it.", "p", "panel-empty");
+    }
     return node;
   }
   const record = detail.record;
   appendText(node, record.text, "p", "memory-claim");
-  node.appendChild(facts([
-    ["Value", record.value],
-    ["Kind", humanize(record.kind)],
-    ["Authority", humanize(record.evidence_authority)],
-    ["State", humanize(record.lifecycle_state, LIFECYCLE_TEXT)],
-    ["Used in answers", record.eligible_for_normal_retrieval],
-    ["Confidence", record.confidence],
-    ["Importance", record.importance],
-    ["Reinforcement", record.reinforcement_count],
-    ["Created", formatTime(record.created_at)],
-    ["Updated", formatTime(record.updated_at)],
-    ["Confirmed", formatTime(record.confirmed_at)],
-    ["Expires", formatTime(record.expires_at)],
-  ]));
-  node.appendChild(details([["Memory", record.fact_id], ["Revision", record.revision], ["Replaced by", record.superseded_by_fact_id]]));
-  node.append(renderEvidence(detail), renderReview(state, record));
-  if (detail.forgetting_scope) appendText(node, detail.forgetting_scope, "p", "panel-help");
+  node.appendChild(renderReview(state, record));
   if (state.correction) {
     appendText(node, `${humanize(state.correction.relation)}: the corrected memory replaces the original.`, "p", "panel-notice");
     node.appendChild(details([
@@ -584,26 +539,44 @@ function renderDetail(state) {
       ["Replacement", state.correction.replacement.fact_id],
     ]));
   }
+  node.appendChild(facts([
+    ["State", humanize(record.lifecycle_state, LIFECYCLE_TEXT)],
+    ["Used in answers", record.eligible_for_normal_retrieval],
+    ["Kind", humanize(record.kind)],
+    ["Source", humanize(record.evidence_authority)],
+    ["Updated", formatTime(record.updated_at)],
+    ["Expires", formatTime(record.expires_at)],
+  ]));
+  node.append(renderCorrection(state, record), renderEvidence(detail));
+  node.appendChild(details([
+    ["Value", record.value],
+    ["Confidence", record.confidence],
+    ["Importance", record.importance],
+    ["Reinforcement", record.reinforcement_count],
+    ["Created", formatTime(record.created_at)],
+    ["Confirmed", formatTime(record.confirmed_at)],
+    ["Memory", record.fact_id],
+    ["Revision", record.revision],
+    ["Replaced by", record.superseded_by_fact_id],
+  ]));
+  appendText(
+    node,
+    detail.forgetting_scope || "Forgetting stops JARVIS using this memory. It does not erase the conversations it came from.",
+    "p",
+    "panel-help",
+  );
   return node;
 }
 
 function renderPanel(state) {
   const errors = [state.conflict, state.policyError, state.contractError, state.curationError].filter(Boolean).join(" ");
-  const overview = document.createElement("div");
-  overview.className = "memory-panel-overview";
-  overview.append(renderCuration(state), renderContracts(state));
-  const layout = document.createElement("div");
-  layout.className = "memory-panel-layout";
-  layout.append(renderRecords(state), renderDetail(state));
-
   return [
-    renderPanelHeader("Memory"),
+    renderPanelHeader("Memory", { purpose: "What JARVIS remembers about you. Confirm it, correct it, or make it forget." }),
     messageRegion({ notice: state.notice, error: errors }),
-    overview,
-    renderJobs(state),
-    layout,
-    renderList(state),
-  ].filter(Boolean);
+    renderAutomaticMemory(state),
+    splitView([renderFilters(state), ...renderList(state)], [renderDetail(state)]),
+    renderInternals(state),
+  ];
 }
 
 export function createMemoryPanel(container, handlers, options = {}) {

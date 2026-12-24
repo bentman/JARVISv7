@@ -147,14 +147,36 @@
         <h2 id="advanced-panel-title">Advanced Controls</h2>
         <button id="advanced-panel-close" type="button">Close</button>
       </div>
+      <div id="advanced-restart" class="advanced-restart" hidden>
+        <p id="advanced-restart-text" role="status"></p>
+        <button id="advanced-restart-now" type="button" class="btn-primary">Restart now</button>
+      </div>
       <div class="advanced-panel-body">
         <nav id="advanced-panel-rail" class="advanced-panel-rail" aria-label="Advanced control categories">
-          <button type="button" data-category="providers" aria-selected="false" title="Providers &amp; Models">Provider Model Profiles</button>
-          <button type="button" data-category="settings" aria-selected="false">Settings</button>
-          <button type="button" data-category="memory" aria-selected="false">Memory</button>
-          <button type="button" data-category="actions" aria-selected="false">Actions</button>
-          <button type="button" data-category="extensions" aria-selected="false">Extensions</button>
-          <button type="button" data-category="agents" aria-selected="false">Agents</button>
+          <button type="button" data-category="providers" aria-selected="false">
+            <span class="rail-name">Models</span>
+            <span class="rail-note">What answers you</span>
+          </button>
+          <button type="button" data-category="memory" aria-selected="false">
+            <span class="rail-name">Memory</span>
+            <span class="rail-note">What JARVIS remembers</span>
+          </button>
+          <button type="button" data-category="actions" aria-selected="false">
+            <span class="rail-name">Actions</span>
+            <span class="rail-note">Approvals and history</span>
+          </button>
+          <button type="button" data-category="agents" aria-selected="false">
+            <span class="rail-name">Agents</span>
+            <span class="rail-note">Helpers you can run</span>
+          </button>
+          <button type="button" data-category="extensions" aria-selected="false">
+            <span class="rail-name">Extensions</span>
+            <span class="rail-note">Tools and connections</span>
+          </button>
+          <button type="button" data-category="settings" aria-selected="false">
+            <span class="rail-name">Settings</span>
+            <span class="rail-note">Language, look, web search</span>
+          </button>
         </nav>
         <div class="advanced-panel-detail">
           <section id="providers-panel" class="settings-panel" hidden></section>
