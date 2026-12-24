@@ -192,6 +192,8 @@ export function desktopResponses() {
     stop_wake_monitor: "",
     submit_text: { final_state: "IDLE", response_text: "Hello.", active_personality_profile_id: "default", profile_epoch: 1 },
     get_llm_config: { profiles: [], selection: {} },
+    get_model_download: { download: null },
+    get_hub_token: { source: null },
     get_local_models: { models: [], selected_model_id: "", loaded_model_id: null, fixed_by_environment: false, note: null },
     list_agents: { agents: [] },
     list_agent_runs: { records: [] },
@@ -239,7 +241,7 @@ export async function bootDesktop({ responses = {}, storage = {}, bridge = true 
   await import(new URL(`../src/main.js?boot=${++bootCount}`, import.meta.url));
 
   async function until(predicate, message) {
-    for (let attempt = 0; attempt < 200; attempt += 1) {
+    for (let attempt = 0; attempt < 600; attempt += 1) {
       if (predicate()) return;
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
@@ -254,6 +256,8 @@ export async function bootDesktop({ responses = {}, storage = {}, bridge = true 
     $: (selector) => window.document.querySelector(selector),
     until,
     close() {
+      // The panels are shared modules, so one left open would still be open in the next boot.
+      if (window.document.querySelector("#advanced-panel")?.open) window.document.querySelector("#advanced-panel-close").click();
       window.close();
       globalThis.window = previous.window;
       globalThis.document = previous.document;

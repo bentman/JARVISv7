@@ -225,7 +225,7 @@ class LocalLLMSidecarService:
                 except (TimeoutError, subprocess.TimeoutExpired):
                     process.kill()
                     process.wait(timeout=self._stop_timeout_seconds)
-            if isinstance(process, _OwnedServerProcess):
+            if isinstance(process, OwnedProcess):
                 process.release()
         self._process = None
         self._clear_adoption()
@@ -471,8 +471,8 @@ def _fit_installed_launch(resolution: LLMServeProfileResolution) -> LLMServeProf
     return replace(resolution, launch=launch)
 
 
-class _OwnedServerProcess(subprocess.Popen[bytes]):
-    """A server whose model processes stop with it, even when this backend is killed."""
+class OwnedProcess(subprocess.Popen[bytes]):
+    """A process whose children stop with it, even when this backend is killed."""
 
     def __init__(self, argv: list[str], **popen: Any) -> None:
         if sys.platform == "linux":
@@ -492,7 +492,7 @@ class _OwnedServerProcess(subprocess.Popen[bytes]):
         _close_job(job)
 
 
-class _GenieXServerProcess(_OwnedServerProcess):
+class _GenieXServerProcess(OwnedProcess):
     """Reads the allocated context from the server log.
 
     The log also carries prompts, so every line is consumed and none is kept or forwarded.
@@ -517,8 +517,8 @@ def _server_factory(resolution: LLMServeProfileResolution) -> ProcessFactory:
         return _GenieXServerProcess
     if resolution.server == "helper":
         # A helper build loads its backend libraries from its own folder.
-        return partial(_OwnedServerProcess, cwd=resolution.binary_path.parent)
-    return _OwnedServerProcess
+        return partial(OwnedProcess, cwd=resolution.binary_path.parent)
+    return OwnedProcess
 
 
 def _resolution_signature(resolution: LLMServeProfileResolution) -> tuple[str, str, str]:

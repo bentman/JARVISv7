@@ -16,6 +16,7 @@ from backend.app.hardware.llama_runtime import (
 from backend.app.hardware.preflight import PreflightResult
 from backend.app.models.catalog import ModelCatalogError, ModelEntry, get_model_entry
 from backend.app.models.geniex_store import served_name, stored_model
+from backend.app.models.library import cached_weights
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,8 +75,8 @@ def resolve_llm_serve_profile(
     geniex_model = stored_model(selected_entry)
     # The GenieX copy is a plain GGUF, so llama.cpp can read it too.
     model_path = selected_entry.local_path
-    if geniex_model is not None and not model_path.is_file():
-        model_path = geniex_model
+    if not model_path.is_file():
+        model_path = geniex_model or cached_weights(selected_entry) or model_path
     geniex_unavailable = geniex_unavailable or _geniex_model_unavailable(selected_entry, geniex_model)
 
     candidates = _host_profiles(config, selected_entry.name, profile)

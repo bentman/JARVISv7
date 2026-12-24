@@ -1,0 +1,268 @@
+"""Search Hugging Face for chat models and describe what a repository offers this computer."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
+from pathlib import PurePosixPath
+from typing import Any, Literal
+
+import httpx
+from backend.app.core.capabilities import HardwareProfile
+from backend.app.hardware.llama_runtime import host_servers, memory_fit
+from backend.app.models.gguf import GgufDetails, parse_gguf_header
+from backend.app.models.library import LocalModel, gguf_versions, is_drafter, is_weights
+from backend.app.services.llm_provider_profiles import LLMProviderProfileStore
+from huggingface_hub import HfApi, get_token, hf_hub_url
+from huggingface_hub.errors import (
+    GatedRepoError,
+    HfHubHTTPError,
+    HFValidationError,
+    RepositoryNotFoundError,
+)
+from huggingface_hub.utils import build_hf_headers
+
+SearchOrder = Literal["trending_score", "downloads", "likes", "last_modified"]
+
+TOKEN_OWNER = "service:huggingface"
+_TOKEN_NAME = "token"
+_SEARCH_LIMIT = 40
+# The file describes itself in its first few kilobytes; the tokenizer tables that follow are skipped.
+_HEADER_BYTES = 256 * 1024
+_TIMEOUT_SECONDS = 15.0
+_COMPANION_ARCHITECTURES = frozenset({"dflash", "eagle3", "clip"})
+_UNCOMPRESSED = frozenset({"F32", "F16", "BF16"})
+# Below four bits answers get noticeably worse, so a smaller version is offered but never suggested.
+_LOW_BITS = re.compile(r"Q[1-3]_")
+# Room for the conversation beside the model on the GPU.
+_CONTEXT_BYTES = 2 * 1024**3
+
+
+class ModelHubError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class HubModel:
+    repository: str
+    downloads: int
+    likes: int
+    updated_at: str | None
+    gated: bool
+    architecture: str | None
+    parameters: int | None
+    context_length: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class HubVersion:
+    quantization: str
+    files: tuple[str, ...]
+    size_bytes: int
+    fit: str
+    recommended: bool = False
+    installed_model_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class HubRepository:
+    model: HubModel
+    license: str | None
+    base_models: tuple[str, ...]
+    details: GgufDetails | None
+    versions: list[HubVersion] = field(default_factory=list)
+
+
+class ModelHub:
+    def __init__(self, store: LLMProviderProfileStore) -> None:
+        self._store = store
+
+    def token(self) -> str | None:
+        """The token saved in JARVIS, or the one this computer already uses for Hugging Face."""
+        return self._store.read_secret(TOKEN_OWNER, _TOKEN_NAME) or get_token()
+
+    def token_source(self) -> str | None:
+        if self._store.has_secret(TOKEN_OWNER, _TOKEN_NAME):
+            return "jarvis"
+        return "computer" if get_token() else None
+
+    def save_token(self, token: str) -> None:
+        cleaned = token.strip()
+        if not cleaned:
+            raise ModelHubError("Enter a Hugging Face token.")
+        try:
+            HfApi(token=cleaned).whoami()
+        except HfHubHTTPError as exc:
+            if exc.response is not None and exc.response.status_code in {401, 403}:
+                raise ModelHubError("Hugging Face did not accept this token.") from exc
+            raise ModelHubError("The token could not be checked with Hugging Face.") from exc
+        except (httpx.HTTPError, OSError, ValueError) as exc:
+            raise ModelHubError("Hugging Face could not be reached to check the token.") from exc
+        self._store.write_secret(TOKEN_OWNER, _TOKEN_NAME, cleaned)
+
+    def remove_token(self) -> None:
+        self._store.delete_secret(TOKEN_OWNER, _TOKEN_NAME)
+
+    def search(self, query: str, order: SearchOrder) -> list[HubModel]:
+        with _hub_errors(query):
+            found = HfApi(token=self._api_token()).list_models(
+                search=_search_text(query) or None,
+                filter="gguf",
+                sort=order,
+                limit=_SEARCH_LIMIT,
+                expand=["downloads", "likes", "gated", "gguf", "lastModified", "siblings"],
+            )
+            return [_hub_model(info) for info in found if _can_chat(info)]
+
+    def repository(
+        self, repository: str, profile: HardwareProfile, installed: list[LocalModel]
+    ) -> HubRepository:
+        token = self._api_token()
+        with _hub_errors(repository):
+            info = HfApi(token=token).model_info(repository, files_metadata=True, timeout=_TIMEOUT_SECONDS)
+        sizes = {sibling.rfilename: int(sibling.size or 0) for sibling in info.siblings or []}
+        weights = [PurePosixPath(name) for name in sizes if name.endswith(".gguf")]
+        local = {
+            str(model.entry.source.get("file")): model.model_id
+            for model in installed
+            if model.installed and model.repository.casefold() == info.id.casefold()
+        }
+        versions = [
+            HubVersion(
+                quantization=quantization,
+                files=tuple(str(file) for file in files),
+                size_bytes=(size := sum(sizes[str(file)] for file in files)),
+                fit=download_fit(profile, size),
+                installed_model_id=local.get(files[0].name),
+            )
+            for quantization, files in gguf_versions(path for path in weights if is_weights(path)).items()
+        ]
+        versions.sort(key=lambda version: version.size_bytes)
+        card: dict[str, Any] = info.card_data.to_dict() if info.card_data else {}
+        details = None
+        # A drafter is far smaller than its model, so only the smallest files can be one.
+        while versions:
+            details = _remote_details(info.id, str(info.sha), versions[0].files[0], token)
+            if details is None or not is_drafter(details, versions[0].size_bytes):
+                break
+            versions.pop(0)
+        base = card.get("base_model") or []
+        return HubRepository(
+            model=_described_by_file(_hub_model(info), details),
+            license=str(card.get("license_name") or card.get("license") or "") or None,
+            base_models=tuple([base] if isinstance(base, str) else base),
+            details=details,
+            versions=_with_recommendation(versions, profile),
+        )
+
+    def _api_token(self) -> str | bool:
+        # False keeps the library from looking for a token again after none was found.
+        return self.token() or False
+
+
+def download_fit(profile: HardwareProfile, size_bytes: int) -> str:
+    fit = memory_fit(profile, size_bytes)
+    # The NPU shares system memory.
+    return "npu" if fit != "too_large" and "geniex" in host_servers(profile) else fit
+
+
+def _with_recommendation(versions: list[HubVersion], profile: HardwareProfile) -> list[HubVersion]:
+    """Mark the version to try first: the closest to the original that stays quick here."""
+    best = _recommended(versions, profile)
+    return [
+        HubVersion(v.quantization, v.files, v.size_bytes, v.fit, v is best, v.installed_model_id) for v in versions
+    ]
+
+
+def _recommended(versions: list[HubVersion], profile: HardwareProfile) -> HubVersion | None:
+    named = {version.quantization: version for version in versions if version.fit != "too_large"}
+    on_gpu = [
+        version
+        for version in versions
+        if memory_fit(profile, version.size_bytes + _CONTEXT_BYTES) == "gpu"
+        and version.quantization not in _UNCOMPRESSED
+        and not _LOW_BITS.search(version.quantization)
+    ]
+    if on_gpu:
+        return max(on_gpu, key=lambda version: version.size_bytes)
+    if any(version.fit == "npu" for version in versions) and "Q4_0" in named:
+        return named["Q4_0"]
+    for quantization in ("Q4_K_M", "UD-Q4_K_XL", "Q4_K_S", "Q4_0"):
+        if quantization in named:
+            return named[quantization]
+    # Nothing has a usual name, so the smallest that still answers well is the safe start.
+    usual = (version for version in named.values() if not _LOW_BITS.search(version.quantization))
+    return next(usual, None) or next(iter(named.values()), None)
+
+
+def _remote_details(repository: str, revision: str, file: str, token: str | bool) -> GgufDetails | None:
+    """The version's own description, read from the start of the file without downloading it."""
+    try:
+        response = httpx.get(
+            hf_hub_url(repository, file, revision=revision),
+            headers={**build_hf_headers(token=token), "Range": f"bytes=0-{_HEADER_BYTES - 1}"},
+            follow_redirects=True,
+            timeout=_TIMEOUT_SECONDS,
+        )
+        response.raise_for_status()
+    except httpx.HTTPError:
+        return None
+    return parse_gguf_header(response.content)
+
+
+def _describes_companion(info: Any) -> bool:
+    """Hugging Face describes a repository by one of its files, which can be a drafter or vision part."""
+    return str((info.gguf or {}).get("architecture")) in _COMPANION_ARCHITECTURES
+
+
+def _can_chat(info: Any) -> bool:
+    files = [PurePosixPath(sibling.rfilename) for sibling in info.siblings or []]
+    if not any(file.suffix == ".gguf" and is_weights(file) for file in files):
+        return False
+    # Embedding, speech, and image models have no chat template.
+    return _describes_companion(info) or bool((info.gguf or {}).get("chat_template"))
+
+
+def _described_by_file(model: HubModel, details: GgufDetails | None) -> HubModel:
+    if model.architecture or details is None:
+        return model
+    return replace(model, architecture=details.architecture, context_length=details.context_length)
+
+
+def _hub_model(info: Any) -> HubModel:
+    header = {} if _describes_companion(info) else info.gguf or {}
+    return HubModel(
+        repository=info.id,
+        downloads=int(info.downloads or 0),
+        likes=int(info.likes or 0),
+        updated_at=info.last_modified.isoformat() if info.last_modified else None,
+        gated=bool(info.gated),
+        architecture=header.get("architecture"),
+        parameters=header.get("total"),
+        context_length=header.get("context_length"),
+    )
+
+
+def _search_text(query: str) -> str:
+    """Also accepts a pasted model page address."""
+    text = query.strip().removeprefix("https://").removeprefix("http://").removeprefix("www.")
+    if not text.startswith("huggingface.co/"):
+        return text
+    return "/".join(text.removeprefix("huggingface.co/").split("?")[0].split("/")[:2])
+
+
+@contextmanager
+def _hub_errors(subject: str) -> Iterator[None]:
+    try:
+        yield
+    except GatedRepoError as exc:
+        raise ModelHubError(f"{subject} asks you to accept its terms on Hugging Face first.") from exc
+    except (RepositoryNotFoundError, HFValidationError) as exc:
+        raise ModelHubError(f"{subject} was not found on Hugging Face.") from exc
+    except HfHubHTTPError as exc:
+        code = exc.response.status_code if exc.response is not None else "an error"
+        raise ModelHubError(f"Hugging Face answered with {code}. Try again in a moment.") from exc
+    except (httpx.HTTPError, OSError) as exc:
+        raise ModelHubError("Hugging Face could not be reached.") from exc

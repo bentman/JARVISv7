@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 from backend.app.actions.catalog import CapabilityObservation
 from backend.app.api.app import install_capability_error_handler
 from backend.app.api.routes import llm_config
 from backend.app.core.capabilities import HardwareProfile
+from backend.app.core.paths import MODELS_DIR
 from backend.app.core.settings import Settings
 from backend.app.models.catalog import ModelEntry
 from backend.app.models.gguf import GgufDetails
@@ -309,6 +311,7 @@ def test_operator_chooses_a_local_model_and_its_settings(tmp_path, monkeypatch):
         size_bytes=3 * 1024**3,
         store="huggingface",
         details=GgufDetails(context_length=8192, sampling={"temperature": 0.3}),
+        files=(MODELS_DIR / "llm" / "Cached.gguf",),
     )
     missing = replace(cached, entry=ModelEntry("llm", "org/Missing:Q8_0", entry.config), installed=False)
     monkeypatch.setattr(model_library, "list_local_models", lambda: [cached, missing])
@@ -350,6 +353,9 @@ def test_operator_chooses_a_local_model_and_its_settings(tmp_path, monkeypatch):
     assert body["loaded_context"] == 8192
     shown = body["models"][0]
     assert shown["fit"] == "memory"
+    assert Path(shown["path"]) == MODELS_DIR / "llm" / "Cached.gguf"
+    assert Path(shown["shown_path"]) == Path("models/llm/Cached.gguf")
+    assert body["models"][1]["path"] is None
     assert shown["settings"]["temperature"] == 0.3
     assert shown["setting_sources"] == {"max_tokens": "default", "temperature": "file", "context_size": "you"}
     assert shown["overrides"] == {"context_size": 4096}

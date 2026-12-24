@@ -70,7 +70,8 @@ export function labeledValue(parent, label, value) {
   const row = document.createElement("div");
   row.className = "panel-field-row";
   appendText(row, label, "dt");
-  appendText(row, formatValue(value), "dd");
+  if (value?.nodeType) appendText(row, "", "dd").append(value);
+  else appendText(row, formatValue(value), "dd");
   parent.appendChild(row);
   return row;
 }

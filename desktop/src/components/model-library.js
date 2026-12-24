@@ -1,9 +1,10 @@
 // The models on this computer: what each one is, which one answers, and how it is served.
 import { button, buttonRow, facts, field, listRow, option, statusBadge } from "./ui/dom.js";
+import { confirmDestructive } from "./ui/confirm.js";
 import { errorMessage } from "./ui/format.js";
 import { disclosure, splitView } from "./ui/panel.js";
 
-const FIT_TEXT = {
+export const FIT_TEXT = {
   npu: "Runs on the NPU",
   gpu: "Fits on the GPU",
   split: "Shared by GPU and memory",
@@ -56,7 +57,21 @@ function modelBadge(model, payload) {
   return null;
 }
 
-function modelFacts(model, payload) {
+// The folder gives way first on a narrow panel, so the file name stays readable.
+function pathButton(model, payload, openFolder) {
+  const cut = Math.max(model.shown_path.lastIndexOf("/"), model.shown_path.lastIndexOf("\\"));
+  const node = button("", {
+    variant: "ghost",
+    focusKey: "model:path",
+    title: `Open in ${payload.os_name === "windows" ? "Explorer" : "Files"}\n${model.path}`,
+    onClick: openFolder,
+  });
+  node.classList.add("model-path");
+  node.append(element("span", model.shown_path.slice(0, cut)), element("span", model.shown_path.slice(cut)));
+  return node;
+}
+
+function modelFacts(model, payload, openFolder) {
   const loaded = model.model_id === payload.loaded_model_id;
   const accelerator = String(payload.loaded_accelerator || "").split(".")[0].toUpperCase();
   const entries = [
@@ -68,6 +83,7 @@ function modelFacts(model, payload) {
     ["Made from", (model.base_models || []).join(", ")],
     ["License", model.license],
     ["Stored in", model.installed && STORE_TEXT[model.store]],
+    ["Path", model.shown_path && pathButton(model, payload, openFolder)],
   ];
   return facts(entries.filter(([, value]) => value));
 }
@@ -212,12 +228,38 @@ export function createModelLibrary(initial, handlers, callbacks = {}) {
     }
   };
 
+  const remove = async (model) => {
+    const shared = model.store === "huggingface" ? " Other programs that use the Hugging Face cache lose it too." : "";
+    const confirm = callbacks.confirm || confirmDestructive;
+    if (!await confirm(
+      `${model.title} ${model.quantization} (${formatSize(model.size_bytes)}) is deleted from this computer.${shared} You can download it again later.`,
+      { title: "Delete this model?", confirmLabel: "Delete model" },
+    )) return;
+    status.className = "panel-notice";
+    status.textContent = "Deleting…";
+    try {
+      payload = await handlers.deleteLocalModel(model.model_id);
+      render();
+      status.textContent = `${model.title} ${model.quantization} was deleted.`;
+      callbacks.onDeleted?.();
+    } catch (error) {
+      status.className = "panel-error";
+      status.textContent = `The model could not be deleted: ${errorMessage(error)}`;
+    }
+  };
+
   const detail = (model) => {
     const chosen = model.model_id === payload.selected_model_id;
-    const use = button(model.model_id === payload.loaded_model_id && chosen ? "In use" : chosen ? "Chosen" : "Use this model", {
+    const inUse = chosen || model.model_id === payload.loaded_model_id;
+    const use = !model.installed ? button("Download", {
+      variant: "primary",
+      focusKey: "model:download",
+      disabled: callbacks.downloading?.(),
+      onClick: () => callbacks.onDownload?.(model),
+    }) : button(model.model_id === payload.loaded_model_id && chosen ? "In use" : chosen ? "Chosen" : "Use this model", {
       variant: "primary",
       focusKey: "model:use",
-      disabled: chosen || !model.installed || payload.fixed_by_environment,
+      disabled: chosen || payload.fixed_by_environment,
       onClick: () => choose(model),
     });
     const heading = element("div", "", "model-heading");
@@ -228,11 +270,25 @@ export function createModelLibrary(initial, handlers, callbacks = {}) {
       heading,
       status,
       model.fit === "too_large" && element("p", "This model needs more memory than this computer has, so it may not start.", "panel-error"),
-      modelFacts(model, payload),
+      modelFacts(model, payload, async () => {
+        try {
+          await handlers.openModelFolder(model.model_id);
+        } catch (error) {
+          status.className = "panel-error";
+          status.textContent = `The folder could not be opened: ${errorMessage(error)}`;
+        }
+      }),
       model.installed && settingsForm(model, handlers, {
         onRestartRequired: callbacks.onRestartRequired,
         onSaved: (updated) => { payload = updated; },
       }),
+      model.installed && buttonRow(button("Delete from this computer", {
+        variant: "danger",
+        focusKey: "model:delete",
+        disabled: inUse,
+        title: inUse ? "Use another model before deleting this one" : "",
+        onClick: () => remove(model),
+      })),
     ];
   };
 
@@ -269,5 +325,12 @@ export function createModelLibrary(initial, handlers, callbacks = {}) {
   };
 
   render();
-  return root;
+  return {
+    node: root,
+    render,
+    reload: async () => {
+      payload = await handlers.getLocalModels();
+      render();
+    },
+  };
 }

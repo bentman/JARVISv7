@@ -5,15 +5,17 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Any
+from pathlib import Path, PurePath
+from typing import Any, TypeVar
 
 from backend.app.models.catalog import ModelCatalogError, ModelEntry, list_models, load_catalog
 from backend.app.models.geniex_store import geniex_store, served_name, stored_model
 from backend.app.models.gguf import GgufDetails, read_gguf_details
 
 _SPLIT = re.compile(r"-(\d{5})-of-(\d{5})$", re.IGNORECASE)
+_AnyPath = TypeVar("_AnyPath", bound=PurePath)
 _QUANT = re.compile(
     r"(?:^|[-_.])((?:UD-)?(?:IQ[1-4]_(?:XXS|XS|S|M|NL)|Q[2-8]_(?:K(?:_(?:S|M|L|XL))?|[01])"
     r"|NVFP4|MXFP4|BF16|F16|F32))(?=[-_.]|$)",
@@ -51,6 +53,7 @@ class LocalModel:
     shipped: bool = False
     installed: bool = True
     details: GgufDetails | None = None
+    files: tuple[Path, ...] = ()
 
     @property
     def model_id(self) -> str:
@@ -78,6 +81,62 @@ def hugging_face_cache() -> Path:
     if value := os.environ.get("HF_HOME"):
         return Path(value) / "hub"
     return Path.home() / ".cache" / "huggingface" / "hub"
+
+
+def repository_folder(repository: str) -> Path:
+    return hugging_face_cache() / f"models--{repository.replace('/', '--')}"
+
+
+def cached_weights(entry: ModelEntry) -> Path | None:
+    """The catalog model's file in the Hugging Face cache."""
+    source = entry.source
+    if source.get("type") != "huggingface" or not source.get("repo_id") or not source.get("file"):
+        return None
+    for snapshot in _snapshots(repository_folder(str(source["repo_id"]))):
+        path = snapshot / str(source["file"])
+        if path.is_file() and path.stat().st_size > 0:
+            return path
+    return None
+
+
+# A drafter guesses ahead for one particular model and cannot answer on its own. "MTP" counts only
+# at the start of a name: elsewhere it marks a full model with its drafter built in.
+_DRAFTER_NAME = re.compile(
+    r"^mtp[-_.]|(?:^|[-_.])(?:dflash\d*|dspark\d*|eagle-?3|lilicorr|draft|drafter|fastmtp)(?=[-_.]|$)", re.IGNORECASE
+)
+_DRAFTER_ARCHITECTURE = re.compile(r"^(?:dflash.*|eagle3|.*-assistant)$")
+_PLAIN_SIZE = re.compile(r"^(\d+(?:\.\d+)?)([BM])$", re.IGNORECASE)
+
+
+def is_weights(path: PurePath) -> bool:
+    """Whether a file's name fits a model, not a vision part, drafter, or calibration data."""
+    name = path.name.casefold()
+    if "mmproj" in name or _DRAFTER_NAME.search(path.stem):
+        return False
+    # Calibration data has no quantization; a model's name can mention the data it was made with.
+    return "imatrix" not in name or _QUANT.search(path.stem) is not None
+
+
+def is_drafter(details: GgufDetails, size_bytes: int) -> bool:
+    """What the header shows when the name does not."""
+    if _DRAFTER_ARCHITECTURE.match(details.architecture):
+        return True
+    # A drafter can carry its model's own description, but holds under one bit for each parameter.
+    size = _PLAIN_SIZE.match(details.size_label)
+    parameters = float(size.group(1)) * (1e9 if size.group(2).upper() == "B" else 1e6) if size else 0
+    return size_bytes * 8 < parameters
+
+
+def gguf_versions(paths: Iterable[_AnyPath]) -> dict[str, list[_AnyPath]]:
+    """Files grouped by quantization, with the parts of a split file together in order."""
+    groups: dict[tuple[PurePath, str], list[_AnyPath]] = {}
+    for path in sorted(paths):
+        groups.setdefault((path.parent, _SPLIT.sub("", path.stem)), []).append(path)
+    versions: dict[str, list[_AnyPath]] = {}
+    for (_folder, stem), files in groups.items():
+        quantization = _quantization(files[0])
+        versions[stem if quantization in versions else quantization] = files
+    return versions
 
 
 def list_local_models(*, cache: Path | None = None) -> list[LocalModel]:
@@ -192,43 +251,42 @@ def _template(model: LocalModel) -> dict[str, Any]:
 def _shipped_model(name: str, config: dict[str, Any]) -> LocalModel:
     entry = ModelEntry("llm", name, config)
     stored = stored_model(entry)
-    path = entry.local_path if entry.local_path.is_file() else stored
+    cached = cached_weights(entry)
+    path = entry.local_path if entry.local_path.is_file() else stored or cached
     return LocalModel(
         entry=entry,
         title=str(entry.source.get("repo_id") or name).split("/")[-1].removesuffix("-GGUF"),
         quantization=str(config.get("quantization") or "").upper(),
         size_bytes=path.stat().st_size if path else int(entry.source.get("expected_size_mb", 0)) * 1_000_000,
-        store="geniex" if path is not None and path == stored else "jarvis",
+        store="jarvis" if path in (None, entry.local_path) else "geniex" if path == stored else "huggingface",
         shipped=True,
         installed=path is not None,
         details=read_gguf_details(path) if path else None,
+        files=(path,) if path else (),
     )
 
 
 def _repository_models(repository: str, weights: list[Path], store: str) -> list[LocalModel]:
     models: list[LocalModel] = []
-    taken: set[str] = set()
-    for path in weights:
+    for quantization, parts in gguf_versions(weights).items():
+        path = parts[0]
         split = _SPLIT.search(path.stem)
-        if split and int(split.group(1)) != 1:
-            continue
-        parts = _split_parts(path, split) if split else [path]
         details = read_gguf_details(path)
-        # Speech, embedding, and draft models have no chat template and cannot hold a conversation.
-        if not all(part.is_file() for part in parts) or details is None or not details.has_chat_template:
+        # Speech and embedding models have no chat template and cannot hold a conversation.
+        if (split and len(parts) != int(split.group(2))) or details is None or not details.has_chat_template:
             continue
-        quantization = _quantization(path)
-        if quantization in taken:
-            quantization = path.stem
-        taken.add(quantization)
+        size_bytes = sum(part.stat().st_size for part in parts)
+        if is_drafter(details, size_bytes):
+            continue
         models.append(
             LocalModel(
                 entry=_entry(repository, quantization, path),
                 title=repository.split("/")[-1].removesuffix("-GGUF").removesuffix("-gguf"),
                 quantization=quantization,
-                size_bytes=sum(part.stat().st_size for part in parts),
+                size_bytes=size_bytes,
                 store=store,
                 details=details,
+                files=tuple(parts),
             )
         )
     return models
@@ -256,53 +314,42 @@ def _entry(repository: str, quantization: str, path: Path) -> ModelEntry:
     )
 
 
-def _quantization(path: Path) -> str:
+def _quantization(path: PurePath) -> str:
     for text in (_SPLIT.sub("", path.stem), path.parent.name):
         if match := _QUANT.search(text):
             return match.group(1).upper()
     return _SPLIT.sub("", path.stem)
 
 
-def _split_parts(path: Path, split: re.Match[str]) -> list[Path]:
-    prefix = path.stem[: split.start()]
-    total = split.group(2)
-    return [path.with_name(f"{prefix}-{index:05d}-of-{total}.gguf") for index in range(1, int(total) + 1)]
-
-
-def _is_weights(path: Path) -> bool:
-    name = path.name.casefold()
-    return "mmproj" not in name and "imatrix" not in name and not name.startswith("mtp-")
-
-
 def _cached_weights(root: Path) -> list[tuple[str, list[Path], str]]:
     found: list[tuple[str, list[Path], str]] = []
     for folder in sorted(root.glob("models--*--*")):
-        snapshot = _snapshot(folder)
-        if snapshot is None:
-            continue
         owner, name = folder.name.removeprefix("models--").split("--", 1)
-        weights = sorted(path for path in snapshot.rglob("*.gguf") if _is_weights(path))
-        found.append((f"{owner}/{name}", weights, "huggingface"))
+        weights: dict[Path, Path] = {}
+        for snapshot in _snapshots(folder):
+            for path in snapshot.rglob("*.gguf"):
+                # A version downloaded before the repository last changed is still on this computer.
+                if is_weights(path):
+                    weights.setdefault(path.relative_to(snapshot), path)
+        found.append((f"{owner}/{name}", list(weights.values()), "huggingface"))
     return found
 
 
-def _snapshot(folder: Path) -> Path | None:
-    snapshots = folder / "snapshots"
+def _snapshots(folder: Path) -> list[Path]:
+    """The repository's revisions on this computer, the current one first."""
     try:
-        current = snapshots / (folder / "refs" / "main").read_text(encoding="utf-8").strip()
-        if current != snapshots and current.is_dir():
-            return current
+        current = (folder / "refs" / "main").read_text(encoding="utf-8").strip()
     except OSError:
-        pass
-    others = [path for path in snapshots.glob("*") if path.is_dir()]
-    return max(others, key=lambda path: path.stat().st_mtime, default=None)
+        current = ""
+    found = [path for path in (folder / "snapshots").glob("*") if path.is_dir()]
+    return sorted(found, key=lambda path: (path.name == current, path.stat().st_mtime), reverse=True)
 
 
 def _geniex_weights(store: Path) -> list[tuple[str, list[Path], str]]:
     return [
         (
             f"{manifest.parent.parent.name}/{manifest.parent.name}",
-            sorted(path for path in manifest.parent.glob("*.gguf") if _is_weights(path)),
+            sorted(path for path in manifest.parent.glob("*.gguf") if is_weights(path)),
             "geniex",
         )
         for manifest in sorted((store / "models").glob("*/*/geniex.json"))

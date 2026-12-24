@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import io
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -16,8 +15,6 @@ REPO_ROOT = SCRIPT_DIR.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-os.environ.setdefault("HF_HOME", str(REPO_ROOT / "cache" / "huggingface"))
-
 import httpx
 from backend.app.core.capabilities import HardwareProfile
 from backend.app.core.logging import configure_logging, emit_host_fingerprint
@@ -29,9 +26,12 @@ from backend.app.hardware.llama_runtime import (
 from backend.app.hardware.provisioning import resolve_required_extras
 from backend.app.models.catalog import ModelEntry, get_model_entry, list_models
 from backend.app.models.geniex_store import served_name, stored_model
+from backend.app.models.library import cached_weights, hugging_face_cache
 from backend.app.models.llm_selection import select_llm_model
 from huggingface_hub import hf_hub_download
 
+# Speech and wake files are copied into `models/`, so their downloads stay out of the shared cache.
+STAGING_CACHE = REPO_ROOT / "cache" / "huggingface" / "hub"
 MODEL_FAMILIES = ("stt", "tts", "wake")
 ALL_FAMILIES = (*MODEL_FAMILIES, "llm")
 
@@ -197,7 +197,7 @@ def _verify_entry(entry: ModelEntry) -> dict[str, Any]:
     present: list[str] = []
     for file_name, _source_ref in _source_files(entry):
         target = _target_for_file(entry, file_name)
-        if target.exists() and target.is_file() and target.stat().st_size > 0:
+        if (target.exists() and target.is_file() and target.stat().st_size > 0) or (entry.family == "llm" and cached_weights(entry) is not None):
             present.append(file_name)
         else:
             missing.append(file_name)
@@ -300,6 +300,14 @@ def _download_huggingface(entry: ModelEntry, dry_run: bool) -> list[str]:
     if not isinstance(repo_id, str) or not repo_id:
         raise ValueError(f"model '{entry.name}' is missing Hugging Face repo_id")
 
+    if entry.family == "llm":
+        # The language model is served from the cache `llama` and the model library read.
+        files = _source_files(entry)
+        if not dry_run:
+            for _file_name, source_ref in files:
+                hf_hub_download(repo_id=repo_id, filename=source_ref, cache_dir=hugging_face_cache())
+        return [file_name for file_name, _source_ref in files]
+
     acquired: list[str] = []
     if not dry_run:
         target_root = entry.local_path.parent if _entry_targets_single_file(entry) else entry.local_path
@@ -316,7 +324,7 @@ def _download_huggingface(entry: ModelEntry, dry_run: bool) -> list[str]:
         if dry_run:
             acquired.append(file_name)
             continue
-        downloaded = Path(hf_hub_download(repo_id=repo_id, filename=repo_filename))
+        downloaded = Path(hf_hub_download(repo_id=repo_id, filename=repo_filename, cache_dir=STAGING_CACHE))
         shutil.copyfile(downloaded, target)
         if target.stat().st_size <= 0:
             raise RuntimeError(f"downloaded zero-byte file: {target}")

@@ -99,7 +99,7 @@ Open **Advanced Controls -> Models** in the desktop app.
 
 ### Your Models
 
-This tab lists the chat models on this computer: the ones JARVIS ships with, GGUF files in the Hugging Face cache (`~/.cache/huggingface`, or `HF_HOME`), and the GenieX store. Each entry shows its size, whether it fits the GPU, NPU, or memory, and what its file says about it.
+This tab lists the chat models on this computer: the ones JARVIS ships with, GGUF files in the Hugging Face cache (`~/.cache/huggingface`, or `HF_HOME`), and the GenieX store. Each entry shows its size, whether it fits the GPU, NPU, or memory, what its file says about it, and where it is stored. Select the path to open its folder.
 
 1. Choose a model and select **Use this model**, then **Restart now**.
 2. Change its settings if you want to; they save as you change them. The line under each setting says where its value comes from. Clear a field, or use **Reset to standard**, to bring the model's own value back.
@@ -107,6 +107,20 @@ This tab lists the chat models on this computer: the ones JARVIS ships with, GGU
 Temperature, reply length, and the sampling settings apply to the next reply. Context, GPU layers, and context memory apply after a restart. Agent and web search answers are held to 384 tokens. Models answer without a thinking step.
 
 A value in `LLM_MODEL_ID` overrides the choice made here.
+
+**Delete from this computer** removes that version's files from where they are stored, so other programs that share the Hugging Face cache or the GenieX store lose it too. The model that is answering, and the one that answers after a restart, cannot be deleted.
+
+### Explore
+
+This tab searches Hugging Face for chat models in GGUF form. JARVIS contacts Hugging Face only when you open it.
+
+1. Search by name, then choose a model. Each version shows its size and whether it fits this computer; the suggested one is the best quality that leaves room to talk.
+2. Select **Download**. One download runs at a time, continues while the panel is closed, and stops if the backend stops. **Cancel download** removes the unfinished file.
+3. When it is ready, choose it in **Your models**.
+
+Downloads go to the Hugging Face cache, or to the GenieX store on a Snapdragon NPU host with GenieX installed.
+
+**Hugging Face token** is optional: it makes downloads faster and opens models that need a sign-in. JARVIS uses a token already set up on this computer; one saved here is encrypted and is used first. For a model that asks you to accept terms, accept them on its page before downloading.
 
 ### Connections
 
@@ -147,12 +161,12 @@ On a Snapdragon NPU host, JARVIS serves the local model with the `geniex` comman
 
 - **Server:** JARVIS runs its own `geniex serve` on `LLM_SERVE_PORT` and stops only that process. It never adopts or stops another GenieX server; if something else holds the port, the model is reported unavailable.
 - **Context:** 8,192 tokens (`ctx_size` in `config/models/llm.yaml`). NPU memory comes out of system memory; at 16,384 a 16 GB machine was left with under 1 GB.
-- **Model:** GenieX serves only models in its own store (`~\.cache\geniex`, or `GENIEX_DATADIR`), so there `scripts/ensure_models.py` has GenieX pull the catalog's model by its Hugging Face name, such as `Qwen/Qwen3-4B-GGUF:Q4_K_M`, when the store lacks it. Other programs that use GenieX can share it. JARVIS never removes or changes stored models, and starting it never downloads one. `llama` reads the same file when `models/llm` has no copy.
+- **Model:** GenieX serves only models in its own store (`~\.cache\geniex`, or `GENIEX_DATADIR`), so there `scripts/ensure_models.py` has GenieX pull the catalog's model by its Hugging Face name, such as `Qwen/Qwen3-4B-GGUF:Q4_K_M`, when the store lacks it. Other programs that use GenieX can share it. Starting JARVIS never downloads or removes a model. `llama` reads the same file when it has no copy of its own.
 - **Differences handled by JARVIS:** GenieX ignores `response_format` and stop sequences and silently truncates an oversized prompt, so JARVIS sends a grammar, trims stop sequences, and reports the overflow as an error.
 
 ## Model Acquisition
 
-`scripts/ensure_models.py` manages `stt`, `tts`, `wake`, and `llm` model families.
+`scripts/ensure_models.py` manages `stt`, `tts`, `wake`, and `llm` model families. Voice models go in `models/`; the LLM goes in the Hugging Face cache, or the GenieX store on a Snapdragon NPU host. A copy already in `models/llm` is still used.
 
 Verify one family:
 

@@ -535,6 +535,7 @@ test("prompt draft must be restored on submit_text failure, and prompt history r
 test("Your models must save a changed setting, bring back the model's value, and mark a restart only when one is needed", async () => {
   const model = {
     model_id: "org/Small-GGUF:Q4_K_M", title: "Small", repository: "org/Small-GGUF", quantization: "Q4_K_M",
+    shown_path: "C:\\hub\\Small-Q4_K_M.gguf", path: "C:\\hub\\Small-Q4_K_M.gguf",
     size_bytes: 5e9, store: "huggingface", shipped: false, installed: true, fit: "gpu", base_models: [],
     settings: { temperature: 0.7, top_k: 20 }, setting_sources: { temperature: "file", top_k: "template" }, overrides: {},
   };
@@ -542,7 +543,7 @@ test("Your models must save a changed setting, bring back the model's value, and
   const saved = [];
   const listing = () => ({
     models: [model, other], selected_model_id: model.model_id, loaded_model_id: model.model_id,
-    loaded_context: 8192, loaded_accelerator: "cuda", fixed_by_environment: false, note: null,
+    loaded_context: 8192, loaded_accelerator: "cuda", fixed_by_environment: false, note: null, os_name: "windows",
   });
   const app = await started({ responses: {
     get_local_models: listing,
@@ -555,6 +556,7 @@ test("Your models must save a changed setting, bring back the model's value, and
       return { restart_required: "context_size" in args.settings };
     },
     choose_local_model: { restart_required: true },
+    open_model_folder: () => { throw new Error("no file manager"); },
   } });
   try {
     app.$("#advanced-controls-trigger").click();
@@ -565,6 +567,12 @@ test("Your models must save a changed setting, bring back the model's value, and
       setting(key).dispatchEvent(new app.window.Event("change"));
     };
     const source = (key) => setting(key).closest("label").lastElementChild.textContent;
+    const path = app.$('[data-focus-key="model:path"]');
+    assert.equal(path.textContent, "C:\\hub\\Small-Q4_K_M.gguf");
+    assert.match(path.title, /^Open in Explorer/);
+    path.click();
+    await app.until(() => app.$(".model-library").textContent.includes("The folder could not be opened: no file manager"), "the failure");
+    assert.deepEqual(app.calls.at(-1), { command: "open_model_folder", args: { modelId: model.model_id } });
     assert.equal(source("top_k"), "Usual for this model family");
     change("top_k", "900");
     await app.until(() => app.$(".model-library").textContent.includes("Not saved: Top-k must be between 0 and 500"), "the refusal");
@@ -586,6 +594,62 @@ test("Your models must save a changed setting, bring back the model's value, and
     app.$('[data-focus-key="model:use"]').click();
     await app.until(() => app.calls.some((call) => call.command === "choose_local_model"), "the choice");
     assert.deepEqual(app.calls.find((call) => call.command === "choose_local_model").args, { modelId: other.model_id });
+  } finally {
+    app.close();
+  }
+});
+
+test("Explore must search, download the chosen version, and show the model once it is on this computer", async () => {
+  const hubModel = { repository: "org/Small-GGUF", downloads: 1200, likes: 3, updated_at: null, gated: false, architecture: "qwen3", parameters: 6e8, context_length: 4096 };
+  const installed = {
+    model_id: "org/Small-GGUF:Q4_K_M", title: "Small", repository: "org/Small-GGUF", quantization: "Q4_K_M",
+    size_bytes: 4e8, store: "huggingface", shipped: false, installed: true, fit: "gpu", base_models: [],
+    settings: {}, setting_sources: {}, overrides: {},
+  };
+  let models = [];
+  let download = null;
+  const listing = () => ({ models, selected_model_id: "", loaded_model_id: null, fixed_by_environment: false, note: null });
+  const app = await started({ responses: {
+    get_local_models: listing,
+    search_model_hub: { models: [hubModel] },
+    get_hub_repository: () => ({
+      model: hubModel, license: "apache-2.0", base_models: [], size_label: "0.6B", expert_count: null,
+      versions: [{ quantization: "Q4_K_M", size_bytes: 4e8, fit: "gpu", recommended: true, installed_model_id: models.length ? installed.model_id : null }],
+    }),
+    start_model_download: (args) => {
+      download = { ...args, state: "running", total_bytes: 4e8, downloaded_bytes: 0, error: null };
+      return { download };
+    },
+    get_model_download: () => {
+      if (download) {
+        models = [installed];
+        download = { ...download, state: "completed", downloaded_bytes: 4e8 };
+      }
+      return { download };
+    },
+    delete_local_model: () => {
+      models = [];
+      return listing();
+    },
+  } });
+  try {
+    app.$("#advanced-controls-trigger").click();
+    await app.until(() => app.$('[data-focus-key="models:view:explore"]'), "the Explore tab");
+    assert.equal(app.calls.some((call) => call.command === "search_model_hub"), false, "Hugging Face is contacted only from Explore");
+    app.$('[data-focus-key="models:view:explore"]').click();
+    await app.until(() => app.$('[data-focus-key="model:download:Q4_K_M"]'), "the versions");
+    app.$('[data-focus-key="model:download:Q4_K_M"]').click();
+    await app.until(() => app.$(".model-download").textContent.includes("Downloading Small-GGUF Q4_K_M"), "the progress");
+    assert.equal(app.$('[data-focus-key="model:download:Q4_K_M"]').disabled, true, "one download runs at a time");
+    await app.until(() => app.$(`[data-focus-key="model:row:${installed.model_id}"]`), "the new model in Your models");
+    await app.until(() => app.$(".model-versions")?.textContent.includes("On this computer"), "the installed version");
+
+    app.$('[data-focus-key="model:delete"]').click();
+    await app.until(() => app.$('[data-focus-key="confirm:action"]'), "the confirmation");
+    assert.equal(app.calls.some((call) => call.command === "delete_local_model"), false, "nothing is deleted before the answer");
+    app.$('[data-focus-key="confirm:action"]').click();
+    await app.until(() => !app.$(`[data-focus-key="model:row:${installed.model_id}"]`), "the model to leave the list");
+    await app.until(() => app.$('[data-focus-key="model:download:Q4_K_M"]'), "the version to be offered again");
   } finally {
     app.close();
   }

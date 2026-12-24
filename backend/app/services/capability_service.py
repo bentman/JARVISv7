@@ -1055,6 +1055,8 @@ def build_capability_handlers(
     operator_config: Any = None,
     provider_store_factory: Callable[[], Any] | None = None,
     env_file: Any = None,
+    model_downloads: Any = None,
+    loaded_model_provider: Callable[[], str | None] = lambda: None,
 ) -> dict[str, CapabilityHandler]:
     from backend.app.actions import catalog
 
@@ -1159,6 +1161,58 @@ def build_capability_handlers(
             settings, _ = library.save_settings(arguments["model_id"], arguments["settings"])
             return {"model_id": arguments["model_id"], "settings": settings}
 
+        def download_local_model(
+            arguments: dict[str, Any], _operation: ActionOperation
+        ) -> dict[str, Any]:
+            from backend.app.hardware.profiler import run_profiler
+            from backend.app.services.model_hub import ModelHub
+
+            if model_downloads is None:
+                raise CapabilityServiceError(503, "unavailable", "model downloads are unavailable")
+            return asdict(
+                model_downloads.start(
+                    ModelHub(provider_store_factory()),
+                    arguments["repository"],
+                    arguments["quantization"],
+                    run_profiler().profile,
+                )
+            )
+
+        def remove_local_model(
+            arguments: dict[str, Any], _operation: ActionOperation
+        ) -> dict[str, Any]:
+            from backend.app.hardware.profiler import run_profiler
+            from backend.app.services.model_downloads import delete_local_model
+            from backend.app.services.model_library import ModelLibrary
+
+            delete_local_model(
+                ModelLibrary(provider_store_factory()),
+                arguments["model_id"],
+                run_profiler().profile,
+                loaded_model_provider(),
+            )
+            return {"model_id": arguments["model_id"], "deleted": True}
+
+        def write_hub_token(
+            arguments: dict[str, Any], _operation: ActionOperation
+        ) -> dict[str, Any]:
+            from backend.app.services.model_hub import ModelHub
+
+            ModelHub(provider_store_factory()).save_token(arguments["token"])
+            return {"saved": True}
+
+        def remove_hub_token(
+            _arguments: dict[str, Any], _operation: ActionOperation
+        ) -> dict[str, Any]:
+            from backend.app.services.model_hub import ModelHub
+
+            ModelHub(provider_store_factory()).remove_token()
+            return {"deleted": True}
+
+        handlers[catalog.LOCAL_MODEL_DOWNLOAD] = download_local_model
+        handlers[catalog.LOCAL_MODEL_DELETE] = remove_local_model
+        handlers[catalog.MODEL_HUB_TOKEN_WRITE] = write_hub_token
+        handlers[catalog.MODEL_HUB_TOKEN_DELETE] = remove_hub_token
         handlers[catalog.LOCAL_MODEL_CHOOSE] = choose_local_model
         handlers[catalog.LOCAL_MODEL_SETTINGS] = save_local_model_settings
         handlers[catalog.PROVIDER_PROFILE_WRITE] = profile_write

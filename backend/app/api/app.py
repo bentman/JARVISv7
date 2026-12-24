@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from backend.app.agents.registry import AgentRegistry
 from backend.app.cache.manager import CacheManager
@@ -52,6 +52,7 @@ from backend.app.services.local_llm_sidecar import LocalLLMSidecarService
 from backend.app.services.memory_curation_processor import ReviewOnlyMemoryCurationProcessor
 from backend.app.services.memory_curation_service import MemoryCurationService
 from backend.app.services.memory_service import MemoryService
+from backend.app.services.model_downloads import ModelDownloads
 from backend.app.services.operator_config_service import ENV_FILE, OperatorConfigService
 from backend.app.services.resident_voice_invocation import (
     ResidentVoiceInvocationService,
@@ -101,6 +102,7 @@ class ApiState:
     extension_service: ExtensionService | None = None
     extension_runtime: ExtensionRuntimeService | None = None
     agent_registry: AgentRegistry | None = None
+    model_downloads: ModelDownloads = field(default_factory=ModelDownloads)
 
 
 def build_engine(state: ApiState, session_manager: SessionManager | None = None) -> TurnEngine:
@@ -175,6 +177,7 @@ def build_startup_state() -> ApiState:
     )
     memory_service: MemoryService | None = None
     operator_config = OperatorConfigService()
+    model_downloads = ModelDownloads()
     agent_registry = AgentRegistry(CONFIG_DIR, DATA_DIR, overlay=ExtensionOverlayStore())
     capability_service = CapabilityService(
         observe=lambda: observe_capabilities(
@@ -191,6 +194,8 @@ def build_startup_state() -> ApiState:
             operator_config=operator_config,
             provider_store_factory=LLMProviderProfileStore,
             env_file=ENV_FILE,
+            model_downloads=model_downloads,
+            loaded_model_provider=lambda: loaded_model_id(state),
         ),
         evidence_dir=DATA_DIR / "actions",
     )
@@ -303,6 +308,7 @@ def build_startup_state() -> ApiState:
     memory_curation_service.start()
 
     state = ApiState(
+        model_downloads=model_downloads,
         report=report,
         profile=profile,
         extras=extras,
@@ -345,6 +351,11 @@ def install_state(app: FastAPI, state: ApiState) -> None:
         runtime.session_executor = execute_extension
 
 
+def loaded_model_id(state: ApiState) -> str | None:
+    status = state.local_llm_sidecar.status() if state.local_llm_sidecar else None
+    return status.model_id if status and status.running else None
+
+
 def stop_managed_local_llm(state: ApiState | None) -> None:
     if state is None or state.local_llm_sidecar is None:
         return
@@ -383,6 +394,9 @@ async def lifespan(app: FastAPI):
         session_service = getattr(state, "session_service", None)
         if session_service is not None and session_service.is_session_active():
             session_service.end_session(session_service.session_manager.session_id)
+        model_downloads = getattr(state, "model_downloads", None)
+        if model_downloads is not None:
+            model_downloads.cancel()
         stop_memory_curation(state)
         stop_resident_audio_stream(state)
         if not memory_curation_owns_llm(state):

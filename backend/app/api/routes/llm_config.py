@@ -1,9 +1,18 @@
 from __future__ import annotations
 
+from dataclasses import asdict
+from pathlib import Path
+
 from backend.app.actions import catalog
-from backend.app.api.app import ApiState
+from backend.app.api.app import ApiState, loaded_model_id
 from backend.app.api.dependencies import get_api_state, get_optional_capability_service
 from backend.app.api.schemas.llm_config import (
+    HubModelResponse,
+    HubRepositoryResponse,
+    HubSearchResponse,
+    HubTokenResponse,
+    HubTokenWrite,
+    HubVersionResponse,
     LLMDiscoveredModel,
     LLMProviderConfigResponse,
     LLMProviderProfileResponse,
@@ -17,9 +26,18 @@ from backend.app.api.schemas.llm_config import (
     LocalModelResponse,
     LocalModelSettingsWrite,
     LocalModelsResponse,
+    ModelDownloadRequest,
+    ModelDownloadResponse,
+    ModelDownloadStatusResponse,
     SecretRotationResponse,
 )
-from backend.app.models.library import LocalModel, ModelSettingsError, resolve_settings
+from backend.app.core.paths import REPO_ROOT
+from backend.app.models.library import (
+    LocalModel,
+    ModelSettingsError,
+    list_local_models,
+    resolve_settings,
+)
 from backend.app.runtimes.llm.local_runtime import LlamaCppLLM
 from backend.app.services.capability_service import CapabilityService, execute_operator_action
 from backend.app.services.llm_provider_profiles import (
@@ -34,6 +52,9 @@ from backend.app.services.llm_provider_service import (
     provider_model_discovery,
     resolve_provider_test_target,
 )
+from backend.app.services.model_downloads import DownloadStatus
+from backend.app.services.model_downloads import delete_local_model as delete_model_files
+from backend.app.services.model_hub import ModelHub, ModelHubError, SearchOrder
 from backend.app.services.model_library import ModelLibrary
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -107,6 +128,7 @@ def _local_model_response(
 ) -> LocalModelResponse:
     settings = resolve_settings(model, library.overrides(model.model_id))
     details = model.details
+    path = model.files[0] if model.installed and model.files else None
     return LocalModelResponse(
         model_id=model.model_id,
         title=model.title,
@@ -114,6 +136,8 @@ def _local_model_response(
         quantization=model.quantization,
         size_bytes=model.size_bytes,
         store=model.store,
+        path=str(path) if path else None,
+        shown_path=_shown_path(path) if path else None,
         shipped=model.shipped,
         installed=model.installed,
         fit=library.fit(model, state.profile),
@@ -129,9 +153,8 @@ def _local_model_response(
     )
 
 
-def _loaded_model_id(state: ApiState) -> str | None:
-    status = state.local_llm_sidecar.status() if state.local_llm_sidecar else None
-    return status.model_id if status and status.running else None
+def _shown_path(path: Path) -> str:
+    return str(path.relative_to(REPO_ROOT) if path.is_relative_to(REPO_ROOT) else path)
 
 
 def _managed_runtime(state: ApiState) -> LlamaCppLLM | None:
@@ -142,7 +165,7 @@ def _managed_runtime(state: ApiState) -> LlamaCppLLM | None:
 @router.get("/config/llm/models", response_model=LocalModelsResponse)
 def get_local_models(state: ApiState = Depends(get_api_state)) -> LocalModelsResponse:
     library = ModelLibrary(_store())
-    loaded = _loaded_model_id(state)
+    loaded = loaded_model_id(state)
     runtime = _managed_runtime(state) if loaded else None
     return LocalModelsResponse(
         models=[_local_model_response(model, library, state) for model in library.models()],
@@ -152,6 +175,7 @@ def get_local_models(state: ApiState = Depends(get_api_state)) -> LocalModelsRes
         loaded_accelerator=runtime.accelerator if runtime else None,
         fixed_by_environment=library.fixed_by_environment,
         note=library.choice().note,
+        os_name=state.profile.os_name,
     )
 
 
@@ -170,7 +194,7 @@ def choose_local_model(
         )
     except ModelSettingsError as exc:
         raise _bad_request(exc) from exc
-    return LocalModelChange(restart_required=chosen != _loaded_model_id(state))
+    return LocalModelChange(restart_required=chosen != loaded_model_id(state))
 
 
 @router.put("/config/llm/models/settings", response_model=LocalModelChange)
@@ -189,10 +213,131 @@ def save_local_model_settings(
         )
     except ModelSettingsError as exc:
         raise _bad_request(exc) from exc
-    loaded = request.model_id == _loaded_model_id(state)
+    loaded = request.model_id == loaded_model_id(state)
     if loaded and (runtime := _managed_runtime(state)) is not None:
         runtime.use_generation(library.generation(request.model_id))
     return LocalModelChange(restart_required=loaded and launch_changed)
+
+
+def _model_error(exc: Exception) -> HTTPException:
+    return HTTPException(status_code=400, detail={"error": "model_library", "message": str(exc)})
+
+
+@router.get("/config/llm/hub/search", response_model=HubSearchResponse)
+def search_model_hub(query: str = "", order: SearchOrder = "trending_score") -> HubSearchResponse:
+    try:
+        found = ModelHub(_store()).search(query, order)
+    except (ModelHubError, SecretStoreLockedError) as exc:
+        raise _model_error(exc) from exc
+    return HubSearchResponse(models=[HubModelResponse(**asdict(model)) for model in found])
+
+
+@router.get("/config/llm/hub/repository", response_model=HubRepositoryResponse)
+def get_hub_repository(repository: str, state: ApiState = Depends(get_api_state)) -> HubRepositoryResponse:
+    try:
+        found = ModelHub(_store()).repository(repository, state.profile, list_local_models())
+    except (ModelHubError, SecretStoreLockedError) as exc:
+        raise _model_error(exc) from exc
+    return HubRepositoryResponse(
+        model=HubModelResponse(**asdict(found.model)),
+        license=found.license,
+        base_models=list(found.base_models),
+        size_label=(found.details.size_label or None) if found.details else None,
+        expert_count=found.details.expert_count if found.details else None,
+        versions=[
+            HubVersionResponse(
+                quantization=version.quantization,
+                size_bytes=version.size_bytes,
+                fit=version.fit,
+                recommended=version.recommended,
+                installed_model_id=version.installed_model_id,
+            )
+            for version in found.versions
+        ],
+    )
+
+
+@router.get("/config/llm/hub/token", response_model=HubTokenResponse)
+def get_hub_token() -> HubTokenResponse:
+    return HubTokenResponse(source=ModelHub(_store()).token_source())
+
+
+@router.put("/config/llm/hub/token", response_model=HubTokenResponse)
+def save_hub_token(
+    request: HubTokenWrite,
+    actions: CapabilityService | None = Depends(get_optional_capability_service),
+) -> HubTokenResponse:
+    hub, token = ModelHub(_store()), request.token.get_secret_value()
+    try:
+        execute_operator_action(
+            actions, catalog.MODEL_HUB_TOKEN_WRITE, {"token": token}, lambda: hub.save_token(token)
+        )
+    except (ModelHubError, SecretStoreLockedError) as exc:
+        raise _model_error(exc) from exc
+    return HubTokenResponse(source=hub.token_source())
+
+
+@router.delete("/config/llm/hub/token", response_model=HubTokenResponse)
+def delete_hub_token(
+    actions: CapabilityService | None = Depends(get_optional_capability_service),
+) -> HubTokenResponse:
+    hub = ModelHub(_store())
+    execute_operator_action(actions, catalog.MODEL_HUB_TOKEN_DELETE, {}, hub.remove_token)
+    return HubTokenResponse(source=hub.token_source())
+
+
+def _download_response(status: DownloadStatus | None) -> ModelDownloadStatusResponse:
+    return ModelDownloadStatusResponse(download=ModelDownloadResponse(**asdict(status)) if status else None)
+
+
+@router.get("/config/llm/download", response_model=ModelDownloadStatusResponse)
+def get_model_download(state: ApiState = Depends(get_api_state)) -> ModelDownloadStatusResponse:
+    return _download_response(state.model_downloads.status())
+
+
+@router.post("/config/llm/download", response_model=ModelDownloadStatusResponse)
+def start_model_download(
+    request: ModelDownloadRequest,
+    state: ApiState = Depends(get_api_state),
+    actions: CapabilityService | None = Depends(get_optional_capability_service),
+) -> ModelDownloadStatusResponse:
+    try:
+        started = execute_operator_action(
+            actions,
+            catalog.LOCAL_MODEL_DOWNLOAD,
+            request.model_dump(),
+            lambda: state.model_downloads.start(
+                ModelHub(_store()), request.repository, request.quantization, state.profile
+            ),
+        )
+    except (ModelHubError, SecretStoreLockedError) as exc:
+        raise _model_error(exc) from exc
+    return _download_response(started)
+
+
+@router.post("/config/llm/download/cancel", response_model=ModelDownloadStatusResponse)
+def cancel_model_download(state: ApiState = Depends(get_api_state)) -> ModelDownloadStatusResponse:
+    state.model_downloads.cancel()
+    return _download_response(state.model_downloads.status())
+
+
+@router.delete("/config/llm/models", response_model=LocalModelsResponse)
+def delete_local_model(
+    model_id: str,
+    state: ApiState = Depends(get_api_state),
+    actions: CapabilityService | None = Depends(get_optional_capability_service),
+) -> LocalModelsResponse:
+    library = ModelLibrary(_store())
+    try:
+        execute_operator_action(
+            actions,
+            catalog.LOCAL_MODEL_DELETE,
+            {"model_id": model_id},
+            lambda: delete_model_files(library, model_id, state.profile, loaded_model_id(state)),
+        )
+    except (ModelSettingsError, ModelHubError) as exc:
+        raise _model_error(exc) from exc
+    return get_local_models(state)
 
 
 @router.post("/config/llm/profiles", response_model=LLMProviderProfileResponse)

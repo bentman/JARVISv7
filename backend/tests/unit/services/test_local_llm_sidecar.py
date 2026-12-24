@@ -513,10 +513,10 @@ def test_owned_server_and_its_model_process_stop_with_a_killed_backend() -> None
             sys.executable,
             "-c",
             "import sys, threading, time\n"
-            "from backend.app.services.local_llm_sidecar import _OwnedServerProcess\n"
+            "from backend.app.services.local_llm_sidecar import OwnedProcess\n"
             "owned = []\n"
             f"argv = [sys.executable, '-c', {server_code!r}]\n"
-            "starter = threading.Thread(target=lambda: owned.append(_OwnedServerProcess(argv)))\n"
+            "starter = threading.Thread(target=lambda: owned.append(OwnedProcess(argv)))\n"
             "starter.start()\n"
             "starter.join()\n"
             "time.sleep(60)\n",

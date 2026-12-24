@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, SecretStr, model_validator
 
 
 class LocalModelResponse(BaseModel):
@@ -12,6 +12,8 @@ class LocalModelResponse(BaseModel):
     quantization: str
     size_bytes: int
     store: str
+    path: str | None
+    shown_path: str | None
     shipped: bool
     installed: bool
     fit: str
@@ -34,6 +36,65 @@ class LocalModelsResponse(BaseModel):
     loaded_accelerator: str | None
     fixed_by_environment: bool
     note: str | None
+    os_name: str
+
+
+class HubModelResponse(BaseModel):
+    repository: str
+    downloads: int
+    likes: int
+    updated_at: str | None
+    gated: bool
+    architecture: str | None
+    parameters: int | None
+    context_length: int | None
+
+
+class HubSearchResponse(BaseModel):
+    models: list[HubModelResponse]
+
+
+class HubVersionResponse(BaseModel):
+    quantization: str
+    size_bytes: int
+    fit: str
+    recommended: bool
+    installed_model_id: str | None
+
+
+class HubRepositoryResponse(BaseModel):
+    model: HubModelResponse
+    license: str | None
+    base_models: list[str]
+    size_label: str | None
+    expert_count: int | None
+    versions: list[HubVersionResponse]
+
+
+class ModelDownloadRequest(BaseModel):
+    repository: str
+    quantization: str
+
+
+class ModelDownloadResponse(BaseModel):
+    repository: str
+    quantization: str
+    state: str
+    total_bytes: int
+    downloaded_bytes: int
+    error: str | None
+
+
+class ModelDownloadStatusResponse(BaseModel):
+    download: ModelDownloadResponse | None
+
+
+class HubTokenWrite(BaseModel):
+    token: SecretStr
+
+
+class HubTokenResponse(BaseModel):
+    source: str | None
 
 
 class LocalModelChoice(BaseModel):

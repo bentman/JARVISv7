@@ -89,6 +89,15 @@ test("provider api calls must use their Tauri commands", async () => {
   await providerApi.getLocalModels();
   await providerApi.chooseLocalModel("org/m:Q4_0");
   await providerApi.saveLocalModelSettings("org/m:Q4_0", { top_k: 5 });
+  await providerApi.deleteLocalModel("org/m:Q4_0");
+  await providerApi.searchModelHub("qwen", "likes");
+  await providerApi.getHubRepository("org/m");
+  await providerApi.getHubToken();
+  await providerApi.saveHubToken("hf_test");
+  await providerApi.deleteHubToken();
+  await providerApi.getModelDownload();
+  await providerApi.startModelDownload("org/m", "Q4_0");
+  await providerApi.cancelModelDownload();
   await providerApi.updateLlmProfile("profile-1", { name: "Lab" });
   await providerApi.updateLlmSelection({ primary_profile_id: "profile-1" });
   assert.deepEqual(providerInvocations, [
@@ -96,6 +105,15 @@ test("provider api calls must use their Tauri commands", async () => {
     { command: "get_local_models", args: {} },
     { command: "choose_local_model", args: { modelId: "org/m:Q4_0" } },
     { command: "save_local_model_settings", args: { modelId: "org/m:Q4_0", settings: { top_k: 5 } } },
+    { command: "delete_local_model", args: { modelId: "org/m:Q4_0" } },
+    { command: "search_model_hub", args: { query: "qwen", order: "likes" } },
+    { command: "get_hub_repository", args: { repository: "org/m" } },
+    { command: "get_hub_token", args: {} },
+    { command: "save_hub_token", args: { token: "hf_test" } },
+    { command: "delete_hub_token", args: {} },
+    { command: "get_model_download", args: {} },
+    { command: "start_model_download", args: { repository: "org/m", quantization: "Q4_0" } },
+    { command: "cancel_model_download", args: {} },
     { command: "update_llm_profile", args: { profileId: "profile-1", profile: { name: "Lab" } } },
     { command: "update_llm_selection", args: { selection: { primary_profile_id: "profile-1" } } },
   ]);

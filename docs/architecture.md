@@ -22,7 +22,7 @@ Keep this file under 1,500 words. Change it only when a rule changes: edit or de
 ## Local models
 
 - **The model file describes itself.** Its size limits and sampling values come from the file's own header. A family template in `config/models/llm.yaml` fills only what the file leaves out, and the operator's setting wins over both.
-- **Shared stores are read, not copied.** JARVIS lists the chat models already in the Hugging Face cache and the GenieX store beside its own. Listing or serving a model never downloads one.
+- **Shared stores are read, not copied.** JARVIS lists the chat models already in the Hugging Face cache and the GenieX store beside its own. Listing or serving a model never downloads one: a model is added or deleted only when the operator asks, in the store its server reads, and never while it is in use.
 - **A chosen model that is gone gives way to the standard one**, and readiness says so.
 
 ## Model authority

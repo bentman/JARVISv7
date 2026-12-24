@@ -31,6 +31,10 @@ PROVIDER_SECRET_ROTATE = "provider-secret-rotate"
 PROVIDER_CONNECTIVITY_TEST = "provider-connectivity-test"
 LOCAL_MODEL_CHOOSE = "local-model-choose"
 LOCAL_MODEL_SETTINGS = "local-model-settings"
+LOCAL_MODEL_DOWNLOAD = "local-model-download"
+LOCAL_MODEL_DELETE = "local-model-delete"
+MODEL_HUB_TOKEN_WRITE = "model-hub-token-write"
+MODEL_HUB_TOKEN_DELETE = "model-hub-token-delete"
 OPERATOR_CONFIG_WRITE = "operator-config-write"
 EXTENSION_STATE_UPDATE = "extension-state-update"
 EXTENSION_MCP_DISCONNECT = "extension-mcp-disconnect"
@@ -389,6 +393,53 @@ def _provider(observation: CapabilityObservation) -> tuple[CapabilityDescriptor,
                     "required": ["model_id", "settings"],
                     "additionalProperties": False,
                 },
+            },
+        ),
+        _capability(
+            LOCAL_MODEL_DOWNLOAD,
+            "local_write",
+            **{
+                **common,
+                "input_schema": {
+                    "type": "object",
+                    "properties": {"repository": _MODEL_ID, "quantization": _MODEL_ID},
+                    "required": ["repository", "quantization"],
+                    "additionalProperties": False,
+                },
+            },
+        ),
+        _capability(
+            LOCAL_MODEL_DELETE,
+            "destructive_action",
+            **{
+                **destructive,
+                "input_schema": {
+                    "type": "object",
+                    "properties": {"model_id": _MODEL_ID},
+                    "required": ["model_id"],
+                    "additionalProperties": False,
+                },
+            },
+        ),
+        _capability(
+            MODEL_HUB_TOKEN_WRITE,
+            "local_write",
+            **{
+                **common,
+                "input_schema": {
+                    "type": "object",
+                    "properties": {"token": {"type": "string", "minLength": 1, "maxLength": 512}},
+                    "required": ["token"],
+                    "additionalProperties": False,
+                },
+            },
+        ),
+        _capability(
+            MODEL_HUB_TOKEN_DELETE,
+            "destructive_action",
+            **{
+                **destructive,
+                "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
             },
         ),
     )

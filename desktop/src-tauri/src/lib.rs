@@ -44,6 +44,15 @@ use backend::{
     get_memory_curation_status as backend_memory_curation_status,
     get_memory_detail as backend_memory_detail, get_memory_layers as backend_memory_layers,
     get_memory_policy as backend_memory_policy,
+    delete_local_model as backend_delete_local_model,
+    search_model_hub as backend_search_model_hub,
+    get_hub_repository as backend_get_hub_repository,
+    get_hub_token as backend_get_hub_token,
+    save_hub_token as backend_save_hub_token,
+    delete_hub_token as backend_delete_hub_token,
+    get_model_download as backend_get_model_download,
+    start_model_download as backend_start_model_download,
+    cancel_model_download as backend_cancel_model_download,
     choose_local_model as backend_choose_local_model, get_llm_config as backend_llm_config,
     get_local_models as backend_local_models,
     save_local_model_settings as backend_save_local_model_settings,
@@ -358,6 +367,139 @@ fn save_local_model_settings(
 ) -> Result<String, String> {
     let base_url = backend_base_url(&state)?;
     backend_save_local_model_settings(&state.http_client, &base_url, &model_id, settings)
+}
+
+// The backend names the file, so the window cannot open a path of its own choosing.
+#[tauri::command]
+async fn open_model_folder(
+    model_id: String,
+    app: tauri::AppHandle,
+    state: State<'_, DesktopState>,
+) -> Result<(), String> {
+    let base_url = backend_base_url(&state)?;
+    let client = state.http_client.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = local_model_path(&backend_local_models(&client, &base_url)?, &model_id)?;
+        #[cfg(windows)]
+        let opened = app.opener().reveal_item_in_dir(path);
+        // Selecting the file would follow the Hugging Face cache's link to its unnamed blob.
+        #[cfg(not(windows))]
+        let opened = app
+            .opener()
+            .open_path(path.parent().unwrap_or(&path).to_string_lossy(), None::<&str>);
+        opened.map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn local_model_path(models: &str, model_id: &str) -> Result<std::path::PathBuf, String> {
+    let models: Value = serde_json::from_str(models).map_err(|error| error.to_string())?;
+    models["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|model| model["model_id"] == model_id)
+        .and_then(|model| model["path"].as_str())
+        .map(Into::into)
+        .ok_or_else(|| "this model is not on this computer".to_string())
+}
+
+// Commands that wait on Hugging Face or the disk leave the shared pool free.
+#[tauri::command]
+async fn delete_local_model(
+    model_id: String,
+    state: State<'_, DesktopState>,
+) -> Result<String, String> {
+    let base_url = backend_base_url(&state)?;
+    let client = state.http_client.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        backend_delete_local_model(&client, &base_url, &model_id)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn search_model_hub(
+    query: String,
+    order: String,
+    state: State<'_, DesktopState>,
+) -> Result<String, String> {
+    let base_url = backend_base_url(&state)?;
+    let client = state.http_client.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        backend_search_model_hub(&client, &base_url, &query, &order)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn get_hub_repository(
+    repository: String,
+    state: State<'_, DesktopState>,
+) -> Result<String, String> {
+    let base_url = backend_base_url(&state)?;
+    let client = state.http_client.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        backend_get_hub_repository(&client, &base_url, &repository)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+fn get_hub_token(state: State<'_, DesktopState>) -> Result<String, String> {
+    let base_url = backend_base_url(&state)?;
+    backend_get_hub_token(&state.http_client, &base_url)
+}
+
+#[tauri::command]
+async fn save_hub_token(
+    token: String,
+    state: State<'_, DesktopState>,
+) -> Result<String, String> {
+    let base_url = backend_base_url(&state)?;
+    let client = state.http_client.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        backend_save_hub_token(&client, &base_url, &token)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+fn delete_hub_token(state: State<'_, DesktopState>) -> Result<String, String> {
+    let base_url = backend_base_url(&state)?;
+    backend_delete_hub_token(&state.http_client, &base_url)
+}
+
+#[tauri::command]
+fn get_model_download(state: State<'_, DesktopState>) -> Result<String, String> {
+    let base_url = backend_base_url(&state)?;
+    backend_get_model_download(&state.http_client, &base_url)
+}
+
+#[tauri::command]
+async fn start_model_download(
+    repository: String,
+    quantization: String,
+    state: State<'_, DesktopState>,
+) -> Result<String, String> {
+    let base_url = backend_base_url(&state)?;
+    let client = state.http_client.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        backend_start_model_download(&client, &base_url, &repository, &quantization)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+fn cancel_model_download(state: State<'_, DesktopState>) -> Result<String, String> {
+    let base_url = backend_base_url(&state)?;
+    backend_cancel_model_download(&state.http_client, &base_url)
 }
 
 #[tauri::command]
@@ -1075,6 +1217,16 @@ pub fn run() {
             get_local_models,
             choose_local_model,
             save_local_model_settings,
+            open_model_folder,
+            delete_local_model,
+            search_model_hub,
+            get_hub_repository,
+            get_hub_token,
+            save_hub_token,
+            delete_hub_token,
+            get_model_download,
+            start_model_download,
+            cancel_model_download,
             create_llm_profile,
             update_llm_profile,
             delete_llm_profile,

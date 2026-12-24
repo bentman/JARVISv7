@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import struct
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -45,19 +46,38 @@ def read_gguf_details(path: Path) -> GgufDetails | None:
         return None
 
 
+def parse_gguf_header(data: bytes) -> GgufDetails | None:
+    """What the start of a GGUF says, as far as it goes."""
+    values: dict[str, Any] = {}
+    try:
+        _read_values(io.BytesIO(data), 1 << 62, values)
+    except (ValueError, struct.error):
+        # The bytes end inside the tokenizer tables, after the model's description.
+        pass
+    return _details(values) if values else None
+
+
 @lru_cache(maxsize=256)
 def _read(path: Path, _modified_ns: int, file_size: int) -> GgufDetails:
     values: dict[str, Any] = {}
     with path.open("rb", buffering=1024 * 1024) as stream:
-        if stream.read(4) != b"GGUF":
-            raise ValueError("not a GGUF file")
-        version, _tensors, key_count = struct.unpack("<IQQ", _take(stream, 20))
-        if version not in (2, 3) or key_count > _MAX_KEYS:
-            raise ValueError("unsupported GGUF header")
-        for _ in range(key_count):
-            key = _string(stream)
-            (kind,) = struct.unpack("<I", _take(stream, 4))
-            values[key] = _value(stream, kind, file_size)
+        _read_values(stream, file_size, values)
+    return _details(values)
+
+
+def _read_values(stream: BinaryIO, file_size: int, values: dict[str, Any]) -> None:
+    if stream.read(4) != b"GGUF":
+        raise ValueError("not a GGUF file")
+    version, _tensors, key_count = struct.unpack("<IQQ", _take(stream, 20))
+    if version not in (2, 3) or key_count > _MAX_KEYS:
+        raise ValueError("unsupported GGUF header")
+    for _ in range(key_count):
+        key = _string(stream)
+        (kind,) = struct.unpack("<I", _take(stream, 4))
+        values[key] = _value(stream, kind, file_size)
+
+
+def _details(values: dict[str, Any]) -> GgufDetails:
     architecture = str(values.get("general.architecture") or "")
     return GgufDetails(
         architecture=architecture,

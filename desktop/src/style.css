@@ -1390,6 +1390,7 @@ button.chip:hover:not(:disabled) {
 .extensions-panel:not([hidden]),
 .agents-panel:not([hidden]),
 .model-library:not([hidden]),
+.model-explorer:not([hidden]),
 .model-provider-settings:not([hidden]) {
   display: flex;
   flex-direction: column;
@@ -1404,11 +1405,13 @@ button.chip:hover:not(:disabled) {
 
 .advanced-panel-detail > section > *,
 .model-library > *,
+.model-explorer > *,
 .model-provider-settings > * {
   flex: none;
 }
 
 .advanced-panel-detail > section > .model-library,
+.advanced-panel-detail > section > .model-explorer,
 .advanced-panel-detail > section > .model-provider-settings {
   flex: 1 0 auto;
   min-height: 0;
@@ -1774,7 +1777,9 @@ legend {
   border-bottom: var(--border-width) solid var(--color-border);
 }
 
-.model-library .panel-notice:empty {
+.model-library .panel-notice:empty,
+.model-explorer > .panel-help:empty,
+.model-results:empty {
   display: none;
 }
 
@@ -1800,6 +1805,96 @@ legend {
 
 .model-heading button {
   flex: none;
+}
+
+.model-download:not([hidden]),
+.model-download-progress:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.model-download progress {
+  width: 220px;
+  accent-color: var(--color-accent);
+}
+
+.settings-panel .model-search {
+  display: flex;
+  flex: none;
+  flex-flow: row wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.model-search .panel-field:first-child {
+  flex: 1 1 260px;
+}
+
+.model-explorer > .model-results {
+  display: flex;
+  flex: 1 0 320px;
+  flex-direction: column;
+}
+
+.settings-panel .model-token > form {
+  max-width: 520px;
+  margin-top: var(--space-3);
+}
+
+.model-versions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(4, max-content);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.model-versions li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  column-gap: var(--space-4);
+  min-height: 44px;
+  border-top: var(--border-width) solid var(--color-border);
+  font-variant-numeric: tabular-nums;
+}
+
+.model-versions strong {
+  overflow-wrap: anywhere;
+}
+
+.model-path {
+  display: flex;
+  gap: 0;
+  max-width: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  text-align: left;
+  font-weight: inherit;
+}
+
+.model-path:hover:not(:disabled) {
+  background: none;
+  text-decoration: underline;
+}
+
+.model-path span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.model-path span:first-child {
+  flex: 0 1 auto;
+}
+
+.model-path span:last-child {
+  flex: 0 0 auto;
+  max-width: 75%;
 }
 
 .model-temperature {

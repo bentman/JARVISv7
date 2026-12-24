@@ -698,6 +698,126 @@ pub fn save_local_model_settings(
     memory_response(operation, response)
 }
 
+pub fn delete_local_model(
+    client: &Client,
+    base_url: &str,
+    model_id: &str,
+) -> Result<String, String> {
+    let operation = "DELETE /config/llm/models";
+    let response = client
+        .delete(format!("{base_url}/config/llm/models"))
+        .query(&[("model_id", model_id)])
+        .send()
+        .map_err(|error| memory_transport_error(operation, error))?;
+    memory_response(operation, response)
+}
+
+pub fn search_model_hub(
+    client: &Client,
+    base_url: &str,
+    query: &str,
+    order: &str,
+) -> Result<String, String> {
+    let operation = "GET /config/llm/hub/search";
+    let response = client
+        .get(format!("{base_url}/config/llm/hub/search"))
+        .query(&[("query", query), ("order", order)])
+        .send()
+        .map_err(|error| memory_transport_error(operation, error))?;
+    memory_response(operation, response)
+}
+
+pub fn get_hub_repository(
+    client: &Client,
+    base_url: &str,
+    repository: &str,
+) -> Result<String, String> {
+    let operation = "GET /config/llm/hub/repository";
+    let response = client
+        .get(format!("{base_url}/config/llm/hub/repository"))
+        .query(&[("repository", repository)])
+        .send()
+        .map_err(|error| memory_transport_error(operation, error))?;
+    memory_response(operation, response)
+}
+
+pub fn get_hub_token(
+    client: &Client,
+    base_url: &str,
+) -> Result<String, String> {
+    let operation = "GET /config/llm/hub/token";
+    let response = client
+        .get(format!("{base_url}/config/llm/hub/token"))
+        .send()
+        .map_err(|error| memory_transport_error(operation, error))?;
+    memory_response(operation, response)
+}
+
+pub fn save_hub_token(
+    client: &Client,
+    base_url: &str,
+    token: &str,
+) -> Result<String, String> {
+    let operation = "PUT /config/llm/hub/token";
+    let response = client
+        .put(format!("{base_url}/config/llm/hub/token"))
+        .json(&json!({ "token": token }))
+        .send()
+        .map_err(|error| memory_transport_error(operation, error))?;
+    memory_response(operation, response)
+}
+
+pub fn delete_hub_token(
+    client: &Client,
+    base_url: &str,
+) -> Result<String, String> {
+    let operation = "DELETE /config/llm/hub/token";
+    let response = client
+        .delete(format!("{base_url}/config/llm/hub/token"))
+        .send()
+        .map_err(|error| memory_transport_error(operation, error))?;
+    memory_response(operation, response)
+}
+
+pub fn get_model_download(
+    client: &Client,
+    base_url: &str,
+) -> Result<String, String> {
+    let operation = "GET /config/llm/download";
+    let response = client
+        .get(format!("{base_url}/config/llm/download"))
+        .send()
+        .map_err(|error| memory_transport_error(operation, error))?;
+    memory_response(operation, response)
+}
+
+pub fn start_model_download(
+    client: &Client,
+    base_url: &str,
+    repository: &str,
+    quantization: &str,
+) -> Result<String, String> {
+    let operation = "POST /config/llm/download";
+    let response = client
+        .post(format!("{base_url}/config/llm/download"))
+        .json(&json!({ "repository": repository, "quantization": quantization }))
+        .send()
+        .map_err(|error| memory_transport_error(operation, error))?;
+    memory_response(operation, response)
+}
+
+pub fn cancel_model_download(
+    client: &Client,
+    base_url: &str,
+) -> Result<String, String> {
+    let operation = "POST /config/llm/download/cancel";
+    let response = client
+        .post(format!("{base_url}/config/llm/download/cancel"))
+        .send()
+        .map_err(|error| memory_transport_error(operation, error))?;
+    memory_response(operation, response)
+}
+
 pub fn create_llm_profile(
     client: &Client,
     base_url: &str,

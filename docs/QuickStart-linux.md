@@ -92,8 +92,7 @@ export TEMP="$repo_root/cache/temp"
 export TMP="$repo_root/cache/temp"
 export TMPDIR="$repo_root/cache/temp"
 export PIP_CACHE_DIR="$repo_root/cache/pip"
-export HF_HOME="$repo_root/cache/huggingface"
-mkdir -p "$TEMP" "$PIP_CACHE_DIR" "$HF_HOME"
+mkdir -p "$TEMP" "$PIP_CACHE_DIR"
 if [[ ! -f .env ]]; then cp .env.example .env; fi
 ```
 

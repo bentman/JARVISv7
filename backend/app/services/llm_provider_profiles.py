@@ -584,7 +584,7 @@ class LLMProviderProfileStore:
     def write_secret(self, owner_id: str, secret_name: str, value: str) -> None:
         if not value:
             raise ProviderConfigError("secret value cannot be empty")
-        if not owner_id.startswith("extension:"):
+        if not owner_id.startswith(("extension:", "service:")):
             with self._connect() as connection:
                 if connection.execute(
                     "SELECT 1 FROM llm_provider_profile WHERE profile_id = ?", (owner_id,)
@@ -605,6 +605,15 @@ class LLMProviderProfileStore:
                     updated_at = excluded.updated_at
                 """,
                 (owner_id, secret_name, nonce, ciphertext, _now()),
+            )
+
+    def has_secret(self, owner_id: str, secret_name: str) -> bool:
+        with self._connect() as connection:
+            return (
+                connection.execute(
+                    "SELECT 1 FROM operator_secret WHERE owner_id = ? AND secret_name = ?", (owner_id, secret_name)
+                ).fetchone()
+                is not None
             )
 
     def read_secret(self, owner_id: str, secret_name: str) -> str | None:

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from backend.app.models import library
-from backend.app.models.gguf import read_gguf_details
+from backend.app.models.gguf import parse_gguf_header, read_gguf_details
 from backend.app.models.library import (
     ModelSettingsError,
     generation_settings,
@@ -78,6 +78,7 @@ def test_library_lists_each_chat_quantization_and_skips_the_rest(cache: Path, tm
     write_gguf(snapshot / "Some-Model-Q4_K_M.gguf")
     write_gguf(snapshot / "Some-Model-UD-Q5_K_XL.gguf")
     write_gguf(snapshot / "mmproj-F16.gguf")
+    write_gguf(snapshot / "Some-Model-MTP-Q4_0.gguf", general__architecture="gemma4-assistant")
     write_gguf(snapshot / "Some-Model-Q8_0-00001-of-00002.gguf")
     write_gguf(_snapshot(cache, "org/Embedder") / "embed-F16.gguf", tokenizer__chat_template="")
     stored = tmp_path / "geniex" / "models" / "org" / "Npu-GGUF"
@@ -143,3 +144,21 @@ def test_a_setting_the_model_cannot_use_is_refused(cache: Path, raw: dict, messa
         validate_overrides(model, raw)
 
     assert validate_overrides(model, {"temperature": 1, "top_k": None, "top_p": ""}) == {"temperature": 1.0}
+
+
+def test_a_version_from_an_older_revision_is_still_listed(cache: Path) -> None:
+    current = _snapshot(cache, "org/M")
+    write_gguf(current / "M-Q4_K_M.gguf")
+    write_gguf(current.parent / "older" / "M-Q8_0.gguf")
+
+    assert set(_cached(cache)) == {"org/M:Q4_K_M", "org/M:Q8_0"}
+
+
+def test_the_start_of_a_file_is_enough_to_describe_it(tmp_path: Path) -> None:
+    data = write_gguf(tmp_path / "m.gguf", general__size_label="8B").read_bytes()
+
+    details = parse_gguf_header(data[: data.index(b"tokenizer.tokens") + 30])
+
+    assert details is not None
+    assert details.architecture == "test"
+    assert parse_gguf_header(b"not a model") is None

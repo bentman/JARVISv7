@@ -1,4 +1,4 @@
-"""Where the GenieX CLI keeps the catalog's models. `scripts/ensure_models.py` adds them."""
+"""Where the GenieX CLI keeps its models."""
 
 from __future__ import annotations
 

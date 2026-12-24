@@ -1,3 +1,4 @@
+import { createModelDownload, createModelExplorer } from "./model-explorer.js";
 import { createModelLibrary } from "./model-library.js";
 import { createRenderStateKeeper } from "./render-state.js";
 import { confirmDestructive } from "./ui/confirm.js";
@@ -688,6 +689,7 @@ let providerOptions = {};
 let preferredProfileId = null;
 let activeView = "library";
 let shownModelId = null;
+const exploreState = {};
 
 function providerHeader() {
   return renderPanelHeader("Models", { purpose: "Choose which model answers you, and what happens when it can't." });
@@ -697,7 +699,7 @@ function providerUnavailable(containerEl, message) {
   containerEl.replaceChildren(providerHeader(), element("p", message, "panel-error"));
 }
 
-// Both views stay mounted, so a half-filled connection survives a look at the models.
+// Every view stays mounted, so a half-filled connection survives a look at the models.
 function viewTabs(views) {
   const tabs = element("div", "", "panel-tabs");
   tabs.setAttribute("role", "tablist");
@@ -713,6 +715,7 @@ function viewTabs(views) {
       buttons[position].setAttribute("aria-selected", String(position === index));
       buttons[position].tabIndex = position === index ? 0 : -1;
     });
+    views[index].onShow?.();
   };
   buttons.forEach((tab, index) => {
     tab.addEventListener("click", () => show(index));
@@ -734,9 +737,25 @@ function firstAnswerName(payload) {
 }
 
 function renderProviderPanel(containerEl, payload, models) {
+  const refreshViews = () => {
+    library?.render();
+    explorer.render();
+  };
+  const download = createModelDownload(providerHandlers, {
+    onChange: refreshViews,
+    onInstalled: () => {
+      library?.reload().catch(() => undefined);
+      explorer.refresh();
+    },
+  });
+  const explorer = createModelExplorer(exploreState, providerHandlers, download, { confirm: providerOptions.confirm });
   const library = models.error
-    ? element("p", models.error, "panel-error")
+    ? null
     : createModelLibrary(models, providerHandlers, {
+      confirm: providerOptions.confirm,
+      downloading: download.running,
+      onDownload: (model) => download.start(model.repository, model.quantization),
+      onDeleted: () => explorer.refresh(),
       shownModelId,
       firstAnswer: firstAnswerName(payload),
       onShown: (modelId) => { shownModelId = modelId; },
@@ -759,13 +778,16 @@ function renderProviderPanel(containerEl, payload, models) {
     },
   });
 
+  const libraryNode = library?.node || element("p", models.error, "panel-error");
   const tabs = viewTabs([
-    { id: "library", label: "Your models", node: library },
+    { id: "library", label: "Your models", node: libraryNode },
+    { id: "explore", label: "Explore", node: explorer.node, onShow: explorer.show },
     { id: "connections", label: "Connections", node: settings },
   ]);
-  const children = [providerHeader(), tabs, library, settings];
+  const children = [providerHeader(), tabs, download.node, libraryNode, explorer.node, settings];
   if (providerKeeper?.container === containerEl) providerKeeper.render(...children);
   else containerEl.replaceChildren(...children);
+  download.resume();
 }
 
 async function loadProviderSettings(containerEl) {
