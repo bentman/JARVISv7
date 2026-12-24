@@ -10,7 +10,7 @@
 # `scripts/provision.py lock` from the base extra only.
 
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 # ---------------------------------------------------------------------------
@@ -22,14 +22,13 @@ version = "0.0.1"
 description = "Local-first, voice-first personal assistant (v7)."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "MIT" }
+license = "MIT"
 authors = [{ name = "bentman" }]
 keywords = ["voice", "assistant", "local-first", "onnx", "kokoro", "whisper"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Environment :: Console",
   "Intended Audience :: Developers",
-  "License :: OSI Approved :: MIT License",
   "Operating System :: Microsoft :: Windows",
   "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3",
