@@ -116,7 +116,7 @@ Cloud behavior is explicit:
 * explicit requests such as `use cloud`, `escalate this`, or `ask Claude` require the configured cloud target and that authorization
 * authentication, invalid-request, context-limit, and safety failures do not trigger automatic escalation
 
-By default JARVIS serves its own model: `.env.example` leaves `LLAMA_CPP_MANAGED` blank so the managed sidecar follows `USE_LOCAL_MODEL`, starting llama.cpp against the model named by `LLM_MODEL_ID`. On Windows and Linux x64 that is the installed `llama` command when available; elsewhere it is `runtimes/llama.cpp`. Nothing outside the app needs to be running.
+By default JARVIS serves its own model: `.env.example` leaves `LLAMA_CPP_MANAGED` blank so the managed sidecar follows `USE_LOCAL_MODEL`, starting llama.cpp against the model named by `LLM_MODEL_ID`. Provisioning installs the server when it is missing: `llama` from https://llama.app, or GenieX on Windows ARM64 with a Snapdragon NPU. Nothing outside the app needs to be running.
 
 Before a profile selection has been saved, existing `.env` settings remain the bootstrap authority. Set `LLAMA_CPP_MANAGED=false` only when an externally owned llama.cpp or Unsloth server is actually listening at `LLAMA_CPP_BASE_URL`; it opts out of the managed sidecar:
 
@@ -170,8 +170,8 @@ Other acceleration is available with effort outside repo automation:
 
 * ARM64 Adreno OpenCL accelerated `llama.cpp` remains a side-loaded path compiled through a helper guide.
 * ARM64 QNN accelerated Whisper requires Qualcomm access and the corresponding binary download.
-* AMD64 QNN accelerated `llama.cpp` can also be side-loaded through its helper guide.
-* Linux AMD64 CUDA accelerated `llama.cpp` is available through a side-loaded binary compiled against CUDA 12.4.
+* ARM64 QNN accelerated `llama.cpp` can also be side-loaded through its helper guide.
+* Linux AMD64 CUDA accelerated `llama.cpp` normally comes from the installed `llama`; a helper guide can also build it against CUDA 12.4.
 * These alternatives are available for operators who choose them, but they are not represented as part of the proven default stack.
 
 The technical helper docs are here when the hardware rabbit hole becomes unavoidable:

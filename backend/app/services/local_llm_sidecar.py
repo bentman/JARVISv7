@@ -8,14 +8,13 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from contextlib import suppress
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
 import httpx
-import psutil
 from backend.app.actions.process import _close_job, _open_job, _stop_process_tree
 from backend.app.core.paths import REPO_ROOT
 from backend.app.hardware.llama_runtime import fitted_context
@@ -46,23 +45,12 @@ class SidecarProcess(Protocol):
 
 ProcessFactory = Callable[[list[str]], SidecarProcess]
 HealthProbe = Callable[[str], tuple[bool, str]]
-ProcessReaper = Callable[[Path, float], None]
-PortReaper = Callable[[int, str, float], None]
 
 
 @dataclass(frozen=True, slots=True)
 class LocalLLMSidecarCommand:
     argv: list[str]
-    ready: bool
     preset: str | None = None
-    degraded_reasons: list[str] = field(default_factory=list)
-    warnings: list[str] = field(default_factory=list)
-
-    @property
-    def degraded_reason(self) -> str | None:
-        if not self.degraded_reasons:
-            return None
-        return "; ".join(self.degraded_reasons)
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,34 +74,29 @@ class LocalLLMSidecarStatus:
 
 _STARTUP_PHASES = (
     "endpoint_adoption_probe",
-    "stale_port_cleanup",
     "sidecar_process_launch",
     "health_readiness",
     "models_readiness",
 )
 
 
-_VALUE_FLAGS: dict[str, str] = {
-    "ctx_size": "--ctx-size",
-    "threads": "--threads",
-    "threads_batch": "--threads-batch",
-    "batch_size": "--batch-size",
-    "ubatch_size": "--ubatch-size",
-    "gpu_layers": "--gpu-layers",
-    "cache_type_k": "--cache-type-k",
-    "cache_type_v": "--cache-type-v",
-    "cache_ram_mb": "--cache-ram",
-    "parallel": "--parallel",
-    "split_mode": "--split-mode",
-    "main_gpu": "--main-gpu",
-    "flash_attn": "--flash-attn",
-    "device": "--device",
+_LAUNCH_OPTIONS = {
+    "ctx_size": "ctx-size",
+    "threads": "threads",
+    "threads_batch": "threads-batch",
+    "batch_size": "batch-size",
+    "ubatch_size": "ubatch-size",
+    "gpu_layers": "gpu-layers",
+    "cache_type_k": "cache-type-k",
+    "cache_type_v": "cache-type-v",
+    "split_mode": "split-mode",
+    "main_gpu": "main-gpu",
+    "flash_attn": "flash-attn",
+    "device": "device",
+    "warmup": "warmup",
 }
-
-_BOOL_FLAGS: dict[str, tuple[str, str]] = {
-    "cont_batching": ("--cont-batching", "--no-cont-batching"),
-    "warmup": ("--warmup", "--no-warmup"),
-}
+# One turn never sees another turn's cache or slot, whatever a profile asks for.
+_TURN_ISOLATION: dict[str, Any] = {"cache-ram": 0, "parallel": 1, "cont-batching": False}
 
 # `llama fit-params` rejects server-only options, so it receives just those that change memory use.
 _FIT_KEYS = {
@@ -127,17 +110,6 @@ _FIT_KEYS = {
     "device",
 }
 
-_TURN_ISOLATION_VALUE_FLAGS: tuple[tuple[str, str], ...] = (
-    ("cache_ram_mb", "0"),
-    ("parallel", "1"),
-)
-_TURN_ISOLATION_BOOL_FLAGS: tuple[tuple[str, bool], ...] = (
-    ("cont_batching", False),
-)
-_TURN_ISOLATION_KEYS = {
-    key for key, _value in (*_TURN_ISOLATION_VALUE_FLAGS, *_TURN_ISOLATION_BOOL_FLAGS)
-}
-
 
 class LocalLLMSidecarService:
     def __init__(
@@ -145,16 +117,10 @@ class LocalLLMSidecarService:
         *,
         process_factory: ProcessFactory | None = None,
         health_probe: HealthProbe | None = None,
-        process_reaper: ProcessReaper | None = None,
-        port_reaper: PortReaper | None = None,
-        orphan_reaper: ProcessReaper | None = None,
         stop_timeout_seconds: float = 5.0,
     ) -> None:
         self._process_factory = process_factory
         self._health_probe = health_probe
-        self._process_reaper = process_reaper or _reap_processes_for_binary
-        self._port_reaper = port_reaper or _reap_processes_on_port
-        self._orphan_reaper = orphan_reaper or _reap_orphaned_processes_for_binary
         self._stop_timeout_seconds = stop_timeout_seconds
         self._process: SidecarProcess | None = None
         self._last_resolution: LLMServeProfileResolution | None = None
@@ -162,7 +128,6 @@ class LocalLLMSidecarService:
         self._last_error: str | None = None
         self._restart_required = False
         self._adopted_endpoint_base_url: str | None = None
-        self._adopted_endpoint_reason: str | None = None
         self._startup_phase_durations_ms = _empty_startup_phase_durations()
 
     def status(self) -> LocalLLMSidecarStatus:
@@ -187,23 +152,10 @@ class LocalLLMSidecarService:
         )
 
     def start(self, resolution: LLMServeProfileResolution) -> LocalLLMSidecarStatus:
-        return self._start(resolution, reclaim_stale_port=True)
-
-    def _start(
-        self,
-        resolution: LLMServeProfileResolution,
-        *,
-        reclaim_stale_port: bool,
-    ) -> LocalLLMSidecarStatus:
         self._startup_phase_durations_ms = _empty_startup_phase_durations()
-        command = build_llama_server_command(resolution)
-        if not command.ready:
-            self._clear_adoption()
-            self._last_resolution = resolution
-            self._last_command = command
-            self._last_error = command.degraded_reason
-            self._restart_required = False
-            return self._status(state="degraded", running=False)
+        degraded_reasons = _path_degraded_reasons(resolution.binary_path, resolution.local_model_path)
+        if degraded_reasons:
+            return self._degraded(resolution, "; ".join(degraded_reasons))
 
         if self._is_running():
             if self._same_running_target(resolution):
@@ -213,85 +165,44 @@ class LocalLLMSidecarService:
             self._last_error = "restart-required"
             return self._status(state="restart-required", running=True, restart_required=True)
 
-        # A server left by a backend that no longer exists would otherwise be adopted and outlive
-        # every later stop; a server owned by a live process stays adoptable.
-        if not resolution.installed_runtime:
-            with suppress(Exception):
-                self._orphan_reaper(resolution.binary_path, self._stop_timeout_seconds)
-
-        # Check if endpoint is already served by an existing llama-server process
         base_url = resolution.base_url.rstrip("/")
         phase_started_at = time.monotonic()
-        try:
-            if _endpoint_listener_available(base_url):
-                endpoint_ready, endpoint_reason = _probe_endpoint_healthy(base_url, resolution.model_id)
-            else:
-                endpoint_ready, endpoint_reason = False, f"no listener at {base_url}"
-            if _is_geniex(resolution) and _endpoint_listener_available(base_url):
-                endpoint_reason = f"another server is already listening at {base_url}"
-        finally:
-            self._record_startup_phase("endpoint_adoption_probe", phase_started_at)
-        # GenieX lists every cached model, so no listing shows that a server is JARVIS's to use.
-        if endpoint_ready and not _is_geniex(resolution):
-            # Endpoint is already healthy - adopt it without spawning
+        listening = _endpoint_listener_available(base_url)
+        endpoint_ready, endpoint_reason = False, ""
+        if listening and resolution.server == "geniex":
+            # GenieX lists every cached model, so no listing shows that a server is JARVIS's to use.
+            endpoint_reason = f"another server is already listening at {base_url}"
+        elif listening:
+            endpoint_ready, endpoint_reason = _probe_endpoint_healthy(base_url, resolution.model_id)
+        self._record_startup_phase("endpoint_adoption_probe", phase_started_at)
+        if endpoint_ready:
             self._last_resolution = resolution
-            self._last_command = command
+            self._last_command = None
             self._last_error = None
             self._restart_required = False
             self._adopted_endpoint_base_url = base_url
-            self._adopted_endpoint_reason = endpoint_reason
-            # Return status with running=True but no managed process
             return self._status(
                 state="running",
                 running=True,
                 health_ready=True,
                 health_reason=endpoint_reason,
             )
+        if listening:
+            return self._degraded(resolution, f"Degraded-endpoint-in-use: {endpoint_reason}")
 
-        if resolution.installed_runtime:
-            if _endpoint_listener_available(base_url):
-                self._clear_adoption()
-                self._last_resolution = resolution
-                self._last_command = command
-                self._last_error = f"Degraded-endpoint-in-use: {endpoint_reason}"
-                self._restart_required = False
-                return self._status(state="degraded", running=False)
-            if not _is_geniex(resolution):
-                resolution = _fit_installed_launch(resolution)
-                command = build_llama_server_command(resolution)
-
-        # Port reclamation on start. A transition away from an adopted endpoint
-        # must not reap the external server that this service does not own.
-        if reclaim_stale_port and not resolution.installed_runtime:
-            phase_started_at = time.monotonic()
-            try:
-                _, port = _host_port(resolution.base_url)
-                binary_name = resolution.binary_path.name if resolution.binary_path else "llama-server"
-                self._port_reaper(port, binary_name, self._stop_timeout_seconds)
-            except Exception:
-                pass
-            finally:
-                self._record_startup_phase("stale_port_cleanup", phase_started_at)
-
+        if resolution.server == "llama":
+            resolution = _fit_installed_launch(resolution)
+        command = build_server_command(resolution)
         phase_started_at = time.monotonic()
         try:
             if command.preset is not None:
                 preset_path = _preset_path(resolution.base_url)
                 preset_path.parent.mkdir(parents=True, exist_ok=True)
                 preset_path.write_text(command.preset, encoding="utf-8")
-            owned = _GenieXServerProcess if _is_geniex(resolution) else _OwnedServerProcess
-            factory = self._process_factory or (
-                owned if resolution.installed_runtime else _default_process_factory
-            )
+            factory = self._process_factory or _server_factory(resolution)
             process = factory(list(command.argv))
         except Exception as exc:
-            self._clear_adoption()
-            self._process = None
-            self._last_resolution = resolution
-            self._last_command = command
-            self._last_error = f"Degraded-sidecar-start-failed: {exc}"
-            self._restart_required = False
-            return self._status(state="degraded", running=False)
+            return self._degraded(resolution, f"Degraded-sidecar-start-failed: {exc}", command)
         finally:
             self._record_startup_phase("sidecar_process_launch", phase_started_at)
 
@@ -304,57 +215,26 @@ class LocalLLMSidecarService:
         return self.status()
 
     def stop(self) -> LocalLLMSidecarStatus:
-        if self._adopted_endpoint_base_url is not None and self._process is None:
-            self._clear_adoption()
-            self._restart_required = False
-            return self._status(state="stopped", running=False)
-
+        """Stop only this service's own process tree; the operator may run the same command."""
         process = self._process
-        if process is None:
-            self._restart_required = False
-            return self._status(state="stopped", running=False)
-
-        if process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=self._stop_timeout_seconds)
-            except (TimeoutError, subprocess.TimeoutExpired):
-                process.kill()
-                process.wait(timeout=self._stop_timeout_seconds)
+        if process is not None:
             if process.poll() is None:
-                process.kill()
-                process.wait(timeout=self._stop_timeout_seconds)
-        if self._last_resolution is not None and self._last_resolution.installed_runtime:
-            # The operator may run the same llama command, so only this service's own
-            # process tree is stopped; matching by binary or port name would reach theirs.
+                process.terminate()
+                try:
+                    process.wait(timeout=self._stop_timeout_seconds)
+                except (TimeoutError, subprocess.TimeoutExpired):
+                    process.kill()
+                    process.wait(timeout=self._stop_timeout_seconds)
             if isinstance(process, _OwnedServerProcess):
                 process.release()
-            self._process = None
-            self._restart_required = False
-            return self._status(state="stopped", running=False)
-        binary_path = self._last_binary_path()
-        if binary_path is not None:
-            self._process_reaper(binary_path, self._stop_timeout_seconds)
-
-        # Port reclamation on stop
-        port = None
-        if self._last_resolution is not None:
-            with suppress(Exception):
-                _, port = _host_port(self._last_resolution.base_url)
-        if port is not None:
-            binary_path = self._last_binary_path()
-            binary_name = binary_path.name if binary_path else "llama-server"
-            self._port_reaper(port, binary_name, self._stop_timeout_seconds)
-
         self._process = None
         self._clear_adoption()
         self._restart_required = False
         return self._status(state="stopped", running=False)
 
     def restart(self, resolution: LLMServeProfileResolution) -> LocalLLMSidecarStatus:
-        adopted_endpoint = self._adopted_endpoint_base_url is not None and self._process is None
         self.stop()
-        return self._start(resolution, reclaim_stale_port=not adopted_endpoint)
+        return self.start(resolution)
 
     def served_context(self) -> int | None:
         """The context a GenieX server reported when it loaded the model."""
@@ -373,7 +253,6 @@ class LocalLLMSidecarService:
 
     def _clear_adoption(self) -> None:
         self._adopted_endpoint_base_url = None
-        self._adopted_endpoint_reason = None
 
     def _probe_adopted_endpoint(self) -> tuple[bool, str]:
         if self._adopted_endpoint_base_url is None:
@@ -391,12 +270,18 @@ class LocalLLMSidecarService:
             return False
         return _resolution_signature(self._last_resolution) == _resolution_signature(resolution)
 
-    def _last_binary_path(self) -> Path | None:
-        if self._last_command is not None and self._last_command.argv:
-            return Path(self._last_command.argv[0])
-        if self._last_resolution is not None:
-            return self._last_resolution.binary_path
-        return None
+    def _degraded(
+        self,
+        resolution: LLMServeProfileResolution,
+        reason: str,
+        command: LocalLLMSidecarCommand | None = None,
+    ) -> LocalLLMSidecarStatus:
+        self._clear_adoption()
+        self._last_resolution = resolution
+        self._last_command = command
+        self._last_error = reason
+        self._restart_required = False
+        return self._status(state="degraded", running=False)
 
     def _status(
         self,
@@ -520,97 +405,43 @@ def _probe_endpoint_healthy(base_url: str, target_model_id: str | None = None) -
             return False, f"endpoint unreachable: {exc}"
 
 
-def build_llama_server_command(resolution: LLMServeProfileResolution) -> LocalLLMSidecarCommand:
-    degraded_reasons = _path_degraded_reasons(resolution.binary_path, resolution.local_model_path)
-    if degraded_reasons:
-        return LocalLLMSidecarCommand(argv=[], ready=False, degraded_reasons=degraded_reasons)
-
+def build_server_command(resolution: LLMServeProfileResolution) -> LocalLLMSidecarCommand:
     host, port = _host_port(resolution.base_url)
-    if _is_geniex(resolution):
-        argv = server_argv(resolution.binary_path, host, port, resolution.launch)
-        return LocalLLMSidecarCommand(argv=argv, ready=True)
-    options, warnings = _launch_options(resolution.launch)
-    if resolution.installed_runtime:
-        # `llama serve` with a model argument hands the model to a shared per-user service that
-        # outlives JARVIS. A preset file keeps the server a child process JARVIS owns.
-        argv = [
-            str(resolution.binary_path),
-            "serve",
-            "--host",
-            host,
-            "--port",
-            str(port),
-            "--models-preset",
-            str(_preset_path(resolution.base_url)),
-            "--models-max",
-            "1",
-            "--offline",
-        ]
-        return LocalLLMSidecarCommand(
-            argv=argv,
-            ready=True,
-            preset=_preset_text(resolution, options),
-            warnings=warnings,
-        )
-    argv = [
-        str(resolution.binary_path),
-        "--model",
-        str(resolution.local_model_path),
-        "--host",
-        host,
-        "--port",
-        str(port),
-        *options,
-    ]
-    return LocalLLMSidecarCommand(
-        argv=argv,
-        ready=True,
-        warnings=warnings,
-    )
+    binary = str(resolution.binary_path)
+    if resolution.server == "geniex":
+        return LocalLLMSidecarCommand(server_argv(resolution.binary_path, host, port, resolution.launch))
+    options = {
+        **{_LAUNCH_OPTIONS[key]: value for key, value in resolution.launch.items()},
+        **_TURN_ISOLATION,
+    }
+    endpoint = ["--host", host, "--port", str(port)]
+    if resolution.server == "helper":
+        model = ["--model", str(resolution.local_model_path), "--alias", resolution.model_id]
+        return LocalLLMSidecarCommand([binary, *model, *endpoint, *_option_flags(options)])
+    # `llama serve` with a model argument hands the model to a shared per-user service that
+    # outlives JARVIS. A preset file keeps the server a child process JARVIS owns.
+    preset = ["--models-preset", str(_preset_path(resolution.base_url)), "--models-max", "1", "--offline"]
+    return LocalLLMSidecarCommand([binary, "serve", *endpoint, *preset], _preset_text(resolution, options))
 
 
-def _launch_options(launch: dict[str, Any]) -> tuple[list[str], list[str]]:
-    options: list[str] = []
-    warnings: list[str] = []
-    for key, value in launch.items():
-        if key in _TURN_ISOLATION_KEYS:
-            continue
-        if key in _VALUE_FLAGS:
-            translated = _translate_value(key, value)
-            if translated is None:
-                warnings.append(f"unsupported launch value: {key}={value!r}")
-                continue
-            options.extend([_VALUE_FLAGS[key], translated])
-            continue
-        if key in _BOOL_FLAGS:
-            translated_flag = _translate_bool(key, value)
-            if translated_flag is None:
-                warnings.append(f"unsupported launch value: {key}={value!r}")
-                continue
-            options.append(translated_flag)
-            continue
-        warnings.append(f"unsupported launch key: {key}")
-
-    for key, value in _TURN_ISOLATION_VALUE_FLAGS:
-        options.extend([_VALUE_FLAGS[key], value])
-    for key, value in _TURN_ISOLATION_BOOL_FLAGS:
-        options.append(_BOOL_FLAGS[key][0] if value else _BOOL_FLAGS[key][1])
-    return options, warnings
+def _option_flags(options: dict[str, Any]) -> list[str]:
+    flags: list[str] = []
+    for name, value in options.items():
+        if isinstance(value, bool):
+            flags.append(f"--{name}" if value else f"--no-{name}")
+        else:
+            flags.extend([f"--{name}", str(value)])
+    return flags
 
 
 def _preset_path(base_url: str) -> Path:
     return REPO_ROOT / "cache" / "temp" / f"llama-preset-{_host_port(base_url)[1]}.ini"
 
 
-def _preset_text(resolution: LLMServeProfileResolution, options: list[str]) -> str:
+def _preset_text(resolution: LLMServeProfileResolution, options: dict[str, Any]) -> str:
     lines = ["version = 1", "", f"[{resolution.model_id}]", f"model = {resolution.local_model_path.as_posix()}"]
-    remaining = iter(options)
-    for flag in remaining:
-        name = flag.removeprefix("--")
-        if flag in _VALUE_FLAGS.values():
-            lines.append(f"{name} = {next(remaining)}")
-        else:
-            lines.append(f"{name.removeprefix('no-')} = {'false' if name.startswith('no-') else 'true'}")
+    for name, value in options.items():
+        lines.append(f"{name} = {str(value).lower() if isinstance(value, bool) else value}")
     return "\n".join(lines) + "\n"
 
 
@@ -624,12 +455,9 @@ def _fit_installed_launch(resolution: LLMServeProfileResolution) -> LLMServeProf
     if resolution.accelerator == "cpu" or "ctx_size" not in launch:
         return resolution
     probe_launch = {key: value for key, value in launch.items() if key not in {"ctx_size", "gpu_layers"}}
-    options = [
-        token
-        for key, value in probe_launch.items()
-        if key in _FIT_KEYS
-        for token in (_VALUE_FLAGS[key], str(value))
-    ]
+    options = _option_flags(
+        {_LAUNCH_OPTIONS[key]: value for key, value in probe_launch.items() if key in _FIT_KEYS}
+    )
     fitted = fitted_context(resolution.binary_path, resolution.local_model_path, options)
     if fitted is None:
         return replace(resolution, launch=probe_launch)
@@ -678,120 +506,13 @@ class _GenieXServerProcess(_OwnedServerProcess):
                     self.context_size = int(match.group(1))
 
 
-def _is_geniex(resolution: LLMServeProfileResolution) -> bool:
-    return resolution.installed_runtime and resolution.installed_command == "geniex"
-
-
-def _default_process_factory(argv: list[str]) -> SidecarProcess:
-    binary_path = Path(argv[0])
-    cwd = binary_path.parent if binary_path.parent.is_dir() else None
-    return subprocess.Popen(argv, cwd=cwd)
-
-
-def _reap_orphaned_processes_for_binary(binary_path: Path, timeout_seconds: float) -> None:
-    _reap_processes_for_binary(binary_path, timeout_seconds, orphans_only=True)
-
-
-def _reap_processes_for_binary(
-    binary_path: Path,
-    timeout_seconds: float,
-    *,
-    orphans_only: bool = False,
-) -> None:
-    resolved_binary = _normalized_path(binary_path)
-    matches: list[psutil.Process] = []
-    current_pid = psutil.Process().pid
-    for process in psutil.process_iter(["pid", "exe", "cmdline", "name"]):
-        if process.info.get("pid") == current_pid:
-            continue
-        if not _process_matches_binary(process, resolved_binary):
-            continue
-        if orphans_only:
-            try:
-                if process.parent() is not None:
-                    continue
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                continue
-        matches.append(process)
-
-    if not matches:
-        return
-
-    for process in matches:
-        try:
-            process.terminate()
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            continue
-    gone, alive = psutil.wait_procs(matches, timeout=timeout_seconds)
-    del gone
-    for process in alive:
-        try:
-            process.kill()
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            continue
-    psutil.wait_procs(alive, timeout=timeout_seconds)
-
-
-def _reap_processes_on_port(port: int, binary_name: str, timeout_seconds: float) -> None:
-    matches: list[psutil.Process] = []
-    current_pid = psutil.Process().pid
-    for process in psutil.process_iter(["pid", "name"]):
-        if process.info.get("pid") == current_pid:
-            continue
-        name = process.info.get("name")
-        if not name:
-            continue
-        proc_name_norm = name.lower().removesuffix(".exe")
-        bin_name_norm = binary_name.lower().removesuffix(".exe")
-        if proc_name_norm != bin_name_norm:
-            continue
-        try:
-            conns = process.connections(kind="inet")
-            for conn in conns:
-                if conn.laddr and conn.laddr.port == port:
-                    matches.append(process)
-                    break
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            continue
-
-    if not matches:
-        return
-
-    for process in matches:
-        try:
-            process.terminate()
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            continue
-    gone, alive = psutil.wait_procs(matches, timeout=timeout_seconds)
-    del gone
-    for process in alive:
-        try:
-            process.kill()
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            continue
-    psutil.wait_procs(alive, timeout=timeout_seconds)
-
-
-def _process_matches_binary(process: psutil.Process, binary_path: Path) -> bool:
-    try:
-        exe = process.info.get("exe") or process.exe()
-    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
-        exe = None
-    if exe:
-        return _normalized_path(Path(exe)) == binary_path
-
-    try:
-        cmdline = process.info.get("cmdline") or process.cmdline()
-    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
-        return False
-    return bool(cmdline) and _normalized_path(Path(cmdline[0])) == binary_path
-
-
-def _normalized_path(path: Path) -> Path:
-    try:
-        return path.resolve()
-    except OSError:
-        return path.absolute()
+def _server_factory(resolution: LLMServeProfileResolution) -> ProcessFactory:
+    if resolution.server == "geniex":
+        return _GenieXServerProcess
+    if resolution.server == "helper":
+        # A helper build loads its backend libraries from its own folder.
+        return partial(_OwnedServerProcess, cwd=resolution.binary_path.parent)
+    return _OwnedServerProcess
 
 
 def _resolution_signature(resolution: LLMServeProfileResolution) -> tuple[str, str, str]:
@@ -822,24 +543,3 @@ def _host_port(base_url: str) -> tuple[str, int]:
     if not parsed.hostname:
         raise ValueError(f"invalid llama.cpp base URL: {base_url}")
     return parsed.hostname, parsed.port or 8080
-
-
-def _translate_value(key: str, value: Any) -> str | None:
-    if value is None:
-        return None
-    if key in {"threads", "threads_batch"} and value == "auto":
-        return "-1"
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int | float | str):
-        text = str(value)
-        if text:
-            return text
-    return None
-
-
-def _translate_bool(key: str, value: Any) -> str | None:
-    if not isinstance(value, bool):
-        return None
-    enabled_flag, disabled_flag = _BOOL_FLAGS[key]
-    return enabled_flag if value else disabled_flag

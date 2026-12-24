@@ -14,7 +14,6 @@ SETTING_ENV_CLASSIFICATION: dict[str, str] = {
     "LLM_MODEL_MODE": "primary",
     "LLM_MODEL_POLICY": "primary",
     "LLM_MODEL_ID": "advanced",
-    "LOCAL_MODEL_FETCH": "derived",
     "LLAMA_CPP_MANAGED": "derived",
     "LLAMA_CPP_MODEL_PATH": "advanced",
     "LLAMA_CPP_BASE_URL": "advanced",
@@ -126,8 +125,6 @@ class Settings:
 
     jarvis_language: str = "english"
     use_local_model: bool = True
-    local_model_fetch_explicit: bool = False
-    local_model_fetch: bool = False
     llm_model_mode: str = "dev"
     llm_model_policy: str | None = "auto"
     llm_model_id: str | None = None
@@ -171,12 +168,6 @@ class Settings:
     tavily_api_key: str = ""
 
     @property
-    def effective_local_model_fetch(self) -> bool:
-        if self.local_model_fetch_explicit:
-            return self.local_model_fetch
-        return self.use_local_model
-
-    @property
     def effective_llama_cpp_managed(self) -> bool:
         if self.llama_cpp_managed_explicit:
             return self.llama_cpp_managed
@@ -197,8 +188,6 @@ def load_settings() -> Settings:
     return Settings(
         jarvis_language=_env_str("JARVIS_LANGUAGE", "english") or "english",
         use_local_model=_env_bool("USE_LOCAL_MODEL", True),
-        local_model_fetch_explicit=_env_present("LOCAL_MODEL_FETCH"),
-        local_model_fetch=_env_bool("LOCAL_MODEL_FETCH", False),
         llm_model_mode=_env_choice("LLM_MODEL_MODE", {"dev", "prod"}, "dev"),
         llm_model_policy=_env_str("LLM_MODEL_POLICY", "auto"),
         llm_model_id=_env_str("LLM_MODEL_ID"),

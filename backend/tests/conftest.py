@@ -4,11 +4,9 @@ import re
 import shutil
 from dataclasses import replace
 from functools import lru_cache
-from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
-import psutil
 import pytest
 from backend.app.core.capabilities import CapabilityFlags, HardwareProfile
 from backend.app.core.settings import load_settings
@@ -18,7 +16,7 @@ from backend.app.models.llm_profiles import resolve_llm_serve_profile
 from backend.app.models.llm_selection import select_llm_model
 from backend.app.runtimes.llm.local_runtime import LlamaCppLLM
 from backend.app.services.local_llm_sidecar import LocalLLMSidecarService
-from backend.app.services.local_llm_startup import load_installed_model, wait_for_llama_cpp_ready
+from backend.app.services.local_llm_startup import load_llama_model, wait_for_llama_cpp_ready
 
 
 def _load_profiler():
@@ -162,41 +160,6 @@ def preflight_fixture():
     return run_preflight(profile, installed_extras)
 
 
-def _processes_for_binary(binary_path) -> list[psutil.Process]:
-    try:
-        selected = binary_path.resolve()
-    except OSError:
-        selected = binary_path.absolute()
-    matches: list[psutil.Process] = []
-    for process in psutil.process_iter(["exe", "cmdline", "name"]):
-        try:
-            exe = process.info.get("exe") or process.exe()
-            if exe and Path(exe).resolve() == selected:
-                matches.append(process)
-                continue
-            cmdline = process.info.get("cmdline") or process.cmdline()
-            if cmdline and Path(cmdline[0]).resolve() == selected:
-                matches.append(process)
-                continue
-        except (OSError, psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
-            pass
-        try:
-            if process.info.get("name") == binary_path.name:
-                matches.append(process)
-        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
-            continue
-    return matches
-
-
-def _kill_processes(processes: list[psutil.Process], *, timeout_seconds: float = 5.0) -> None:
-    for process in processes:
-        try:
-            process.kill()
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            continue
-    psutil.wait_procs(processes, timeout=timeout_seconds)
-
-
 @pytest.fixture(scope="session")
 def live_llama_cpp_sidecar(profiler_fixture, preflight_fixture):
     settings = _settings()
@@ -212,6 +175,7 @@ def live_llama_cpp_sidecar(profiler_fixture, preflight_fixture):
         settings=settings,
         flags=profiler_fixture.flags,
         model_name=selection.model_id,
+        geniex_unavailable="the llama.cpp live tests need llama.cpp",
     )
     resolution = replace(
         resolution,
@@ -230,8 +194,8 @@ def live_llama_cpp_sidecar(profiler_fixture, preflight_fixture):
         pytest.fail(f"llama.cpp sidecar failed to start: {reason}")
 
     ready, reason = wait_for_llama_cpp_ready(resolution.base_url)
-    if ready and resolution.installed_runtime:
-        served_context, reason = load_installed_model(resolution.base_url, resolution.model_id)
+    if ready:
+        served_context, reason = load_llama_model(resolution.base_url, resolution.model_id)
         ready = served_context is not None
     if not ready:
         service.stop()
@@ -241,7 +205,3 @@ def live_llama_cpp_sidecar(profiler_fixture, preflight_fixture):
         yield SimpleNamespace(resolution=resolution, selection=selection, service=service)
     finally:
         service.stop()
-        leftovers = [] if resolution.installed_runtime else _processes_for_binary(resolution.binary_path)
-        if leftovers:
-            _kill_processes(leftovers)
-            pytest.fail(f"llama.cpp sidecar cleanup left running processes: {[process.pid for process in leftovers]}")

@@ -8,7 +8,7 @@ import pytest
 from backend.app.core.capabilities import CapabilityFlags, HardwareProfile
 from backend.app.core.settings import Settings
 from backend.app.hardware.preflight import PreflightResult
-from backend.app.models.catalog import ModelCatalogError, ModelEntry
+from backend.app.models.catalog import ModelCatalogError
 from backend.app.models.llm_profiles import LLMServeProfileResolution
 from backend.app.services import geniex_server, local_llm_startup
 from backend.app.services.local_llm_startup import prepare_managed_local_llm
@@ -130,43 +130,6 @@ def test_prepare_managed_local_llm_reports_profile_degraded_reason(
     assert result.runtime is None
     assert result.sidecar is None
     assert result.degraded_reason == "Degraded-no-local-model-artifact"
-
-
-def test_prepare_managed_local_llm_uses_linux_amd64_cpu_profile(monkeypatch, tmp_path: Path) -> None:
-    resolution = LLMServeProfileResolution(
-        model_id="assistant-small-q4",
-        route="voice_chat",
-        serve_profile_id="linux_amd64_cpu",
-        local_model_path=tmp_path / "model.gguf",
-        binary_path=tmp_path / "llama-server",
-        base_url="http://127.0.0.1:8080",
-        accelerator="cpu",
-        launch={"gpu_layers": 0},
-        generation_defaults={},
-        selected_reason="selected current-host CPU serve profile linux_amd64_cpu",
-    )
-    monkeypatch.setattr(local_llm_startup, "resolve_llm_serve_profile", lambda *args, **kwargs: resolution)
-    monkeypatch.setattr(
-        local_llm_startup,
-        "select_llm_model",
-        lambda *args, **kwargs: type(
-            "Selection",
-            (),
-            {"model_id": "assistant-small-q4", "mode": "dev", "policy": "auto", "role": "dev", "reason": "test"},
-        )(),
-    )
-
-    result = prepare_managed_local_llm(
-        HardwareProfile(os_name="linux", arch="amd64"),
-        _preflight(),
-        settings=_settings(managed=False),
-    )
-
-    assert result.runtime is not None
-    assert result.sidecar is None
-    assert result.resolution is not None
-    assert result.resolution.serve_profile_id == "linux_amd64_cpu"
-    assert result.degraded_reason is None
 
 
 def test_prepare_managed_local_llm_reselects_portable_model_for_cuda_cpu_fallback(monkeypatch, tmp_path: Path) -> None:
@@ -325,32 +288,20 @@ def test_prepare_managed_local_llm_starts_managed_sidecar_and_returns_wired_runt
 
     monkeypatch.setattr(local_llm_startup, "LocalLLMSidecarService", fake_sidecar_factory)
 
-    entry = ModelEntry(
-        family="llm",
-        name="assistant-small-q4",
-        config={
-            "local_path": str(model_path),
-            "routes": ["voice_chat"],
-            "generation_defaults": {"max_tokens": 16},
-            "serve_profiles": {
-                "windows_amd64_cpu": {
-                    "os": "windows",
-                    "arch": "amd64",
-                    "accelerator": "cpu",
-                    "binary_path": str(binary_path),
-                    "base_url": "http://127.0.0.1:8080",
-                },
-            },
-        },
+    resolution = LLMServeProfileResolution(
+        model_id="assistant-small-q4",
+        route="voice_chat",
+        serve_profile_id="windows_amd64_cpu",
+        local_model_path=model_path,
+        binary_path=binary_path,
+        base_url="http://127.0.0.1:8080",
+        accelerator="cpu",
+        launch={"ctx_size": 4096},
+        generation_defaults={"max_tokens": 16},
+        selected_reason="selected",
     )
-    monkeypatch.setattr(
-        local_llm_startup,
-        "resolve_llm_serve_profile",
-        lambda *args, **kwargs: __import__("backend.app.models.llm_profiles", fromlist=["resolve_llm_serve_profile"]).resolve_llm_serve_profile(
-            *args,
-            **{**kwargs, "entry": entry},
-        ),
-    )
+    monkeypatch.setattr(local_llm_startup, "resolve_llm_serve_profile", lambda *args, **kwargs: resolution)
+    monkeypatch.setattr(local_llm_startup, "load_llama_model", lambda *_args: (2048, "model loaded"))
     monkeypatch.setattr(
         local_llm_startup,
         "select_llm_model",
@@ -377,6 +328,7 @@ def test_prepare_managed_local_llm_starts_managed_sidecar_and_returns_wired_runt
     assert result.runtime is not None
     assert result.sidecar is sidecars[0]
     assert sidecars[0].started is True
+    assert result.runtime.context_window() == 2048
     assert result.runtime.model == "assistant-small-q4"
     assert result.runtime.serve_profile_id == "windows_amd64_cpu"
     assert result.runtime.model_mode == "dev"
@@ -432,7 +384,7 @@ def test_installed_model_load_reports_the_context_really_served(
     client = httpx.Client(transport=httpx.MockTransport(respond))
     monkeypatch.setattr(local_llm_startup.httpx, "Client", lambda **_kwargs: client)
 
-    context, message = local_llm_startup.load_installed_model("http://127.0.0.1:8080", "model-a")
+    context, message = local_llm_startup.load_llama_model("http://127.0.0.1:8080", "model-a")
 
     assert context == expected
     assert reason in message
@@ -473,14 +425,14 @@ def test_geniex_model_load_proves_the_device_and_reports_the_allocated_context(
         ("Degraded-endpoint-in-use: taken", None),
     ],
 )
-def test_prepare_managed_local_llm_falls_back_to_the_bundled_runtime_when_geniex_fails(
+def test_prepare_managed_local_llm_falls_back_to_llama_when_geniex_fails(
     monkeypatch, tmp_path: Path, failure: str, fallback_reason: str | None
 ) -> None:
     unavailable: list[str | None] = []
 
-    def fake_resolve(*_args, installed_unavailable=None, **_kwargs):
-        unavailable.append(installed_unavailable)
-        geniex = installed_unavailable is None
+    def fake_resolve(*_args, geniex_unavailable=None, **_kwargs):
+        unavailable.append(geniex_unavailable)
+        geniex = geniex_unavailable is None
         return LLMServeProfileResolution(
             model_id="assistant-qwen3-4b-q4-portable",
             route="voice_chat",
@@ -492,14 +444,13 @@ def test_prepare_managed_local_llm_falls_back_to_the_bundled_runtime_when_geniex
             launch={"ctx_size": 8192 if geniex else 4096},
             generation_defaults={},
             selected_reason="selected",
-            installed_runtime=geniex,
-            installed_command="geniex" if geniex else "llama",
-            installed_model="org/model-GGUF:Q4_K_M" if geniex else None,
+            server="geniex" if geniex else "llama",
+            served_model="org/model-GGUF:Q4_K_M" if geniex else None,
         )
 
     class FakeSidecar:
         def start(self, resolution):
-            running = not resolution.installed_runtime
+            running = resolution.server != "geniex"
             return SimpleNamespace(running=running, degraded_reason=None, last_error=None if running else failure)
 
         def stop(self):
@@ -510,6 +461,7 @@ def test_prepare_managed_local_llm_falls_back_to_the_bundled_runtime_when_geniex
 
     monkeypatch.setattr(local_llm_startup, "resolve_llm_serve_profile", fake_resolve)
     monkeypatch.setattr(local_llm_startup, "LocalLLMSidecarService", FakeSidecar)
+    monkeypatch.setattr(local_llm_startup, "load_llama_model", lambda *_args: (4096, "model loaded"))
 
     startup = prepare_managed_local_llm(
         HardwareProfile(os_name="windows", arch="arm64"),

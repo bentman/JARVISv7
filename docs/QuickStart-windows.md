@@ -69,29 +69,21 @@ py -3.11 -m venv backend\.venv
 .\backend\.venv\Scripts\python -m pip install --upgrade pip
 ```
 
-Install Python dependencies, acquire configured models and runtime artifacts, and run startup checks:
+On Windows x64 with an NVIDIA GPU, install the CUDA Toolkit first. Without it, the local model runs on the CPU:
+
+```powershell
+winget install --exact --id Nvidia.CUDA --source winget
+```
+
+Close and reopen PowerShell, then repeat the environment block above.
+
+Install Python dependencies and the LLM server, acquire configured models, and run startup checks:
 
 ```powershell
 .\backend\.venv\Scripts\python scripts\bootstrap.py
 ```
 
-On Windows x64, install llama.cpp. With an NVIDIA GPU, install the CUDA Toolkit first so the installer picks the CUDA build:
-
-```powershell
-winget install Nvidia.CUDA
-irm https://llama.app/install.ps1 | iex
-llama serve --list-devices
-```
-
-An NVIDIA GPU must appear as `CUDA0`. Without a usable installed `llama`, JARVIS uses the bundled runtime.
-
-On Windows ARM64 (Snapdragon), install the GenieX CLI from https://github.com/qualcomm/geniex and check it:
-
-```powershell
-& "$env:LOCALAPPDATA\GenieX CLI\geniex.exe" version
-```
-
-JARVIS starts its own GenieX server on the NPU. Install GenieX before acquiring models, or rerun `scripts\ensure_models.py --family llm` afterwards, so that the model (about 2.5 GB) is pulled into the GenieX store. Without a usable GenieX, it uses the bundled runtime. See [Installed GenieX on Windows ARM64](OperationsGuide.md#installed-geniex-on-windows-arm64).
+Bootstrap installs the LLM server only when it is missing: GenieX on a Snapdragon NPU host, `llama` from https://llama.app everywhere else. See [Installed LLM Server](OperationsGuide.md#installed-llm-server).
 
 Install desktop dependencies:
 
@@ -112,8 +104,8 @@ Keep that PowerShell window open. The desktop starts and stops the backend autom
 `scripts\bootstrap.py` runs the first-run backend setup sequence:
 
 1. Profile the host hardware.
-2. Resolve and install the matching Python dependency extras.
-3. Acquire configured STT, TTS, wake, LLM model, and managed runtime artifacts.
+2. Install the matching Python dependency extras, and the LLM server when it is missing.
+3. Acquire configured STT, TTS, wake, and LLM models.
 4. Run preflight checks for runtime readiness.
 5. Run `scripts\validate_backend.py profile`.
 

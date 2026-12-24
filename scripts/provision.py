@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import importlib.metadata
 import importlib.util
+import os
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -16,6 +17,16 @@ if str(REPO_ROOT) not in sys.path:
 from backend.app.core.capabilities import HardwareProfile
 from backend.app.core.logging import configure_logging, emit_host_fingerprint
 from backend.app.core.paths import REPO_ROOT as APP_REPO_ROOT
+from backend.app.core.settings import load_settings
+from backend.app.hardware.llama_runtime import (
+    LlamaRuntimeError,
+    host_servers,
+    install_argv,
+    llama_install_env,
+    require_installed_geniex,
+    require_installed_llama,
+    uses_cuda,
+)
 from backend.app.hardware.provisioning import (
     explain_required_extras,
     resolve_required_extras,
@@ -270,6 +281,53 @@ def _evaluate_pip_check(
     return len(waived) == len(lines), waived
 
 
+def _installed_llm_server(profile: HardwareProfile, command: str, version: str | None) -> str:
+    if command == "geniex":
+        return f"GenieX {require_installed_geniex(device='npu').version}"
+    llama = require_installed_llama(version=version)
+    if uses_cuda(profile):
+        try:
+            require_installed_llama(llama.path, device="CUDA")
+        except LlamaRuntimeError as exc:
+            return f"llama.cpp b{llama.build}, CPU only: {exc}"
+    return f"llama.cpp b{llama.build}"
+
+
+def _run_server_install(command: list[str], environment: dict[str, str]) -> int:
+    return subprocess.run(command, check=False, env={**os.environ, **environment}).returncode
+
+
+def _ensure_llm_server(profile: HardwareProfile, *, install: bool) -> int:
+    """Install the host's LLM server when it is missing, trying llama.cpp when GenieX cannot be installed."""
+    # The dotenv package may have been installed by this same run.
+    importlib.invalidate_caches()
+    settings = load_settings()
+    # A saved provider selection can use the managed server even when .env sets LLAMA_CPP_MANAGED=false.
+    if not settings.use_local_model:
+        print("llm_server=not required (USE_LOCAL_MODEL=false)")
+        return 0
+    version = settings.llama_cpp_version
+    for command in host_servers(profile):
+        try:
+            print(f"llm_server={_installed_llm_server(profile, command, version)}")
+            return 0
+        except LlamaRuntimeError as exc:
+            print(f"llm_server_missing={exc}")
+        argv = install_argv(command, profile.os_name)
+        environment = llama_install_env(profile, version) if command == "llama" else {}
+        print(" ".join([*(f"{key}={value}" for key, value in environment.items()), *argv]), flush=True)
+        if not install:
+            continue
+        try:
+            # The installers' exit codes also cover "already current", so the installed command decides.
+            _run_server_install(argv, environment)
+            print(f"llm_server={_installed_llm_server(profile, command, version)}")
+            return 0
+        except (OSError, LlamaRuntimeError) as exc:
+            print(f"llm_server_install_failed={command}: {exc}")
+    return 1
+
+
 def _parse_args(argv: list[str]) -> argparse.Namespace:
     shared = argparse.ArgumentParser(add_help=False)
     shared.add_argument("--verbose", action="store_true")
@@ -390,17 +448,19 @@ def main(argv: list[str] | None = None) -> int:
             print(" ".join(command))
         for extra, reason in explain_required_extras(profile):
             print(f"{extra}: {reason}")
+        _ensure_llm_server(profile, install=False)
         return 0
 
     if args.command == "verify":
-        return _run_verify(profile, extras)
+        return max(_run_verify(profile, extras), _ensure_llm_server(profile, install=False))
 
     if args.command == "install":
         for command in _install_commands(profile, extras):
             print(" ".join(command))
         if args.dry_run:
+            _ensure_llm_server(profile, install=False)
             return 0
-        return _run_install(profile, extras)
+        return _run_install(profile, extras) or _ensure_llm_server(profile, install=True)
 
     raise ValueError(f"unsupported command: {args.command}")
 

@@ -46,8 +46,8 @@ For validation/repair workflows, keep command boundaries clear. Avoid one-line c
 Current primary script roles:
 
 - `bootstrap.py` — new-host setup checkpoint runner
-- `provision.py` — only Python dependency install/verify/lock/explain authority
-- `ensure_models.py` — model/runtime artifact acquisition and verification
+- `provision.py` — only Python dependency install/verify/lock/explain authority; installs the host's LLM server when missing
+- `ensure_models.py` — model artifact acquisition and verification
 - `run_backend.py` — backend API launcher
 - `run_jarvis.py` — proving-host diagnostic runner, not durable UI
 - `validate_backend.py` — validation authority for governance closeout

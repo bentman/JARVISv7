@@ -12,7 +12,7 @@ from backend.app.models.llm_profiles import LLMServeProfileResolution
 from backend.app.services import local_llm_sidecar
 from backend.app.services.local_llm_sidecar import (
     LocalLLMSidecarService,
-    build_llama_server_command,
+    build_server_command,
 )
 
 _ENDPOINT_LISTENER_AVAILABLE = local_llm_sidecar._endpoint_listener_available
@@ -53,21 +53,15 @@ def _write_file(path: Path, content: bytes = b"x") -> Path:
     return path
 
 
-_REAL_REAP_FOR_BINARY = local_llm_sidecar._reap_processes_for_binary
-
-
 @pytest.fixture(autouse=True)
-def _default_unhealthy_endpoint_probe(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        "backend.app.services.local_llm_sidecar._endpoint_listener_available",
-        lambda base_url: True,
-    )
-    monkeypatch.setattr(
-        "backend.app.services.local_llm_sidecar._probe_endpoint_healthy",
-        lambda base_url, target_model_id=None: (False, f"endpoint unavailable:{base_url}"),
-    )
-    monkeypatch.setattr(local_llm_sidecar, "_reap_processes_for_binary", lambda *args, **kwargs: None)
-    monkeypatch.setattr(local_llm_sidecar, "_reap_processes_on_port", lambda *args: None)
+def _isolated_endpoint(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(local_llm_sidecar, "_endpoint_listener_available", lambda _url: False)
+    monkeypatch.setattr(local_llm_sidecar, "_preset_path", lambda _url: tmp_path / "preset.ini")
+
+
+def _hold_endpoint(monkeypatch: pytest.MonkeyPatch, *, healthy: bool) -> None:
+    monkeypatch.setattr(local_llm_sidecar, "_endpoint_listener_available", lambda _url: True)
+    monkeypatch.setattr(local_llm_sidecar, "_probe_endpoint_healthy", lambda *_args: (healthy, "listed models"))
 
 
 def _resolution(
@@ -98,251 +92,45 @@ def _resolution(
         if launch is not None
         else {
             "ctx_size": 4096,
-            "threads": 6,
-            "threads_batch": 12,
-            "batch_size": 512,
-            "ubatch_size": 128,
             "gpu_layers": 0,
-            "cache_type_k": "q8_0",
-            "cache_type_v": "q8_0",
-            "parallel": 1,
-            "cont_batching": True,
-            "warmup": True,
         },
         generation_defaults={"temperature": 0.4},
         selected_reason=f"selected current-host CPU serve profile {profile_id}",
     )
 
 
-def test_builds_windows_amd64_cpu_argv_without_launching(tmp_path: Path) -> None:
-    resolution = _resolution(tmp_path)
+def test_helper_build_command_passes_its_launch_options_and_turn_isolation(tmp_path: Path) -> None:
+    resolution = replace(
+        _resolution(
+            tmp_path,
+            launch={"ctx_size": 8192, "gpu_layers": "all", "flash_attn": "on", "cache_type_k": "f16", "warmup": True},
+        ),
+        server="helper",
+    )
 
-    command = build_llama_server_command(resolution)
+    command = build_server_command(resolution)
 
-    assert command.ready is True
-    assert command.degraded_reasons == []
-    assert command.warnings == []
+    assert command.preset is None
     assert command.argv == [
         str(resolution.binary_path),
-        "--model",
-        str(resolution.local_model_path),
-        "--host",
-        "127.0.0.1",
-        "--port",
-        "8080",
-        "--ctx-size",
-        "4096",
-        "--threads",
-        "6",
-        "--threads-batch",
-        "12",
-        "--batch-size",
-        "512",
-        "--ubatch-size",
-        "128",
-        "--gpu-layers",
-        "0",
-        "--cache-type-k",
-        "q8_0",
-        "--cache-type-v",
-        "q8_0",
+        "--model", str(resolution.local_model_path),
+        "--alias", "assistant-small-q4",
+        "--host", "127.0.0.1",
+        "--port", "8080",
+        "--ctx-size", "8192",
+        "--gpu-layers", "all",
+        "--flash-attn", "on",
+        "--cache-type-k", "f16",
         "--warmup",
-        "--cache-ram",
-        "0",
-        "--parallel",
-        "1",
+        "--cache-ram", "0",
+        "--parallel", "1",
         "--no-cont-batching",
-    ]
-
-
-def test_builds_windows_arm64_cpu_argv(tmp_path: Path) -> None:
-    resolution = _resolution(
-        tmp_path,
-        profile_id="windows_arm64_cpu",
-        launch={
-            "ctx_size": 4096,
-            "gpu_layers": 0,
-            "cache_ram_mb": 4096,
-            "parallel": 1,
-            "cont_batching": True,
-            "warmup": True,
-        },
-    )
-
-    command = build_llama_server_command(resolution)
-
-    assert command.ready is True
-    assert command.argv[:7] == [
-        str(resolution.binary_path),
-        "--model",
-        str(resolution.local_model_path),
-        "--host",
-        "127.0.0.1",
-        "--port",
-        "8080",
-    ]
-    assert "--cache-ram" in command.argv
-    assert command.argv[command.argv.index("--cache-ram") + 1] == "0"
-    assert "--no-cont-batching" in command.argv
-    assert "--cont-batching" not in command.argv
-
-
-def test_builds_amd64_cuda_argv_when_files_exist(tmp_path: Path) -> None:
-    resolution = _resolution(
-        tmp_path,
-        profile_id="windows_amd64_cuda",
-        accelerator="gpu.cuda",
-        launch={
-            "ctx_size": 8192,
-            "gpu_layers": "all",
-            "split_mode": "layer",
-            "main_gpu": 0,
-            "flash_attn": "on",
-            "batch_size": 2048,
-            "ubatch_size": 512,
-            "cache_type_k": "f16",
-            "cache_type_v": "f16",
-            "cache_ram_mb": 8192,
-        },
-    )
-
-    command = build_llama_server_command(resolution)
-
-    assert command.ready is True
-    assert command.argv[command.argv.index("--ctx-size") + 1] == "8192"
-    assert "--gpu-layers" in command.argv
-    assert command.argv[command.argv.index("--gpu-layers") + 1] == "all"
-    assert "--split-mode" in command.argv
-    assert "--main-gpu" in command.argv
-    assert "--flash-attn" in command.argv
-    assert command.argv[command.argv.index("--flash-attn") + 1] == "on"
-    assert command.argv[command.argv.index("--batch-size") + 1] == "2048"
-    assert command.argv[command.argv.index("--ubatch-size") + 1] == "512"
-    assert command.argv[command.argv.index("--cache-ram") + 1] == "0"
-    assert command.argv[command.argv.index("--parallel") + 1] == "1"
-    assert "--no-cont-batching" in command.argv
-
-
-def test_builds_arm64_adreno_opencl_argv_without_hardcoded_device(tmp_path: Path) -> None:
-    resolution = _resolution(
-        tmp_path,
-        profile_id="windows_arm64_gpu_qualcomm_adreno_opencl",
-        accelerator="gpu.opencl.adreno",
-        launch={
-            "ctx_size": 4096,
-            "batch_size": 128,
-            "ubatch_size": 32,
-            "gpu_layers": "all",
-            "flash_attn": "off",
-            "cache_ram_mb": 4096,
-            "parallel": 1,
-            "cont_batching": True,
-            "warmup": True,
-        },
-    )
-
-    command = build_llama_server_command(resolution)
-
-    assert command.ready is True
-    assert "--gpu-layers" in command.argv
-    assert command.argv[command.argv.index("--gpu-layers") + 1] == "all"
-    assert command.argv[command.argv.index("--batch-size") + 1] == "128"
-    assert command.argv[command.argv.index("--ubatch-size") + 1] == "32"
-    assert command.argv[command.argv.index("--flash-attn") + 1] == "off"
-    assert "--device" not in command.argv
-    assert command.argv[command.argv.index("--cache-ram") + 1] == "0"
-    assert command.argv[command.argv.index("--parallel") + 1] == "1"
-    assert "--no-cont-batching" in command.argv
-
-
-def test_managed_launch_isolation_overrides_profile_cache_and_slot_reuse(tmp_path: Path) -> None:
-    resolution = _resolution(
-        tmp_path,
-        launch={
-            "ctx_size": 4096,
-            "cache_ram_mb": 4096,
-            "parallel": 4,
-            "cont_batching": True,
-        },
-    )
-
-    command = build_llama_server_command(resolution)
-
-    assert command.ready is True
-    assert command.warnings == []
-    assert command.argv.count("--cache-ram") == 1
-    assert command.argv[command.argv.index("--cache-ram") + 1] == "0"
-    assert command.argv.count("--parallel") == 1
-    assert command.argv[command.argv.index("--parallel") + 1] == "1"
-    assert "--no-cont-batching" in command.argv
-    assert "--cont-batching" not in command.argv
-
-
-def test_arm64_qnn_missing_binary_closes_as_degraded(tmp_path: Path) -> None:
-    command = build_llama_server_command(
-        _resolution(
-            tmp_path,
-            profile_id="windows_arm64_qnn",
-            accelerator="npu.qnn",
-            binary_exists=False,
-            launch={
-                "ctx_size": 4096,
-                "device": "qnn",
-                "cache_ram_mb": 4096,
-            },
-        )
-    )
-
-    assert command.ready is False
-    assert command.argv == []
-    assert command.degraded_reasons == ["Degraded-no-sidecar-binary"]
-
-
-def test_missing_model_path_closes_as_degraded(tmp_path: Path) -> None:
-    command = build_llama_server_command(_resolution(tmp_path, model_exists=False))
-
-    assert command.ready is False
-    assert command.argv == []
-    assert command.degraded_reasons == ["Degraded-no-local-model-artifact"]
-
-
-def test_missing_binary_and_model_paths_close_as_degraded(tmp_path: Path) -> None:
-    command = build_llama_server_command(
-        _resolution(tmp_path, binary_exists=False, model_exists=False)
-    )
-
-    assert command.ready is False
-    assert command.argv == []
-    assert command.degraded_reasons == [
-        "Degraded-no-sidecar-binary",
-        "Degraded-no-local-model-artifact",
-    ]
-
-
-def test_unsupported_launch_keys_are_reported_without_silent_noop(tmp_path: Path) -> None:
-    command = build_llama_server_command(
-        _resolution(
-            tmp_path,
-            launch={
-                "ctx_size": 4096,
-                "unsupported_future_flag": "value",
-                "threads": ["bad"],
-            },
-        )
-    )
-
-    assert command.ready is True
-    assert command.warnings == [
-        "unsupported launch key: unsupported_future_flag",
-        "unsupported launch value: threads=['bad']",
-    ]
-    assert "--ctx-size" in command.argv
-    assert "--threads" not in command.argv
+    ]  # fmt: skip
 
 
 def test_invalid_base_url_fails_before_command_is_returned(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match=r"invalid llama\.cpp base URL"):
-        build_llama_server_command(_resolution(tmp_path, base_url="not-a-url"))
+        build_server_command(_resolution(tmp_path, base_url="not-a-url"))
 
 
 def test_lifecycle_start_uses_mocked_process_creation_and_records_status(tmp_path: Path) -> None:
@@ -360,42 +148,6 @@ def test_lifecycle_start_uses_mocked_process_creation_and_records_status(tmp_pat
     assert status.serve_profile_id == "windows_amd64_cpu"
     assert status.last_command == calls[0]
     assert calls[0][0] == str(resolution.binary_path)
-
-
-def test_default_process_factory_uses_binary_parent_as_working_directory(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    captured: dict[str, object] = {}
-    binary_path = _write_file(tmp_path / "runtime" / "llama-server.exe")
-
-    class DummyProcess:
-        pid = 123
-
-        def poll(self) -> int | None:
-            return None
-
-        def terminate(self) -> None:
-            return None
-
-        def wait(self, timeout: float | None = None) -> int:
-            return 0
-
-        def kill(self) -> None:
-            return None
-
-    def fake_popen(argv: list[str], *, cwd: Path | None = None) -> DummyProcess:
-        captured["argv"] = argv
-        captured["cwd"] = cwd
-        return DummyProcess()
-
-    monkeypatch.setattr(local_llm_sidecar.subprocess, "Popen", fake_popen)
-
-    process = local_llm_sidecar._default_process_factory([str(binary_path), "--help"])
-
-    assert process.pid == 123
-    assert captured["argv"] == [str(binary_path), "--help"]
-    assert captured["cwd"] == binary_path.parent
 
 
 def test_lifecycle_start_is_idempotent_for_same_running_profile(tmp_path: Path) -> None:
@@ -416,71 +168,18 @@ def test_lifecycle_start_is_idempotent_for_same_running_profile(tmp_path: Path) 
 
 def test_lifecycle_stop_is_idempotent(tmp_path: Path) -> None:
     process = _FakeProcess()
-    binary_reaped: list[Path] = []
-    port_reaped: list[tuple[int, str]] = []
-    service = LocalLLMSidecarService(
-        process_factory=lambda argv: process,
-        process_reaper=lambda path, timeout: binary_reaped.append(path),
-        port_reaper=lambda port, name, timeout: port_reaped.append((port, name)),
-    )
-    resolution = _resolution(tmp_path)
-    service.start(resolution)
-    binary_reaped.clear()
-    port_reaped.clear()
+    service = LocalLLMSidecarService(process_factory=lambda argv: process)
+    service.start(_resolution(tmp_path))
 
     stopped = service.stop()
     stopped_again = service.stop()
 
     assert process.terminated is True
     assert process.wait_calls == 1
-    assert binary_reaped == [resolution.binary_path]
-    assert port_reaped == [(8080, "llama-server.exe")]
     assert stopped.state == "stopped"
     assert stopped.running is False
     assert stopped_again.state == "stopped"
     assert stopped_again.running is False
-
-
-def test_lifecycle_stop_reaps_selected_binary_process(tmp_path: Path) -> None:
-    process = _FakeProcess()
-    reaped: list[tuple[Path, float]] = []
-    port_reaped: list[tuple[int, str, float]] = []
-    service = LocalLLMSidecarService(
-        process_factory=lambda argv: process,
-        process_reaper=lambda path, timeout: reaped.append((path, timeout)),
-        port_reaper=lambda port, name, timeout: port_reaped.append((port, name, timeout)),
-        stop_timeout_seconds=3.0,
-    )
-    resolution = _resolution(tmp_path)
-    service.start(resolution)
-    port_reaped.clear()
-
-    stopped = service.stop()
-
-    assert process.terminated is True
-    assert reaped == [(resolution.binary_path, 3.0)]
-    assert port_reaped == [(8080, "llama-server.exe", 3.0)]
-    assert stopped.state == "stopped"
-    assert stopped.running is False
-
-
-def test_lifecycle_stop_reaps_even_when_launcher_handle_exited(tmp_path: Path) -> None:
-    process = _FakeProcess()
-    reaped: list[Path] = []
-    service = LocalLLMSidecarService(
-        process_factory=lambda argv: process,
-        process_reaper=lambda path, timeout: reaped.append(path),
-    )
-    resolution = _resolution(tmp_path, profile_id="windows_arm64_cpu")
-    service.start(resolution)
-    process.terminated = True
-
-    stopped = service.stop()
-
-    assert process.wait_calls == 0
-    assert reaped == [resolution.binary_path]
-    assert stopped.state == "stopped"
-    assert stopped.running is False
 
 
 def test_lifecycle_stop_kills_process_when_terminate_times_out(tmp_path: Path) -> None:
@@ -495,35 +194,6 @@ def test_lifecycle_stop_kills_process_when_terminate_times_out(tmp_path: Path) -
     assert process.wait_calls == 2
     assert stopped.state == "stopped"
     assert stopped.running is False
-
-
-def test_process_matching_rejects_same_name_at_different_concrete_path(tmp_path: Path) -> None:
-    selected_binary = (tmp_path / "selected" / "llama-server.exe").resolve()
-    other_binary = (tmp_path / "other" / "llama-server.exe").resolve()
-
-    class HostProcess:
-        def __init__(self) -> None:
-            self.info = {
-                "exe": str(other_binary),
-                "cmdline": [str(other_binary), "--port", "8080"],
-                "name": "llama-server.exe",
-            }
-
-    assert local_llm_sidecar._process_matches_binary(HostProcess(), selected_binary) is False  # type: ignore[arg-type]
-
-
-def test_process_matching_accepts_exact_concrete_path(tmp_path: Path) -> None:
-    selected_binary = (tmp_path / "selected" / "llama-server.exe").resolve()
-
-    class HostProcess:
-        def __init__(self) -> None:
-            self.info = {
-                "exe": str(selected_binary),
-                "cmdline": [str(selected_binary), "--port", "8080"],
-                "name": "llama-server.exe",
-            }
-
-    assert local_llm_sidecar._process_matches_binary(HostProcess(), selected_binary) is True  # type: ignore[arg-type]
 
 
 def test_lifecycle_start_failure_reports_degraded_reason(tmp_path: Path) -> None:
@@ -608,16 +278,14 @@ def test_startup_status_exposes_all_bounded_phase_durations(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    monotonic_values = iter((0.001, 0.003, 0.004, 0.009, 0.010, 0.012))
+    monotonic_values = iter((0.001, 0.003, 0.010, 0.012))
     monkeypatch.setattr(local_llm_sidecar.time, "monotonic", lambda: next(monotonic_values))
-    monkeypatch.setattr(local_llm_sidecar, "_reap_processes_on_port", lambda *args: None)
     service = LocalLLMSidecarService(process_factory=lambda argv: _FakeProcess())
 
     status = service.start(_resolution(tmp_path))
 
     assert status.startup_phase_durations_ms == {
         "endpoint_adoption_probe": pytest.approx(2.0),
-        "stale_port_cleanup": pytest.approx(5.0),
         "sidecar_process_launch": pytest.approx(2.0),
         "health_readiness": 0.0,
         "models_readiness": 0.0,
@@ -629,7 +297,6 @@ def test_endpoint_adoption_skips_http_probe_when_no_listener_exists(
     tmp_path: Path,
 ) -> None:
     http_probes: list[tuple[str, str | None]] = []
-    monkeypatch.setattr(local_llm_sidecar, "_endpoint_listener_available", lambda base_url: False)
     monkeypatch.setattr(
         local_llm_sidecar,
         "_probe_endpoint_healthy",
@@ -659,79 +326,6 @@ def test_endpoint_listener_check_uses_bounded_connect_timeout(
     assert attempts == [(('127.0.0.1', 8080), 0.1)]
 
 
-def test_endpoint_adoption_does_not_spawn_when_endpoint_already_healthy(
-    monkeypatch, tmp_path: Path
-) -> None:
-    """When endpoint is already healthy, start() adopts without spawning a process."""
-    calls: list[list[str]] = []
-
-    service = LocalLLMSidecarService(
-        process_factory=lambda argv: calls.append(argv) or _FakeProcess(),  # type: ignore[func-returns-value]
-    )
-
-    # Mock the endpoint probe to return healthy
-    def fake_probe(base_url: str, target_model_id: str | None = None) -> tuple[bool, str]:
-        return True, f"adopted existing endpoint at {base_url}"
-
-    monkeypatch.setattr(
-        "backend.app.services.local_llm_sidecar._probe_endpoint_healthy",
-        fake_probe,
-    )
-
-    resolution = _resolution(tmp_path)
-    status = service.start(resolution)
-
-    # Should report running but no process spawned
-    assert status.state == "running"
-    assert status.running is True
-    assert status.pid is None  # No managed process
-    assert status.health_ready is True
-    assert status.health_reason is not None
-    assert "adopted existing endpoint" in status.health_reason
-    assert len(calls) == 0  # No spawn occurred
-
-
-def test_start_reaps_only_orphaned_servers_of_its_own_binary_before_adopting(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    resolution = _resolution(tmp_path)
-    reaped: list[Path] = []
-    service = LocalLLMSidecarService(
-        process_factory=lambda argv: _FakeProcess(),
-        orphan_reaper=lambda path, timeout: reaped.append(path),
-    )
-    monkeypatch.setattr(
-        local_llm_sidecar,
-        "_probe_endpoint_healthy",
-        lambda base_url, target_model_id=None: (True, "external"),
-    )
-    service.start(resolution)
-    assert reaped == [resolution.binary_path]
-
-    class _Proc:
-        def __init__(self, parent, binary):
-            self._parent, self.info = parent, {"pid": id(self), "exe": str(binary)}
-            self.terminated = False
-
-        def parent(self):
-            return self._parent
-
-        def terminate(self):
-            self.terminated = True
-
-        def kill(self):
-            self.terminated = True
-
-    orphan = _Proc(None, resolution.binary_path)
-    owned = _Proc(object(), resolution.binary_path)
-    foreign = _Proc(None, tmp_path / "other-server.exe")
-    monkeypatch.setattr(local_llm_sidecar.psutil, "process_iter", lambda attrs: [orphan, owned, foreign])
-    monkeypatch.setattr(local_llm_sidecar.psutil, "wait_procs", lambda procs, timeout: ([], []))
-    monkeypatch.setattr(local_llm_sidecar, "_reap_processes_for_binary", _REAL_REAP_FOR_BINARY)
-    local_llm_sidecar._reap_orphaned_processes_for_binary(resolution.binary_path, 1.0)
-    assert (orphan.terminated, owned.terminated, foreign.terminated) == (True, False, False)
-
-
 def test_endpoint_adoption_status_remains_running_while_endpoint_is_healthy(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -743,10 +337,7 @@ def test_endpoint_adoption_status_remains_running_while_endpoint_is_healthy(
         health_probe=lambda base_url: health_checks.append(base_url) or (True, f"healthy:{base_url}"),  # type: ignore[func-returns-value]
     )
 
-    monkeypatch.setattr(
-        "backend.app.services.local_llm_sidecar._probe_endpoint_healthy",
-        lambda base_url, target_model_id=None: (True, f"adopted existing endpoint at {base_url}"),
-    )
+    _hold_endpoint(monkeypatch, healthy=True)
     resolution = _resolution(tmp_path, base_url="http://127.0.0.1:18080")
 
     started = service.start(resolution)
@@ -772,10 +363,7 @@ def test_endpoint_adoption_status_reports_stopped_when_endpoint_becomes_unhealth
         health_probe=lambda base_url: (False, f"unhealthy:{base_url}"),
     )
 
-    monkeypatch.setattr(
-        "backend.app.services.local_llm_sidecar._probe_endpoint_healthy",
-        lambda base_url, target_model_id=None: (True, f"adopted existing endpoint at {base_url}"),
-    )
+    _hold_endpoint(monkeypatch, healthy=True)
     resolution = _resolution(tmp_path, base_url="http://127.0.0.1:18080")
 
     started = service.start(resolution)
@@ -788,28 +376,17 @@ def test_endpoint_adoption_status_reports_stopped_when_endpoint_becomes_unhealth
     assert status.health_reason == "unhealthy:http://127.0.0.1:18080"
 
 
-def test_endpoint_adoption_stop_clears_adoption_without_reaping_external_processes(
+def test_endpoint_adoption_stop_leaves_the_external_server_alone(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     spawned: list[list[str]] = []
-    reaped: list[Path] = []
-    port_reaped: list[tuple[int, str, float]] = []
     service = LocalLLMSidecarService(
         process_factory=lambda argv: spawned.append(argv) or _FakeProcess(),  # type: ignore[func-returns-value]
         health_probe=lambda base_url: (True, f"healthy:{base_url}"),
-        process_reaper=lambda path, timeout: reaped.append(path),
     )
 
-    monkeypatch.setattr(
-        "backend.app.services.local_llm_sidecar._probe_endpoint_healthy",
-        lambda base_url, target_model_id=None: (True, f"adopted existing endpoint at {base_url}"),
-    )
-    monkeypatch.setattr(
-        local_llm_sidecar,
-        "_reap_processes_on_port",
-        lambda port, binary_name, timeout: port_reaped.append((port, binary_name, timeout)),
-    )
+    _hold_endpoint(monkeypatch, healthy=True)
     resolution = _resolution(tmp_path)
 
     started = service.start(resolution)
@@ -823,143 +400,6 @@ def test_endpoint_adoption_stop_clears_adoption_without_reaping_external_process
     assert after_stop.state == "stopped"
     assert after_stop.running is False
     assert spawned == []
-    assert reaped == []
-    assert port_reaped == []
-
-
-def test_endpoint_adoption_restart_attempts_transition_without_reaping_external_process(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    probe_results = iter(
-        (
-            (True, "adopted external endpoint"),
-            (False, "requested target is not served"),
-        )
-    )
-    spawned: list[list[str]] = []
-    binary_reaped: list[Path] = []
-    port_reaped: list[tuple[int, str, float]] = []
-    monkeypatch.setattr(
-        local_llm_sidecar,
-        "_probe_endpoint_healthy",
-        lambda base_url, target_model_id=None: next(probe_results),
-    )
-    monkeypatch.setattr(
-        local_llm_sidecar,
-        "_reap_processes_on_port",
-        lambda port, binary_name, timeout: port_reaped.append((port, binary_name, timeout)),
-    )
-    service = LocalLLMSidecarService(
-        process_factory=lambda argv: spawned.append(argv) or _FakeProcess(pid=9876),  # type: ignore[func-returns-value]
-        process_reaper=lambda path, timeout: binary_reaped.append(path),
-    )
-
-    adopted = service.start(_resolution(tmp_path, profile_id="windows_amd64_cpu"))
-    restarted = service.restart(_resolution(tmp_path, profile_id="windows_arm64_cpu"))
-
-    assert adopted.running is True
-    assert adopted.pid is None
-    assert restarted.running is True
-    assert restarted.pid == 9876
-    assert len(spawned) == 1
-    assert binary_reaped == []
-    assert port_reaped == []
-
-
-def test_endpoint_adoption_spawns_when_endpoint_unhealthy(
-    monkeypatch, tmp_path: Path
-) -> None:
-    """When endpoint is not healthy, start() spawns a new process as normal."""
-    calls: list[list[str]] = []
-
-    service = LocalLLMSidecarService(
-        process_factory=lambda argv: calls.append(argv) or _FakeProcess(pid=4321),  # type: ignore[func-returns-value]
-    )
-
-    # Mock the endpoint probe to return unhealthy
-    monkeypatch.setattr(
-        "backend.app.services.local_llm_sidecar._probe_endpoint_healthy",
-        lambda base_url, target_model_id=None: (False, "endpoint unreachable"),
-    )
-
-    resolution = _resolution(tmp_path)
-    status = service.start(resolution)
-
-    # Should spawn and report running with pid
-    assert status.state == "running"
-    assert status.running is True
-    assert status.pid == 4321
-    assert len(calls) == 1  # Spawn occurred
-    assert calls[0][0].endswith("llama-server.exe")
-
-
-def test_endpoint_adoption_verifies_model_matching_successfully(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    calls: list[list[str]] = []
-    service = LocalLLMSidecarService(
-        process_factory=lambda argv: calls.append(argv) or _FakeProcess(),  # type: ignore[func-returns-value]
-    )
-
-    # Mock the endpoint probe to return healthy and match model ID
-    def fake_probe(base_url: str, target_model_id: str | None = None) -> tuple[bool, str]:
-        if target_model_id == "assistant-small-q4":
-            return True, f"adopted existing endpoint at {base_url} with model {target_model_id}"
-        return False, "model mismatch"
-
-    monkeypatch.setattr(
-        "backend.app.services.local_llm_sidecar._probe_endpoint_healthy",
-        fake_probe,
-    )
-
-    resolution = _resolution(tmp_path)
-    status = service.start(resolution)
-
-    assert status.state == "running"
-    assert status.running is True
-    assert status.pid is None
-    assert status.health_ready is True
-    assert "adopted existing endpoint" in status.health_reason
-    assert len(calls) == 0
-
-
-def test_endpoint_adoption_fails_when_model_mismatches(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    calls: list[list[str]] = []
-    service = LocalLLMSidecarService(
-        process_factory=lambda argv: calls.append(argv) or _FakeProcess(pid=999),  # type: ignore[func-returns-value]
-    )
-
-    # Mock the endpoint probe to return model mismatch
-    def fake_probe(base_url: str, target_model_id: str | None = None) -> tuple[bool, str]:
-        return False, "endpoint model mismatch"
-
-    monkeypatch.setattr(
-        "backend.app.services.local_llm_sidecar._probe_endpoint_healthy",
-        fake_probe,
-    )
-
-    resolution = _resolution(tmp_path)
-    status = service.start(resolution)
-
-    assert status.state == "running"
-    assert status.running is True
-    assert status.pid == 999
-    assert len(calls) == 1
-
-
-def _installed_resolution(tmp_path: Path) -> LLMServeProfileResolution:
-    return replace(
-        _resolution(
-            tmp_path,
-            profile_id="windows_amd64_gpu_nvidia_cuda",
-            accelerator="gpu.cuda",
-            launch={"ctx_size": 32768, "gpu_layers": "all", "cache_type_k": "q8_0"},
-        ),
-        installed_runtime=True,
-    )
 
 
 @pytest.mark.parametrize(
@@ -970,7 +410,7 @@ def _installed_resolution(tmp_path: Path) -> LLMServeProfileResolution:
         (None, [], ["ctx-size", "gpu-layers"]),
     ],
 )
-def test_installed_runtime_serves_a_fitted_preset_without_touching_other_llama_processes(
+def test_installed_llama_serves_a_preset_fitted_to_the_gpu(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     fitted: int | None,
@@ -978,11 +418,7 @@ def test_installed_runtime_serves_a_fitted_preset_without_touching_other_llama_p
     absent: list[str],
 ) -> None:
     preset = tmp_path / "preset.ini"
-    process = _FakeProcess()
-    reaped: list[object] = []
     calls: list[list[str]] = []
-    monkeypatch.setattr(local_llm_sidecar, "_endpoint_listener_available", lambda _url: False)
-    monkeypatch.setattr(local_llm_sidecar, "_preset_path", lambda _url: preset)
     fit_options: list[list[str]] = []
     monkeypatch.setattr(
         local_llm_sidecar,
@@ -990,14 +426,16 @@ def test_installed_runtime_serves_a_fitted_preset_without_touching_other_llama_p
         lambda _binary, _model, options: fit_options.append(options) or fitted,  # type: ignore[func-returns-value]
     )
     service = LocalLLMSidecarService(
-        process_factory=lambda argv: calls.append(argv) or process,  # type: ignore[func-returns-value]
-        process_reaper=lambda *args: reaped.append(args),
-        orphan_reaper=lambda *args: reaped.append(args),
-        port_reaper=lambda *args: reaped.append(args),
+        process_factory=lambda argv: calls.append(argv) or _FakeProcess(),  # type: ignore[func-returns-value]
     )
 
-    started = service.start(_installed_resolution(tmp_path))
-    stopped = service.stop()
+    started = service.start(
+        _resolution(
+            tmp_path,
+            accelerator="gpu.cuda",
+            launch={"ctx_size": 32768, "gpu_layers": "all", "cache_type_k": "q8_0"},
+        )
+    )
 
     assert started.running is True
     assert fit_options == [["--cache-type-k", "q8_0"]]
@@ -1009,29 +447,24 @@ def test_installed_runtime_serves_a_fitted_preset_without_touching_other_llama_p
     for line in [*expected, "cache-type-k = q8_0", "cache-ram = 0", "parallel = 1", "cont-batching = false"]:
         assert line in lines
     assert not [line for line in lines if line.startswith(tuple(absent))] or not absent
-    assert process.terminated is True
-    assert reaped == []
-    assert stopped.running is False
 
 
 def _geniex_resolution(tmp_path: Path) -> LLMServeProfileResolution:
     return replace(
-        _installed_resolution(tmp_path),
-        installed_command="geniex",
+        _resolution(tmp_path),
+        server="geniex",
         accelerator="npu.hexagon",
         launch={"device": "npu", "ctx_size": 8192},
     )
 
 
-@pytest.mark.parametrize("build", [_installed_resolution, _geniex_resolution])
-def test_installed_runtime_reports_an_endpoint_held_by_another_program(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, build
+@pytest.mark.parametrize(("build", "healthy"), [(_resolution, False), (_geniex_resolution, True)])
+def test_an_endpoint_held_by_another_program_is_reported_and_never_taken_over(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, build, healthy: bool
 ) -> None:
     calls: list[list[str]] = []
-    if build is _geniex_resolution:
-        # A GenieX server lists every cached model, so a healthy listing must not adopt it.
-        monkeypatch.setattr(local_llm_sidecar, "_endpoint_listener_available", lambda _url: True)
-        monkeypatch.setattr(local_llm_sidecar, "_probe_endpoint_healthy", lambda *_args: (True, "healthy"))
+    # A GenieX server lists every cached model, so even a healthy listing must not adopt it.
+    _hold_endpoint(monkeypatch, healthy=healthy)
     service = LocalLLMSidecarService(
         process_factory=lambda argv: calls.append(argv) or _FakeProcess()  # type: ignore[func-returns-value]
     )
@@ -1045,7 +478,7 @@ def test_installed_runtime_reports_an_endpoint_held_by_another_program(
 
 
 def test_geniex_command_serves_the_store_on_the_requested_device_and_context(tmp_path: Path) -> None:
-    argv = build_llama_server_command(_geniex_resolution(tmp_path)).argv
+    argv = build_server_command(_geniex_resolution(tmp_path)).argv
 
     assert argv[argv.index("--compute") + 1] == "npu"
     assert argv[argv.index("--nctx") + 1] == "8192"

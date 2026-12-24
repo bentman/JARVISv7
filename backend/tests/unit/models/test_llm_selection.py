@@ -3,7 +3,6 @@ from __future__ import annotations
 from copy import deepcopy
 
 import pytest
-
 from backend.app.core.capabilities import HardwareProfile
 from backend.app.core.settings import Settings
 from backend.app.models.catalog import load_catalog
@@ -226,13 +225,13 @@ def test_catalog_encodes_family_sampling_and_host_tier_policy() -> None:
     }
     expected_contexts = {
         "linux_amd64_cpu": 4096,
-        "linux_amd64_gpu_nvidia_cuda": 8192,
+        "linux_arm64_cpu": 4096,
+        "linux_amd64_gpu_nvidia_cuda": 32768,
+        "linux_amd64_gpu_nvidia_cuda_helper": 8192,
         "windows_amd64_cpu": 4096,
         "windows_arm64_cpu": 4096,
-        "windows_amd64_gpu_nvidia_cuda": 8192,
-        "windows_amd64_gpu_amd": 4096,
-        "windows_amd64_gpu_intel": 4096,
-        "windows_arm64_npu_qualcomm_base": 2048,
+        "windows_amd64_gpu_nvidia_cuda": 32768,
+        "windows_arm64_npu_qualcomm_base": 8192,
         "windows_arm64_gpu_qualcomm_adreno_opencl": 4096,
         "windows_arm64_npu_qualcomm_qnn": 4096,
     }
@@ -248,34 +247,8 @@ def test_catalog_encodes_family_sampling_and_host_tier_policy() -> None:
             "chat_template_kwargs": {"enable_thinking": False},
             "stop": ["\nUser:", "\nAssistant:", "User:", "Assistant:"],
         }
-        profiles = model["serve_profiles"]["hardware_profiles"]
+        profiles = model["serve_profiles"]
         assert {
             profile_id: profile["launch"]["ctx_size"]
             for profile_id, profile in profiles.items()
         } == expected_contexts
-
-
-def test_catalog_linux_cuda_profiles_include_cpu_ort_and_cuda_capability_extras() -> None:
-    catalog = _catalog()
-    expected_linux_cuda_extras = [
-        "hw-cpu-base",
-        "hw-x64-base",
-        "hw-x64-ort-cpu",
-        "hw-gpu-nvidia-cuda",
-    ]
-
-    for model in catalog["models"].values():
-        profile = model["serve_profiles"]["hardware_profiles"]["linux_amd64_gpu_nvidia_cuda"]
-
-        assert profile["provisioning_extras"] == expected_linux_cuda_extras
-        assert profile["accelerator"] == "gpu.cuda"
-
-
-def test_catalog_windows_cuda_profiles_keep_cuda_extra_only() -> None:
-    catalog = _catalog()
-
-    for model in catalog["models"].values():
-        profile = model["serve_profiles"]["hardware_profiles"]["windows_amd64_gpu_nvidia_cuda"]
-
-        assert profile["provisioning_extras"] == ["hw-gpu-nvidia-cuda"]
-        assert profile["accelerator"] == "gpu.cuda"

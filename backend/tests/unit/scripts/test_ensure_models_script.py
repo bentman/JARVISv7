@@ -345,20 +345,6 @@ def test_geniex_pulls_the_catalog_model_once_only_where_it_serves_it(
             "local_path": str(tmp_path / "models" / "m-Q4_K_M.gguf"),
             "quantization": "q4_k_m",
             "source": {"type": "huggingface", "repo_id": "org/m-GGUF", "file": "m-Q4_K_M.gguf"},
-            "serve_profiles": {
-                "hardware_profiles": {
-                    "npu": {
-                        "os": "windows",
-                        "arch": "arm64",
-                        "installed_runtime": {"command": "geniex", "launch": {"device": "npu"}},
-                        "runtime_artifact": {
-                            "source": {"type": "pending-viability"},
-                            "binary_path": str(tmp_path / "bin" / "llama-server.exe"),
-                            "required_files": ["llama-server.exe"],
-                        },
-                    }
-                }
-            },
         },
     )
     folder = tmp_path / "store" / "models" / "org" / "m-GGUF"
@@ -391,7 +377,7 @@ def test_geniex_pulls_the_catalog_model_once_only_where_it_serves_it(
     assert ensure_models._verify_family("llm", entry.name, hardware_profile=host)[0] == 1
     for dry_run in (True, False, False):
         code, _payload = ensure_models._ensure_family(
-            "llm", entry.name, dry_run, runtime_fetch_allowed=False, hardware_profile=host
+            "llm", entry.name, dry_run, hardware_profile=host
         )
         assert code == 0
     assert ensure_models._verify_family("llm", entry.name, hardware_profile=host)[0] == 0
@@ -402,3 +388,77 @@ def test_geniex_pulls_the_catalog_model_once_only_where_it_serves_it(
     else:
         assert pulls == []
         assert downloads == ["portable", "portable"]
+
+
+def test_verify_family_llm_defaults_to_selected_model(monkeypatch, tmp_path: Path) -> None:
+    model_file = tmp_path / "model.gguf"
+    model_file.write_bytes(b"gguf")
+    entry = ensure_models.ModelEntry(
+        family="llm",
+        name="assistant-small-q4",
+        config={
+            "local_path": str(model_file),
+            "source": {"type": "huggingface", "repo_id": "org/m-GGUF", "file": "model.gguf"},
+        },
+    )
+    selected: list[tuple[str, str | None]] = []
+
+    monkeypatch.setattr(ensure_models, "get_model_entry", lambda family, model_name=None: entry)
+    monkeypatch.setattr(
+        ensure_models,
+        "select_llm_model",
+        lambda route, profile, policy=None: selected.append((route, policy)) or type(  # type: ignore[func-returns-value]
+            "Selection",
+            (),
+            {
+                "model_id": "assistant-small-q4",
+                "mode": "prod",
+                "policy": policy or "auto",
+                "role": "balanced",
+                "hardware_selector": "windows_amd64_gpu_nvidia_cuda",
+            },
+        )(),
+    )
+
+    code, result = ensure_models._verify_family(
+        "llm",
+        None,
+        hardware_profile=HardwareProfile(os_name="windows", arch="amd64"),
+        llm_policy="balanced",
+    )
+
+    assert code == 0
+    assert selected == [("voice_chat", "balanced")]
+    assert result["selection"] == {
+        "policy": "balanced",
+        "model": "assistant-small-q4",
+        "mode": "prod",
+        "role": "balanced",
+        "hardware_selector": "windows_amd64_gpu_nvidia_cuda",
+    }
+    assert [model["model"] for model in result["models"]] == ["assistant-small-q4"]
+
+
+def test_verify_family_all_llm_keeps_full_catalog(monkeypatch, tmp_path: Path) -> None:
+    model_file = tmp_path / "model.gguf"
+    model_file.write_bytes(b"gguf")
+    entry = ensure_models.ModelEntry(
+        family="llm",
+        name="assistant-small-q4",
+        config={
+            "local_path": str(model_file),
+            "source": {"type": "huggingface", "repo_id": "org/m-GGUF", "file": "model.gguf"},
+        },
+    )
+    monkeypatch.setattr(ensure_models, "list_models", lambda family: {entry.name: entry.config})
+
+    code, result = ensure_models._verify_family(
+        "llm",
+        None,
+        hardware_profile=HardwareProfile(os_name="windows", arch="amd64"),
+        all_llm=True,
+    )
+
+    assert code == 0
+    assert "selection" not in result
+    assert [model["model"] for model in result["models"]] == ["assistant-small-q4"]

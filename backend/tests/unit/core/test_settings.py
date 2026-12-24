@@ -11,7 +11,6 @@ ENV_NAMES = (
     "LLM_MODEL_MODE",
     "LLM_MODEL_POLICY",
     "LLM_MODEL_ID",
-    "LOCAL_MODEL_FETCH",
     "LLAMA_CPP_MODEL_PATH",
     "LLAMA_CPP_BASE_URL",
     "LLAMA_CPP_HOST",
@@ -82,7 +81,6 @@ ENV_EXAMPLE_COMPATIBILITY_ALIAS_NAMES: set[str] = {
 }
 
 ENV_EXAMPLE_ADVANCED_NAMES: set[str] = {
-    "LOCAL_MODEL_FETCH",
     "LLAMA_CPP_MODEL_PATH",
     "LLAMA_CPP_HOST",
     "LLAMA_CPP_PORT",
@@ -251,39 +249,31 @@ def test_llama_cpp_sidecar_settings_use_defaults_when_env_absent(monkeypatch, tm
     assert settings.llama_cpp_managed is False
     assert settings.llama_cpp_managed_explicit is False
     assert settings.effective_llama_cpp_managed is True
-    assert settings.local_model_fetch is False
-    assert settings.local_model_fetch_explicit is False
-    assert settings.effective_local_model_fetch is True
     assert settings.llama_cpp_model_name is None
     assert settings.llama_cpp_timeout_seconds == 30.0
 
 
-def test_local_model_intent_derives_fetch_and_managed_sidecar_when_overrides_absent(monkeypatch, tmp_path):
+def test_local_model_intent_derives_managed_sidecar_when_override_absent(monkeypatch, tmp_path):
     settings_module = _reload_settings(monkeypatch, tmp_path, "USE_LOCAL_MODEL=true\n", None)
 
     settings = settings_module.load_settings()
 
     assert settings.use_local_model is True
-    assert settings.local_model_fetch is False
-    assert settings.local_model_fetch_explicit is False
-    assert settings.effective_local_model_fetch is True
     assert settings.llama_cpp_managed is False
     assert settings.llama_cpp_managed_explicit is False
     assert settings.effective_llama_cpp_managed is True
 
 
-def test_explicit_local_model_fetch_and_sidecar_overrides_win_over_local_model_intent(monkeypatch, tmp_path):
+def test_explicit_sidecar_override_wins_over_local_model_intent(monkeypatch, tmp_path):
     settings_module = _reload_settings(
         monkeypatch,
         tmp_path,
-        "USE_LOCAL_MODEL=true\nLOCAL_MODEL_FETCH=false\nLLAMA_CPP_MANAGED=false\n",
+        "USE_LOCAL_MODEL=true\nLLAMA_CPP_MANAGED=false\n",
         None,
     )
 
     settings = settings_module.load_settings()
 
-    assert settings.local_model_fetch_explicit is True
-    assert settings.effective_local_model_fetch is False
     assert settings.llama_cpp_managed_explicit is True
     assert settings.effective_llama_cpp_managed is False
 

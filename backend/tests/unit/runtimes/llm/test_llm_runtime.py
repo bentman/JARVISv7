@@ -8,7 +8,7 @@ import pytest
 from backend.app.cognition.prompt_assembler import assemble_prompt_envelope
 from backend.app.cognition.prompt_envelope import PromptEnvelope, PromptSegment
 from backend.app.cognition.search_policy import SearchPlan
-from backend.app.models.catalog import get_model_entry, list_models
+from backend.app.models.catalog import get_model_entry
 from backend.app.personality.loader import load_personality_profile
 from backend.app.routing.runtime_selector import NullLLMRuntime
 from backend.app.runtimes.llm.base import ToolCall, ToolDefinition
@@ -505,7 +505,7 @@ def test_local_runtime_generate_fails_on_unsupported_endpoint_response(monkeypat
         LlamaCppLLM(base_url="http://test").generate("hello")
 
 
-def test_llm_catalog_declares_portable_qwen3_default_and_cpu_profiles():
+def test_llm_catalog_declares_portable_qwen3_default():
     entry = get_model_entry("llm")
 
     assert entry.name == "assistant-qwen3-4b-q4-portable"
@@ -517,28 +517,6 @@ def test_llm_catalog_declares_portable_qwen3_default_and_cpu_profiles():
     assert entry.config["source"]["repo_id"] == "Qwen/Qwen3-4B-GGUF"
     assert entry.config["source"]["file"] == "Qwen3-4B-Q4_K_M.gguf"
     assert "voice_chat" in entry.config["routes"]
-
-    profiles = entry.config["serve_profiles"]["hardware_profiles"]
-    assert "linux_amd64_cpu" in profiles
-    assert "windows_amd64_cpu" in profiles
-    assert "windows_arm64_cpu" in profiles
-    assert profiles["linux_amd64_cpu"]["binary_path"].endswith(
-        "runtimes/llama.cpp/linux-amd64-cpu/llama-server"
-    )
-    assert profiles["windows_amd64_cpu"]["binary_path"].endswith(
-        "runtimes/llama.cpp/windows-amd64-cpu/llama-server.exe"
-    )
-
-
-def test_llm_catalog_reuses_linux_cuda_profiles_for_every_selectable_model():
-    for model_config in list_models("llm").values():
-        profiles = model_config["serve_profiles"]["hardware_profiles"]
-        assert profiles["linux_amd64_cpu"]["binary_path"].endswith(
-            "runtimes/llama.cpp/linux-amd64-cpu/llama-server"
-        )
-        assert profiles["linux_amd64_gpu_nvidia_cuda"]["binary_path"].endswith(
-            "runtimes/llama.cpp/linux-amd64-cuda/llama-server"
-        )
 
 
 def test_provider_neutral_chat_payload_preserves_system_and_user_boundary():

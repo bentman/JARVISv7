@@ -4,7 +4,7 @@ Applies to `runtimes/**`. The root contract still applies.
 
 ## Purpose
 
-`runtimes/` stores local runtime sidecars used by catalog/runtime profiles. It is not application source code.
+`runtimes/` stores optional LLM server builds staged by `docs/helpers`. JARVIS uses one only when it is present; the default server is the installed `llama` or GenieX command.
 
 Keep boundaries clear:
 
@@ -31,7 +31,7 @@ Do not add new sidecar folders, helper docs, or staging scripts unless the catal
 
 ## Build and staging
 
-Use existing repository-approved acquisition/staging commands when available. If no designed path exists, stop and propose the missing catalog/profile/config change instead of creating a new workflow.
+Use the matching `docs/helpers` script. If none exists, stop and propose the missing catalog/profile/config change instead of creating a new workflow.
 
 Do not commit build folders, package caches, temporary archives, or host-local absolute paths.
 
@@ -43,9 +43,8 @@ Presence is not proof. Verify sidecars through repo commands.
 
 Common checks:
 
-- `backend/.venv/Scripts/python scripts/ensure_models.py --family llm --model <model-id> --verify-only`
 - `backend/.venv/Scripts/python scripts/validate_backend.py profile`
 
 For accelerator sidecars, live proof must show the expected accelerator in readiness output, runtime logs, or focused live tests. If accelerator proof is missing, report staged/degraded rather than verified.
 
-If a sidecar is missing, use the designed acquisition/staging path or report the missing artifact. Do not change backend code only to mask a missing file.
+A missing sidecar is not a fault: its profile is skipped.

@@ -1,7 +1,21 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
+import pytest
 from backend.app.core.capabilities import HardwareProfile
+from backend.app.core.settings import Settings
+from backend.app.hardware.llama_runtime import LlamaRuntimeError
 from scripts import provision
+
+
+@pytest.fixture(autouse=True)
+def _llm_server_present(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(provision, "load_settings", lambda: Settings(use_local_model=True, llama_cpp_version=None))
+    monkeypatch.setattr(provision, "_installed_llm_server", lambda *_args: "present")
+    monkeypatch.setattr(
+        provision, "_run_server_install", lambda *_args: pytest.fail("a present server must not be installed")
+    )
 
 
 def _profile(arch: str) -> HardwareProfile:
@@ -446,3 +460,44 @@ def test_verify_normalizes_hyphen_underscore_and_dot_names(monkeypatch, capsys) 
 
     assert exit_code == 0
     assert "missing" not in output
+
+
+@pytest.mark.parametrize(
+    ("profile", "installable", "exit_code", "installs"),
+    [
+        (_windows_cuda_profile(), {"llama"}, 0, [("powershell", False)]),
+        (_linux_cuda_profile(), {"llama"}, 0, [("sh", False)]),
+        (HardwareProfile(os_name="linux", arch="arm64"), {"llama"}, 0, [("sh", True)]),
+        (HardwareProfile(os_name="windows", arch="amd64", gpu_vendor="amd", gpu_available=True), {"llama"}, 0, [("powershell", True)]),
+        (replace(_arm64_qnn_profile(), os_name="windows"), {"geniex", "llama"}, 0, [("winget", None)]),
+        (replace(_arm64_qnn_profile(), os_name="windows"), {"llama"}, 0, [("winget", None), ("powershell", True)]),
+        (HardwareProfile(os_name="windows", arch="amd64"), set(), 1, [("powershell", True)]),
+    ],
+)
+def test_install_adds_the_hosts_missing_llm_server(
+    monkeypatch, profile: HardwareProfile, installable: set[str], exit_code: int, installs: list[tuple[str, bool | None]]
+) -> None:
+    """The second value of each install says whether the llama.app installer is kept off CUDA."""
+    present: set[str] = set()
+    calls: list[tuple[str, bool | None]] = []
+
+    def installed(_profile, command, _version):
+        if command not in present:
+            raise LlamaRuntimeError(f"{command} is not installed")
+        return command
+
+    def install(argv, environment):
+        command = "geniex" if argv[0] == "winget" else "llama"
+        calls.append((argv[0], environment.get("SKIP_CUDA") == "1" if command == "llama" else None))
+        present.update({command} & installable)
+        return 0
+
+    monkeypatch.setattr(provision, "_load_profiler", lambda: lambda: _report_for(profile))
+    monkeypatch.setattr(provision, "_run_pip_install", lambda _command: 0)
+    monkeypatch.setattr(provision, "_installed_llm_server", installed)
+    monkeypatch.setattr(provision, "_run_server_install", install)
+
+    assert provision.main(["install", "--dry-run"]) == 0
+    assert calls == []
+    assert provision.main(["install"]) == exit_code
+    assert calls == installs

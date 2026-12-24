@@ -37,7 +37,7 @@ Do not infer completion from intent docs. Record completed work only after valid
   - Linux: `backend/.venv/bin/python`
 - Do not install Python packages globally.
 - Use `scripts/bootstrap.py` for new-host setup.
-- Use `scripts/provision.py` for dependency install, verify, lock, and explain.
+- Use `scripts/provision.py` for dependency install, verify, lock, and explain. It also installs the LLM server (`llama` or GenieX) when missing.
 - If `backend/.venv` is broken or inconsistent, stop and report minimal repair steps before continuing.
 - Desktop commands use `npm --prefix desktop ...`.
 - Do not install Tauri or desktop dependencies globally for this repo.
@@ -105,7 +105,7 @@ If answers are not concrete, do not add the test. When scope exposes obsolete or
 
 - Honor `.agentignore` as a contract for files agents should not read, index, embed, or transmit unless explicit task instructions and repo policy permit it.
 - Do not commit generated artifacts unless the task requires it. Ensure `.gitignore` covers new generated output.
-- Model artifacts live in `models/`; runtime sidecars live in `runtimes/`; package/dependency metadata lives in `pyproject.toml`.
+- Model artifacts live in `models/`; optional `docs/helpers` runtime builds live in `runtimes/`; package/dependency metadata lives in `pyproject.toml`.
 - Source code and tests describe the system as it exists. Development narration does not belong in durable source artifacts.
 - `docs/architecture.md` holds the architecture rules code cannot show. If you change one of those rules, update it in the same change; otherwise leave it alone. Rationale and history belong in commit messages.
 - `TODO.md` holds known unfinished work. Add gaps you find but do not fix; delete an entry in the change that finishes it.

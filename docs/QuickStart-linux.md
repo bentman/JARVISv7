@@ -104,20 +104,13 @@ python3 -m venv backend/.venv
 backend/.venv/bin/python -m pip install --upgrade pip
 ```
 
-Install Python dependencies, acquire configured models and runtime artifacts, and run startup checks:
+Install Python dependencies and the LLM server, acquire configured models, and run startup checks:
 
 ```bash
 backend/.venv/bin/python scripts/bootstrap.py
 ```
 
-On Linux x64, install llama.cpp. It goes to `~/.local/bin/llama` without `sudo`:
-
-```bash
-curl -fsSL https://llama.app/install.sh | sh
-~/.local/bin/llama serve --list-devices
-```
-
-An NVIDIA GPU must appear as `CUDA0`; the installer falls back to another build without failing when it cannot use CUDA. Without a usable installed `llama`, JARVIS uses the bundled runtime.
+When `llama` is missing, bootstrap installs it from https://llama.app to `~/.local/bin/llama` without `sudo`. On x64 an NVIDIA GPU must appear as `CUDA0` in `llama serve --list-devices`; otherwise the local model runs on the CPU. See [Installed LLM Server](OperationsGuide.md#installed-llm-server).
 
 Install desktop dependencies:
 
@@ -138,8 +131,8 @@ Keep that terminal open. The desktop starts and stops the backend automatically.
 `scripts/bootstrap.py` runs the first-run backend setup sequence:
 
 1. Profile the host hardware.
-2. Resolve and install the matching Python dependency extras.
-3. Acquire configured STT, TTS, wake, LLM model, and managed runtime artifacts.
+2. Install the matching Python dependency extras, and the LLM server when it is missing.
+3. Acquire configured STT, TTS, wake, and LLM models.
 4. Run preflight checks for runtime readiness.
 5. Run `scripts/validate_backend.py profile`.
 
@@ -205,5 +198,5 @@ the managed sidecar.
 - Validation tiers: [OperationsGuide.md](OperationsGuide.md#development-validation)
 - Linux audio and WSL diagnosis: [OperationsGuide.md](OperationsGuide.md#linux-audio-and-wsl)
 - Ubuntu 22.04 Python setup: [OperationsGuide.md](OperationsGuide.md#ubuntu-2204-python)
-- Installed llama.cpp version, context, and updates: [OperationsGuide.md](OperationsGuide.md#installed-llamacpp-on-windows-and-linux-x64)
-- Bundled Linux CUDA llama.cpp runtime: [OperationsGuide.md](OperationsGuide.md#linux-amd64-nvidia-cuda-runtime)
+- LLM server version, context, and updates: [OperationsGuide.md](OperationsGuide.md#installed-llm-server)
+- Optional Linux CUDA llama.cpp build: [OperationsGuide.md](OperationsGuide.md#linux-amd64-nvidia-cuda-helper)

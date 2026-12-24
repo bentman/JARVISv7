@@ -1604,7 +1604,6 @@ def test_operator_config_returns_allowlisted_fields_and_masks_secret(tmp_path: P
         "LLM_MODEL_MODE",
         "LLM_MODEL_POLICY",
         "LLM_MODEL_ID",
-        "LOCAL_MODEL_FETCH",
         "USE_OLLAMA",
         "OLLAMA_MODEL",
         "OLLAMA_BASE_URL",

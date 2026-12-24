@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+from backend.app.core.capabilities import HardwareProfile
+
 _PROBE_TIMEOUT_SECONDS = 15.0
 _BUILD = re.compile(r"build (\d+), commit ([0-9a-f]+)")
 _FITTED = re.compile(r"-c (\d+) -ngl (-?\d+)")
@@ -16,7 +18,7 @@ _GENIEX_VERSION = re.compile(r"GenieX CLI Version:\s*(v?[\d.]+[\w.-]*)")
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # GenieX has no device listing; each compute unit is a backend library shipped beside it.
 _GENIEX_DEVICE_LIBRARIES = {"npu": "ggml-hexagon.dll", "gpu": "ggml-opencl.dll", "cpu": "ggml-cpu.dll"}
-GENIEX_INSTALL_URL = "https://github.com/qualcomm/geniex"
+_INSTALL_HINT = "run scripts/provision.py install"
 
 
 class LlamaRuntimeError(RuntimeError):
@@ -62,25 +64,54 @@ def require_installed_llama(
     """Prove the installed command runs, sees the device, and matches a requested version."""
     selected = path or find_installed_llama()
     if selected is None or not selected.is_file():
-        raise LlamaRuntimeError(f"llama.cpp is not installed; run: {install_command(version)}")
+        raise LlamaRuntimeError(f"llama.cpp is not installed; {_INSTALL_HINT}")
     stat = selected.stat()
     installed = _probe(selected, stat.st_mtime_ns, stat.st_size)
     if version and not _matches_version(installed, version):
         raise LlamaRuntimeError(
             f"installed llama.cpp is b{installed.build} but LLAMA_CPP_VERSION is {version}; "
-            f"run: {install_command(version)}"
+            f"{_INSTALL_HINT}"
         )
     if device and not re.search(rf"^\s*{re.escape(device)}\d+:", installed.devices, re.MULTILINE):
         raise LlamaRuntimeError(f"installed llama.cpp b{installed.build} reports no {device} device")
     return installed
 
 
-def install_command(version: str | None = None) -> str:
-    if sys.platform == "linux":
-        pin = f"LLAMA_VERSION={version} " if version else ""
-        return f"curl -fsSL https://llama.app/install.sh | {pin}sh"
-    pin = f"$env:LLAMA_VERSION='{version}'; " if version else ""
-    return f"{pin}irm https://llama.app/install.ps1 | iex"
+def host_servers(profile: HardwareProfile) -> tuple[str, ...]:
+    """The installed commands that can serve the LLM here, preferred first."""
+    if (
+        (profile.os_name, profile.arch) == ("windows", "arm64")
+        and profile.npu_vendor == "qualcomm"
+        and profile.npu_available
+    ):
+        return ("geniex", "llama")
+    return ("llama",)
+
+
+def install_argv(command: str, os_name: str) -> list[str]:
+    if command == "geniex":
+        return [
+            "winget", "install", "--id", "Qualcomm.GenieX.CLI", "--exact", "--source", "winget", "--silent",
+            "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity",
+        ]
+    if os_name == "windows":
+        script = "irm https://llama.app/install.ps1 | iex"
+        return ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script]
+    return ["sh", "-c", "curl -fsSL https://llama.app/install.sh | sh"]
+
+
+def llama_install_env(profile: HardwareProfile, version: str | None = None) -> dict[str, str]:
+    """Have the llama.app installer pick its CUDA build on x64 NVIDIA hosts and its CPU build elsewhere."""
+    env = {"SKIP_ROCM": "1", "SKIP_VULKAN": "1"}
+    if not uses_cuda(profile):
+        env["SKIP_CUDA"] = "1"
+    if version:
+        env["LLAMA_VERSION"] = version
+    return env
+
+
+def uses_cuda(profile: HardwareProfile) -> bool:
+    return profile.arch == "amd64" and profile.gpu_vendor == "nvidia" and profile.gpu_available
 
 
 def find_installed_geniex() -> Path | None:
@@ -100,17 +131,14 @@ def require_installed_geniex(path: Path | None = None, *, device: str) -> Instal
     """Prove the installed command runs and ships the backend for the requested device."""
     selected = path or find_installed_geniex()
     if selected is None or not selected.is_file():
-        raise LlamaRuntimeError(f"GenieX is not installed; get it from {GENIEX_INSTALL_URL}")
+        raise LlamaRuntimeError(f"GenieX is not installed; {_INSTALL_HINT}")
     library = _GENIEX_DEVICE_LIBRARIES.get(device)
     if library is None or not (selected.parent / "llama_cpp" / library).is_file():
         raise LlamaRuntimeError(
-            f"the installed GenieX has no {device} backend; reinstall it from {GENIEX_INSTALL_URL}"
+            f"the installed GenieX has no {device} backend; reinstall it with winget"
         )
     stat = selected.stat()
-    try:
-        return _probe_geniex(selected, stat.st_mtime_ns, stat.st_size)
-    except LlamaRuntimeError as exc:
-        raise LlamaRuntimeError(f"{exc}; reinstall it from {GENIEX_INSTALL_URL}") from exc
+    return _probe_geniex(selected, stat.st_mtime_ns, stat.st_size)
 
 
 def fitted_context(binary: Path, model: Path, options: list[str]) -> int | None:

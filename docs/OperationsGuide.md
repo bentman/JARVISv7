@@ -11,8 +11,8 @@ Start with the platform QuickStart first:
 
 - Python dependency authority: `pyproject.toml`
 - Generated base requirements: `backend/requirements.txt`
-- Python setup/provisioning: `scripts/provision.py`
-- Model and runtime artifacts: `scripts/ensure_models.py`
+- Python setup and the installed LLM server: `scripts/provision.py`
+- Model artifacts: `scripts/ensure_models.py`
 - Backend validation: `scripts/validate_backend.py`
 - Desktop commands: `npm --prefix desktop ...`
 
@@ -77,8 +77,8 @@ Keep `LLM_MODEL_ID` blank for normal `dev` or `prod` model selection. A nonblank
 | # | Checkpoint | Operation |
 |---|---|---|
 | 1 | `profile` | Load hardware profile and resolve provisioning extras. |
-| 2 | `provision` | Run `scripts/provision.py install`. |
-| 3 | `ensure_models` | Acquire configured model families and managed LLM runtime. |
+| 2 | `provision` | Run `scripts/provision.py install`: Python dependencies, then the LLM server when it is missing. |
+| 3 | `ensure_models` | Acquire configured model families. |
 | 4 | `preflight` | Check STT, TTS, LLM, wake, and probe errors. |
 | 5 | `validate_profile` | Run `scripts/validate_backend.py profile`. |
 
@@ -120,25 +120,36 @@ LLAMA_CPP_CONTEXT_SIZE=32768
 
 Both `http://127.0.0.1:8888` and `http://127.0.0.1:8888/v1` are accepted. Ollama turns use `/api/chat`; `OLLAMA_KEEP_ALIVE` defaults to `5m`.
 
-### Installed llama.cpp on Windows and Linux x64
+### Installed LLM Server
 
-JARVIS uses the `llama` command installed from https://llama.app when it runs and, for the NVIDIA profile, lists a `CUDA` device. Otherwise it uses `runtimes/llama.cpp`. The `llm` family's `selected_reason` in `/readiness` names the build in use or the reason the installed one was skipped.
+`scripts/provision.py install`, which bootstrap runs, installs the server when it is missing:
 
+| Host | Server | Runs on |
+|---|---|---|
+| Windows or Linux x64 with an NVIDIA GPU | `llama` from https://llama.app | GPU (CUDA), or CPU when `llama` lists no CUDA device |
+| Windows ARM64 with a Snapdragon NPU | GenieX from `winget` | NPU, or CPU through `llama` when GenieX cannot be used |
+| Every other host, including AMD and Intel GPUs | `llama` from https://llama.app | CPU |
+
+`scripts/provision.py dry-run` shows the server found, or the command that would install one. `scripts/provision.py verify` fails when none is usable. The `llm` family's `selected_reason` in `/readiness` names the server in use and why a preferred one was skipped.
+
+JARVIS listens on `LLAMA_CPP_HOST` and `LLAMA_CPP_PORT` (`127.0.0.1:8080` by default). If another program holds that endpoint without serving the selected model, the local model is reported unavailable.
+
+- **NVIDIA on Windows:** the llama.app installer picks its CUDA build only when the CUDA Toolkit is present (`winget install Nvidia.CUDA`). When provisioning reports `CPU only`, install the toolkit and rerun the installer: `irm https://llama.app/install.ps1 | iex`.
 - **Context:** the NVIDIA profile targets 32,768 tokens with Q8 context memory. JARVIS lowers the context when the GPU has less free memory, and uses the size the server reports.
-- **Version:** JARVIS never pins one. To accept a single build, set `LLAMA_CPP_VERSION` in `.env` to a build (`b13499`) or commit (`g79513e8fb`). If another build is installed, the reason includes the command that installs the requested one. `b13499` is the last build checked with JARVIS.
+- **Version:** JARVIS never pins one. To accept a single build, set `LLAMA_CPP_VERSION` in `.env` to a build (`b13499`) or commit (`g79513e8fb`) and rerun `scripts/provision.py install`. `b13499` is the last build checked with JARVIS.
 - **Update:** run `llama update`.
-- **Go back to the bundled runtime:** set `LLAMA_CPP_BINARY_PATH=runtimes/llama.cpp/windows-amd64-cuda/llama-server.exe` on Windows, or `runtimes/llama.cpp/linux-amd64-cuda/llama-server` on Linux.
+- **Choose a server:** `LLAMA_CPP_BINARY_PATH` names another `llama` or `geniex` command, or a `docs/helpers` build. JARVIS tries it first and uses the table above when it cannot serve.
 
 ### Installed GenieX on Windows ARM64
 
-On a Snapdragon NPU host, JARVIS serves the local model with the `geniex` command found on `PATH` or in `%LOCALAPPDATA%\GenieX CLI`. Otherwise it uses `runtimes/llama.cpp` on the Adreno GPU when that build is present, then on the CPU. The `llm` family's `selected_reason` in `/readiness` names the GenieX version, device, and context, or why GenieX was skipped. Get GenieX from https://github.com/qualcomm/geniex; JARVIS never pins a version (`v0.13.0` is the last one checked).
+On a Snapdragon NPU host, JARVIS serves the local model with the `geniex` command found on `PATH` or in `%LOCALAPPDATA%\GenieX CLI`. Provisioning installs the `winget` package `Qualcomm.GenieX.CLI` and accepts its terms. JARVIS never pins a version (`v0.13.0` is the last one checked).
 
 - **Server:** JARVIS runs its own `geniex serve` on the llama.cpp endpoint (`127.0.0.1:8080` by default) and stops only that process. It never adopts or stops another GenieX server; if something else holds the endpoint, the model is reported unavailable.
 - **External server:** `LLAMA_CPP_MANAGED=false` with `LLAMA_CPP_BASE_URL` set points JARVIS at that server instead, and none of this section applies.
 - **Context:** 8,192 tokens (`ctx_size` in `config/models/llm.yaml`). NPU memory comes out of system memory; at 16,384 a 16 GB machine was left with under 1 GB.
-- **Model:** GenieX serves only models in its own store (`~\.cache\geniex`, or `GENIEX_DATADIR`), so there `scripts/ensure_models.py` has GenieX pull the catalog's model by its Hugging Face name, such as `Qwen/Qwen3-4B-GGUF:Q4_K_M`, when the store lacks it. Other programs that use GenieX can share it. JARVIS never removes or changes stored models, and starting it never downloads one. The bundled runtime reads the same file when `models/llm` has no copy.
+- **Model:** GenieX serves only models in its own store (`~\.cache\geniex`, or `GENIEX_DATADIR`), so there `scripts/ensure_models.py` has GenieX pull the catalog's model by its Hugging Face name, such as `Qwen/Qwen3-4B-GGUF:Q4_K_M`, when the store lacks it. Other programs that use GenieX can share it. JARVIS never removes or changes stored models, and starting it never downloads one. `llama` reads the same file when `models/llm` has no copy.
 - **Differences handled by JARVIS:** GenieX ignores `response_format` and stop sequences and silently truncates an oversized prompt, so JARVIS sends a grammar, trims stop sequences, and reports the overflow as an error.
-- **Go back to the bundled runtime:** set `LLAMA_CPP_BINARY_PATH=runtimes/llama.cpp/windows-arm64-cpu/llama-server.exe`.
+- **Use the CPU instead:** set `LLAMA_CPP_BINARY_PATH` to the installed `llama.exe`.
 
 ## Model Acquisition
 
@@ -380,13 +391,14 @@ Windows ARM64 needs Rust stable, native ARM64 Node.js where available, MSVC C++ 
 
 ## Windows ARM64 Helpers
 
-Provisioning and model selection choose matching host extras and default runtimes automatically. CPU inference needs no accelerator helper.
+Provisioning and model selection choose matching host extras and default runtimes automatically. The LLM needs no helper.
 
-Use helper docs only when you intentionally need Qualcomm QNN NPU or Adreno OpenCL acceleration:
+The helpers are optional. JARVIS uses a helper-built `llama-server` only when the file is present, its hardware is ready, and GenieX is not serving:
 
 | Helper | Execution host | Output consumed by JARVIS |
 |---|---|---|
 | `docs\helpers\jarvis-arm-llamacpp.md` | Windows ARM64 Snapdragon target | `runtimes\llama.cpp\windows-arm64-adreno-opencl\llama-server.exe` and `OpenCL.dll` |
+| `docs\helpers\jarvis-arm-llamacpp-qnn.md` | Windows ARM64 Snapdragon target | `runtimes\llama.cpp\windows-arm64-qnn\llama-server.exe` |
 | `docs\helpers\jarvis-arm-whisper.md` | Windows AMD64 preparation host, then Windows ARM64 staging and validation | `models\stt\whisper-qualcomm-qnn` |
 
 Generated runtime binaries and model artifacts stay out of source commits.
@@ -468,11 +480,11 @@ Alpine:
 sudo apk add build-base webkit2gtk-4.1-dev curl wget file openssl libayatana-appindicator-dev librsvg font-dejavu
 ```
 
-## Linux AMD64 NVIDIA CUDA Runtime
+## Linux AMD64 NVIDIA CUDA Helper
 
-The installed `llama` command needs none of this. Use it only to build the bundled Linux AMD64 CUDA runtime that JARVIS falls back to.
+The installed `llama` command needs none of this. The helper is optional: JARVIS uses its build only when the file is present and the installed `llama` lists no CUDA device, or when `LLAMA_CPP_BINARY_PATH` names it.
 
-The bundled CUDA runtime is pinned by `config/models/llm.yaml` and `docs/helpers/jarvis-wsl-llamacpp.md`:
+`docs/helpers/jarvis-wsl-llamacpp.md` pins the build:
 
 | Input | Configured value |
 |---|---|

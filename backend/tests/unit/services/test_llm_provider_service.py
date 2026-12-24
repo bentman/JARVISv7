@@ -116,7 +116,7 @@ def test_saved_managed_selection_overrides_disabled_env_bootstrap(tmp_path, monk
     assert captured_settings[0].llama_cpp_managed_explicit is True
 
 
-def test_saved_managed_selection_uses_managed_endpoint_over_external_env(tmp_path, monkeypatch):
+def test_saved_managed_selection_overrides_an_external_server_setting(tmp_path, monkeypatch):
     store = _store(tmp_path, monkeypatch)
     store.set_selection(
         primary_profile_id=BUILTIN_MANAGED_PROFILE_ID,
@@ -150,5 +150,4 @@ def test_saved_managed_selection_uses_managed_endpoint_over_external_env(tmp_pat
         store=store,
     )
 
-    assert captured_settings[0].llama_cpp_base_url == ""
-    assert captured_settings[0].llama_cpp_base_url_explicit is False
+    assert captured_settings[0].llama_cpp_managed is True

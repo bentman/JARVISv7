@@ -11,11 +11,11 @@ Known unfinished work. Delete an entry in the change that finishes it.
 
 ## Local LLM runtime
 
-- Linux ARM64, and Windows ARM64 without a Qualcomm NPU, still use `runtimes/llama.cpp`. Move them to the installed `llama` after testing on real hardware.
-- Windows ARM64 serves the NPU through GenieX. Only the portable model (`Qwen3-4B-Q4_K_M`) has run there.
+- The installed `llama` on the CPU has not run with JARVIS on Windows ARM64 or Linux ARM64.
+- Windows ARM64 serves the NPU through GenieX. Only the portable model (`Qwen3-4B-Q4_K_M`) has run there, on `v0.13.0`; provisioning installs the current `winget` version, which is newer.
 - GenieX uses a fixed 8,192-token context, because 16,384 left under 1 GB of a 16 GB machine available. Fit it to free memory, as Windows x64 does.
-- Windows and Linux x64, and Windows ARM64, keep the bundled runtime as their fallback. Once the installed one is proven, delete the bundled download, its catalog entries, and its process cleanup.
-- Setup neither installs `llama` or GenieX nor checks for them; QuickStart lists each as a manual step.
+- AMD and Intel GPUs are detected, but the LLM runs on the CPU there. The llama.app installer also offers ROCm and Vulkan builds.
+- In `prod` mode an NVIDIA host that falls back to the CPU switches to the portable model, which `scripts/ensure_models.py` does not acquire there.
 - Show whether each model fits this machine, then compare Qwen3.5-9B with the current model on real turns.
 
 ## Startup

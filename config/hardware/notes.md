@@ -11,8 +11,8 @@
 2. CPU — fallback when QNN readiness is unavailable
 
 ### LLM
-- Managed llama.cpp is the primary local runtime; Windows ARM64 CPU and user-staged Adreno OpenCL paths are verified.
-- QNN/Hexagon LLM acceleration remains unavailable. Ollama remains the fallback runtime.
+- GenieX on the Hexagon NPU is the primary local runtime. The installed `llama` on the CPU is its fallback and is unvalidated here.
+- User-staged Adreno OpenCL builds are optional. Ollama remains the fallback runtime.
 
 ### Wake
 - openWakeWord (CPU) — primary; no hardware acceleration targeted
@@ -32,7 +32,7 @@
 3. CPU — fallback when accelerated providers are unavailable
 
 ### LLM
-- Managed llama.cpp CPU and NVIDIA CUDA serve paths are verified. Ollama remains the fallback runtime.
+- The installed `llama` is the primary local runtime; its NVIDIA CUDA serve path is verified. Ollama remains the fallback runtime.
 
 ### Wake
 - openWakeWord (CPU) — primary

@@ -65,7 +65,7 @@ cache/                    # disposable cache and service state
 data/                     # saved application state, and operator agents and extensions
 models/                   # downloaded model files
 reports/                  # validation, diagnostic, and benchmark output
-runtimes/                 # managed runtime executables
+runtimes/                 # optional LLM server builds from docs/helpers
 ```
 
 ## Placement rules
