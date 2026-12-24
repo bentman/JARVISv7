@@ -2,7 +2,7 @@
 
 These are the current rules that code alone does not explain. Each says what holds and why.
 
-Keep this file under 1,500 words. Change it only when a rule changes: edit or delete the rule in place. It holds no status, history, file inventory, test list, or evidence; git, code, and `reports/validation/` hold those. Unfinished work goes in `TODO.md`.
+Keep this file under 1,500 words. Change it only when a rule changes: edit or delete the rule in place. It holds no status, history, file inventory, test list, or evidence; git, code, and `reports/validation/` hold those.
 
 ## Host and runtimes
 

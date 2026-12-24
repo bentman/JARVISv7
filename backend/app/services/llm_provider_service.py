@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from typing import Any
 
 from backend.app.core.capabilities import CapabilityFlags, HardwareProfile
 from backend.app.core.settings import Settings, load_settings
@@ -188,7 +189,7 @@ def _http_provider_runtime(
 def resolve_provider_test_target(
     store: LLMProviderProfileStore,
     profile_id: str,
-    draft: dict[str, object] | None = None,
+    draft: dict[str, Any] | None = None,
 ) -> tuple[ProviderProfile, str | None]:
     """Return the profile to probe and the credential to probe it with.
 
@@ -207,8 +208,10 @@ def resolve_provider_test_target(
         return saved, None
     kind = str(fields.get("kind") or (saved.kind if saved else "openai_compatible"))
     endpoint = fields.get("endpoint") or (saved.endpoint if saved else None)
-    inherits_credential = saved is not None and (kind, endpoint) == (saved.kind, saved.endpoint)
-    api_key = fields.get("api_key") or (None if inherits_credential else "")
+    credential_source = (
+        saved if saved is not None and (kind, endpoint) == (saved.kind, saved.endpoint) else None
+    )
+    api_key = fields.get("api_key") or (None if credential_source else "")
     profile = ProviderProfile(
         profile_id=saved.profile_id if saved else "draft:test",
         name=str(fields.get("name") or (saved.name if saved else "Draft")),
@@ -217,7 +220,7 @@ def resolve_provider_test_target(
         model=str(fields.get("model") or (saved.model if saved else None) or "default"),
         context_window=int(fields.get("context_window") or (saved.context_window if saved else 8192)),
         timeout_seconds=float(fields.get("timeout_seconds") or (saved.timeout_seconds if saved else 60.0)),
-        has_secret=bool(api_key) or bool(inherits_credential and saved.has_secret),
+        has_secret=bool(api_key) or bool(credential_source and credential_source.has_secret),
         builtin=False,
     )
     return profile, api_key

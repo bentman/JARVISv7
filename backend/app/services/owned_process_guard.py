@@ -18,7 +18,8 @@ _PR_SET_PDEATHSIG = 1
 
 
 def main(argv: list[str]) -> int:
-    assert sys.platform == "linux"
+    if sys.platform != "linux":
+        raise RuntimeError("the process guard runs only on Linux")
     backend_pid, command = int(argv[0]), argv[1:]
     try:
         # A pidfd follows the backend process, whichever of its threads started this guard.

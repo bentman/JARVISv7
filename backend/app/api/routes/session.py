@@ -14,6 +14,7 @@ from backend.app.api.schemas.session import (
     LatestTurnSummary,
     SessionStatusResponse,
     TurnHistoryResponse,
+    TurnSummary,
 )
 from backend.app.services.session_service import SessionService
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -71,7 +72,8 @@ def session_turns(
     session_service: SessionService = Depends(get_session_service),
 ) -> TurnHistoryResponse:
     status = session_service.status()
-    return TurnHistoryResponse(session_id=status.session_id, turns=session_service.turns(after=after, limit=limit))
+    turns = [TurnSummary.model_validate(turn) for turn in session_service.turns(after=after, limit=limit)]
+    return TurnHistoryResponse(session_id=status.session_id, turns=turns)
 
 
 @router.post("/session/search/cancel", response_model=CancelSearchResponse)

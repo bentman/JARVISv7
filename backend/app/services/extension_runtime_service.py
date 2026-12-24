@@ -19,7 +19,9 @@ from backend.app.actions.boundaries import (
     bound_result,
 )
 from backend.app.actions.contracts import (
+    AuthorizationRule,
     CapabilityDescriptor,
+    EffectClass,
     default_authorization,
     validate_schema,
 )
@@ -41,7 +43,11 @@ from backend.app.extensions.hooks import HookRunner
 from backend.app.extensions.runs import ExtensionRuns, McpSnapshots
 from backend.app.extensions.skills import resolve_skill_script
 from backend.app.extensions.store import ExtensionOverlayStore
-from backend.app.services.capability_service import CapabilityService, mask_arguments
+from backend.app.services.capability_service import (
+    CapabilityHandler,
+    CapabilityService,
+    mask_arguments,
+)
 
 ENDPOINT_ONLY_CAPABILITIES = {
     "extension-input-answer": "backend.app.api.routes.extensions.answer_extension_input",
@@ -49,19 +55,25 @@ ENDPOINT_ONLY_CAPABILITIES = {
 }
 
 
+_OperationHandler = Callable[[dict[str, Any], ActionOperation, str], Any]
+_Operation = tuple[str, dict[str, Any], EffectClass, _OperationHandler]
+
+
 def operation_id(extension_id: str, name: str) -> str:
     digest = hashlib.sha256(f"{extension_id}:{name}".encode()).hexdigest()[:24]
     return f"extension-{digest}"
 
 
-def _authorization_for(family: str, effect_class: str, operation: str = "") -> str:
+def _authorization_for(
+    family: str, effect_class: EffectClass, operation: str = ""
+) -> AuthorizationRule:
     # Executable installation and server-declared tool effects cannot grant model authority.
     if family == "plugin" or (family == "mcp" and operation.startswith("tool:")):
         return "requires_approval"
     return default_authorization(effect_class)
 
 
-def _mcp_tool_effect(tool: dict[str, Any], transport: str) -> str:
+def _mcp_tool_effect(tool: dict[str, Any], transport: str) -> EffectClass:
     # Server hints describe effects but cannot grant authority to model proposals.
     annotations = tool.get("annotations")
     if isinstance(annotations, dict):
@@ -149,7 +161,7 @@ class ExtensionRuntimeService:
                 result.append(replace(manifest, declared_enabled=enabled))
         from backend.app.extensions.discovery import parse_definition_manifest
         from backend.app.extensions.plugins import PluginInstaller
-        seen = {(item.family, item.local_id) for item in result}
+        seen: set[tuple[str, str]] = {(item.family, item.local_id) for item in result}
         parents = {item.local_id: item for item in result if item.family == "plugin"}
         try:
             children = PluginInstaller(self.config_dir, self.data_dir).installed_definitions()
@@ -170,8 +182,8 @@ class ExtensionRuntimeService:
             seen.add((child.family, child.local_id))
         return result
 
-    def bindings(self) -> list[tuple[CapabilityDescriptor, Callable]]:
-        bindings = []
+    def bindings(self) -> list[tuple[CapabilityDescriptor, CapabilityHandler | None]]:
+        bindings: list[tuple[CapabilityDescriptor, CapabilityHandler | None]] = []
         operations: dict[str, list[dict[str, Any]]] = {}
         errors = {}
         # These two carry a live run's pending request or a secret value, so they are driven by
@@ -227,10 +239,10 @@ class ExtensionRuntimeService:
             self._errors = errors
         return bindings
 
-    def _operations_for(self, manifest: DefinitionManifest) -> list[tuple]:
+    def _operations_for(self, manifest: DefinitionManifest) -> list[_Operation]:
         definition = manifest.definition
         identifier = f"{manifest.family}:{manifest.local_id}"
-        empty = {"type": "object", "additionalProperties": False}
+        empty: dict[str, Any] = {"type": "object", "additionalProperties": False}
         if manifest.family == "tool":
             command = definition.get("command")
             if not isinstance(command, list) or not command or any(not isinstance(part, str) for part in command):
@@ -244,7 +256,7 @@ class ExtensionRuntimeService:
         if manifest.family == "acp":
             from backend.app.extensions.acp import AcpDefinition
             AcpDefinition.from_mapping(manifest.local_id, definition)
-            schema = {"type": "object", "properties": {"prompt": {"type": "string", "minLength": 1, "maxLength": 6000}},
+            schema: dict[str, Any] = {"type": "object", "properties": {"prompt": {"type": "string", "minLength": 1, "maxLength": 6000}},
                       "required": ["prompt"], "additionalProperties": False}
             return [("prompt", schema, "privileged_execution", lambda args, op, run: self._acp(manifest, args, op, run))]
         if manifest.family == "plugin":
@@ -256,22 +268,24 @@ class ExtensionRuntimeService:
             return []
         from backend.app.extensions.mcp import McpConnectionDefinition
         connection = McpConnectionDefinition.from_mapping(manifest.local_id, definition)
-        read_effect = "external_read"
-        operations = [("discover", empty, read_effect, lambda args, op, run: self._mcp(manifest, "discover", args, op, run))]
+
+        def mcp_handler(name: str) -> _OperationHandler:
+            return lambda args, op, run: self._mcp(manifest, name, args, op, run)
+
+        operations: list[_Operation] = [("discover", empty, "external_read", mcp_handler("discover"))]
         snapshot = self._fresh_mcp_snapshot(identifier, connection, manifest.local_id)
         for tool in snapshot.get("tools", []):
             name = "tool:" + tool["name"]
-            operations.append((name, tool["inputSchema"], _mcp_tool_effect(tool, connection.transport),
-                               lambda args, op, run, name=name: self._mcp(manifest, name, args, op, run)))
+            operations.append((name, tool["inputSchema"], _mcp_tool_effect(tool, connection.transport), mcp_handler(name)))
         for resource in snapshot.get("resources", []):
             name = "resource:" + resource["uri"]
-            operations.append((name, empty, read_effect, lambda args, op, run, name=name: self._mcp(manifest, name, args, op, run)))
+            operations.append((name, empty, "external_read", mcp_handler(name)))
         for prompt in snapshot.get("prompts", []):
             name = "prompt:" + prompt["name"]
             fields = prompt.get("arguments", [])
             schema = {"type": "object", "properties": {item["name"]: {"type": "string"} for item in fields},
                       "required": [item["name"] for item in fields if item.get("required")], "additionalProperties": False}
-            operations.append((name, schema, read_effect, lambda args, op, run, name=name: self._mcp(manifest, name, args, op, run)))
+            operations.append((name, schema, "external_read", mcp_handler(name)))
         return operations
 
     def _handler(self, manifest: DefinitionManifest, name: str, handler: Callable) -> Callable:
@@ -1048,7 +1062,7 @@ class ExtensionRuntimeService:
 
     def list_runs(self) -> list[dict[str, Any]]:
         owners = {operation["capability_id"]: identifier for identifier, operations in self._operations.items() for operation in operations}
-        pending = [{"run_id": item.proposal_id, "extension_id": owners[item.capability_id],
+        pending: list[dict[str, Any]] = [{"run_id": item.proposal_id, "extension_id": owners[item.capability_id],
                     "proposal_id": item.proposal_id, "status": "awaiting_approval", "events": [],
                     "request": None, "arguments": item.arguments, "reason": item.reason}
                    for item in self.actions.pending() if item.capability_id in owners]

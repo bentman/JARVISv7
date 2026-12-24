@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from backend.app.actions.catalog import AgentCapabilityRecord
+from backend.app.actions.contracts import AuthorizationRule, EffectClass
 from backend.app.agents.loader import load_agent_profile
 from backend.app.agents.schema import AgentProfile
 from backend.app.artifacts.storage import write_text_atomic
@@ -14,13 +16,13 @@ from backend.app.artifacts.storage import write_text_atomic
 # An internal agent runs in-process through TurnEngine, so its approval class decides the
 # effect. An ACP-runtime agent runs an external agent process, which is privileged execution
 # whatever the profile's approval class says.
-_APPROVAL_EFFECT = {
+_APPROVAL_EFFECT: dict[str, EffectClass] = {
     "none": "local_read",
     "standard": "local_write",
     "strict": "local_write",
 }
 
-_APPROVAL_AUTH = {
+_APPROVAL_AUTH: dict[str, AuthorizationRule] = {
     "none": "allow",
     "standard": "requires_approval",
     "strict": "requires_approval",
@@ -178,15 +180,14 @@ class AgentRegistry:
         return "", process
 
     def to_extension_records(self) -> list[tuple[str, str, str, str, str]]:
-        return [
-            (p.profile_id, p.display_name, p.purpose, *reversed(self.source(p.profile_id)))
-            for p in self.profiles()
-        ]
-
-    def to_capability_records(
-        self,
-    ) -> list[tuple[str, str, str, str, str, int, bool, str, str, dict[str, Any]]]:
         records = []
+        for p in self.profiles():
+            trust, source = self.source(p.profile_id)
+            records.append((p.profile_id, p.display_name, p.purpose, source, trust))
+        return records
+
+    def to_capability_records(self) -> list[AgentCapabilityRecord]:
+        records: list[AgentCapabilityRecord] = []
         for p in self.profiles():
             reason = self.unavailable_reason(p)
             process = self._acp_adapter(p.runtime["adapter_id"])[1] if p.runtime_kind == "acp" else {}

@@ -225,7 +225,7 @@ def _probe_execution_providers(tokens: list[str], probe_errors: dict[str, str]) 
             tokens.append(token)
 
 
-def _probe_cudnn(profile: HardwareProfile, tokens: list[str], probe_errors: dict[str, str]) -> None:
+def _probe_cudnn(profile: HardwareProfile, tokens: list[str], dll_discovery_log: list[str]) -> None:
     # ONNX Runtime lists its CUDA provider whether or not cuDNN is present, then fails to create any
     # session with a convolution. cuDNN resolves its own components through PATH, so PATH is the test.
     if profile.os_name != "windows" or "ep:CUDAExecutionProvider" not in tokens:
@@ -234,7 +234,7 @@ def _probe_cudnn(profile: HardwareProfile, tokens: list[str], probe_errors: dict
         tokens.append("dll:cudnn")
         return
     tokens.append("dll:cudnn:MISSING")
-    probe_errors["cudnn"] = "cudnn64_9.dll is not on PATH"
+    dll_discovery_log.append("cudnn:missing:cudnn64_9.dll is not on PATH")
 
 
 def _activate_qnn_execution_provider_if_applicable(
@@ -397,7 +397,7 @@ def run_preflight(profile: HardwareProfile, installed_extras: list[str]) -> Pref
             dll_discovery_log,
         )
         _probe_execution_providers(tokens, probe_errors)
-        _probe_cudnn(profile, tokens, probe_errors)
+        _probe_cudnn(profile, tokens, dll_discovery_log)
 
     _probe_qnn_capability(profile, installed_extras, tokens, probe_errors, dll_discovery_log)
 

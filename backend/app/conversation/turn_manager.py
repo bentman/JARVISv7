@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
 from backend.app.actions.contracts import ActionEvidence
@@ -28,7 +28,7 @@ class TurnContext:
     state: ConversationState = ConversationState.IDLE
     started_at: datetime = field(default_factory=utc_now)
     phase_timestamps: dict[str, datetime] = field(default_factory=dict)
-    runtime_context: dict[str, object] = field(default_factory=dict)
+    runtime_context: dict[str, Any] = field(default_factory=dict)
     phase_observer: PhaseObserver | None = None
     search_operation: SearchOperation | None = None
     action_evidence: ActionEvidence = field(default_factory=ActionEvidence)

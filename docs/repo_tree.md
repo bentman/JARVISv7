@@ -54,8 +54,7 @@ JARVISv7/
 ├─ AGENTS.md              # rules for assisted work; subfolders may add their own
 ├─ docker-compose.yml     # optional local services
 ├─ pyproject.toml         # Python dependencies and tool configuration
-├─ README.md              # front page
-└─ TODO.md                # known unfinished work
+└─ README.md              # front page
 ```
 
 Generated or local content. Never put source code here:
@@ -75,5 +74,5 @@ runtimes/                 # optional LLM server builds from docs/helpers
 - Runtime-specific code goes in `backend/app/runtimes/<family>/`.
 - `core/` is only for code that several packages genuinely share.
 - `config/` is declarative. Generated state, downloads, logs, and databases go in the generated folders above.
-- Lasting explanations go in `docs/`. Unfinished work goes in `TODO.md`. Plans and session notes stay out of the repo.
+- Lasting explanations go in `docs/`. Plans and session notes stay out of the repo.
 - Use an existing folder before adding one. Add a folder only when several related files need a lasting home.

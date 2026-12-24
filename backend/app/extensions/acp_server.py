@@ -253,7 +253,7 @@ class AcpServer:
             port=self._config.port,
         )
         self._server = server
-        sockets = server.sockets or []
+        sockets = server.sockets
         if sockets:
             port_holder.append(sockets[0].getsockname()[1])
         ready.set()

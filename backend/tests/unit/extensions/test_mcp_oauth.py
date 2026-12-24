@@ -20,8 +20,8 @@ from backend.app.extensions.mcp_oauth import (
     discover_authorization_server,
     load_oauth_token,
     parse_resource_metadata_url,
-    reconnect_message_from_challenge,
     protected_resource_metadata_url,
+    reconnect_message_from_challenge,
     resolve_oauth_bearer,
     save_oauth_token,
 )
@@ -427,13 +427,10 @@ class TestResourceBoundTokens:
 
 class TestScopeChallenges:
     def test_insufficient_scope_challenge_becomes_reconnect_guidance(self) -> None:
-        class Response:
-            headers = {
-                "www-authenticate": 'Bearer error="insufficient_scope", scope="read write"'
-            }
-
         exc = RuntimeError("forbidden")
-        exc.response = Response()  # type: ignore[attr-defined]
+        exc.response = SimpleNamespace(  # type: ignore[attr-defined]
+            headers={"www-authenticate": 'Bearer error="insufficient_scope", scope="read write"'}
+        )
 
         assert reconnect_message_from_challenge(exc) == (
             "MCP authorization requires reconnecting this connection with scope(s): read write"

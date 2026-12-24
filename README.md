@@ -45,7 +45,6 @@ Useful entry points:
 
 * [docs/ProjectVision.md](docs/ProjectVision.md) — where the project is going
 * [docs/architecture.md](docs/architecture.md) — the architecture rules and why they hold
-* [TODO.md](TODO.md) — known unfinished work
 * [AGENTS.md](AGENTS.md) — repository rules for assisted work
 * [docs/QuickStart-windows.md](docs/QuickStart-windows.md) — Windows setup and repo-run desktop launch
 * [docs/QuickStart-linux.md](docs/QuickStart-linux.md) — Linux and WSL setup — usable, documented, and still earning its confidence

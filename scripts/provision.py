@@ -326,13 +326,15 @@ def _ensure_llm_server(profile: HardwareProfile, *, install: bool) -> int:
 
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
-    shared = argparse.ArgumentParser(add_help=False)
-    shared.add_argument("--verbose", action="store_true")
-    shared.add_argument("--dry-run", action="store_true")
-    shared.add_argument("--trace-to")
-    shared.add_argument("--profile", action="store_true")
+    parser = argparse.ArgumentParser(prog="provision.py")
+    # Without SUPPRESS, a subcommand's defaults overwrite options given before it.
+    shared = argparse.ArgumentParser(add_help=False, argument_default=argparse.SUPPRESS)
+    for target in (parser, shared):
+        target.add_argument("--verbose", action="store_true")
+        target.add_argument("--dry-run", action="store_true")
+        target.add_argument("--trace-to")
+        target.add_argument("--profile", action="store_true")
 
-    parser = argparse.ArgumentParser(prog="provision.py", parents=[shared])
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     subparsers.add_parser("install", parents=[shared])
@@ -428,6 +430,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "lock":
         profile, extras = _provision_context()
         emit_host_fingerprint(profile, extras)
+        if args.dry_run:
+            print(f"dry-run: would write {REQUIREMENTS_PATH}")
+            return 0
         _write_requirements_lockfile()
         print(f"wrote {REQUIREMENTS_PATH}")
         return 0

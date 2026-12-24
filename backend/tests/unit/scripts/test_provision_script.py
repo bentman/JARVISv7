@@ -143,6 +143,10 @@ def test_lock_emits_requirements_txt_with_generated_marker_comment(
     monkeypatch.setattr(provision, "_load_profiler", lambda: lambda: _report_for(_profile("amd64")))
     monkeypatch.setattr(provision, "_read_base_requirements", lambda: ["fastapi>=0.110"])
 
+    for dry_run in (["lock", "--dry-run"], ["--dry-run", "lock"]):
+        assert provision.main(dry_run) == 0
+        assert not target.exists()
+
     exit_code = provision.main(["lock"])
     output = capsys.readouterr().out
 
@@ -497,7 +501,8 @@ def test_install_adds_the_hosts_missing_llm_server(
     monkeypatch.setattr(provision, "_installed_llm_server", installed)
     monkeypatch.setattr(provision, "_run_server_install", install)
 
-    assert provision.main(["install", "--dry-run"]) == 0
-    assert calls == []
+    for dry_run in (["install", "--dry-run"], ["--dry-run", "install"]):
+        assert provision.main(dry_run) == 0
+        assert calls == []
     assert provision.main(["install"]) == exit_code
     assert calls == installs

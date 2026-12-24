@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping
 from contextlib import AsyncExitStack, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import acp
 from acp.schema import AllowedOutcome, DeniedOutcome, Implementation, RequestPermissionResponse
@@ -113,12 +113,12 @@ def run_acp(
         # unbound client raises TypeError on the agent's first such message instead of
         # delivering it. send_prompt's own client.bind(...) still rebinds on every
         # subsequent call against a connection this open only ran once for.
-        client = _JarvisAcpClient()
-        client.bind(on_event, request_permission)
+        client = _JarvisAcpClient(on_event, request_permission)
         try:
             connection, process = await stack.enter_async_context(
                 acp.spawn_agent_process(
-                    client, command, *arguments, env=environment, cwd=working_directory,
+                    # It implements only the callbacks for the capabilities JARVIS advertises.
+                    cast(acp.Client, client), command, *arguments, env=environment, cwd=working_directory,
                     transport_kwargs={"limit": operation.boundary.max_result_bytes},
                 )
             )
@@ -263,9 +263,8 @@ class _JarvisAcpClient:
     session-lifecycle mechanism reuses it.
     """
 
-    def __init__(self) -> None:
-        self._on_event: EventCallback | None = None
-        self._request_permission: PermissionCallback | None = None
+    def __init__(self, on_event: EventCallback, request_permission: PermissionCallback) -> None:
+        self.bind(on_event, request_permission)
 
     def bind(self, on_event: EventCallback, request_permission: PermissionCallback) -> None:
         self._on_event = on_event
@@ -288,7 +287,7 @@ class _JarvisAcpClient:
             if isinstance(response, dict) and response.get("action") == "accept"
             else None
         )
-        if selected in option_ids:
+        if selected is not None and selected in option_ids:
             _emit(self._on_event, "permission_selected", {"session_id": session_id, "option_id": selected})
             return RequestPermissionResponse(outcome=AllowedOutcome(outcome="selected", option_id=selected))
         _emit(self._on_event, "permission_denied", {"session_id": session_id})

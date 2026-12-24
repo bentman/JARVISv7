@@ -4,10 +4,18 @@ from dataclasses import dataclass
 from typing import Any
 
 from backend.app.actions.contracts import (
+    AuthorizationRule,
+    AvailabilityState,
     CapabilityDescriptor,
     EffectClass,
     default_authorization,
 )
+
+# capability id, profile id, display name, effect class, authorization rule, timeout in ms,
+# cancellable, unavailable reason, availability, process boundary
+AgentCapabilityRecord = tuple[
+    str, str, str, EffectClass, AuthorizationRule, int, bool, str, AvailabilityState, dict[str, Any]
+]
 
 SEARCH_PUBLIC_WEB = "search-public-web"
 SEARCH_PRIVATE_WEB = "search-private-web"
@@ -75,7 +83,7 @@ class CapabilityObservation:
     operator_config_present: bool = False
     operator_config_keys: tuple[str, ...] = ()
     extension_catalog_present: bool = False
-    agents: tuple[tuple[str, str, str, str, str, int, bool, str, str, dict[str, Any]], ...] = ()
+    agents: tuple[AgentCapabilityRecord, ...] = ()
     agent_errors: tuple[tuple[str, str], ...] = ()
     agent_registry_present: bool = False
 

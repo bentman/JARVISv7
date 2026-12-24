@@ -5,7 +5,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import yaml
 from backend.app.core.paths import CONFIG_DIR, DATA_DIR
@@ -109,7 +109,7 @@ class DefinitionList:
 
 
 def definitions_directory(
-    family: DefinitionFamily, *, config_root: Path | None = None, data_root: Path | None = None
+    family: str, *, config_root: Path | None = None, data_root: Path | None = None
 ) -> tuple[Path, Path]:
     _require_family(family)
     return (
@@ -119,7 +119,7 @@ def definitions_directory(
 
 
 def discover_definition_manifests(
-    family: DefinitionFamily,
+    family: str,
     *,
     config_root: Path | None = None,
     data_root: Path | None = None,
@@ -160,13 +160,13 @@ def discover_definition_manifests(
 
 
 def parse_definition_manifest(
-    family: DefinitionFamily,
+    family: str,
     text: str,
     source: str,
     provenance: str,
     trust: str,
 ) -> DefinitionManifest:
-    _require_family(family)
+    definition_family = _require_family(family)
     payload = yaml.safe_load(text)
     if not isinstance(payload, dict):
         raise ValueError("definition must be a YAML mapping")
@@ -196,7 +196,7 @@ def parse_definition_manifest(
     if not isinstance(metadata, dict):
         raise ValueError("metadata must be a mapping")
     return DefinitionManifest(
-        family=family,
+        family=definition_family,
         local_id=local_id,
         display_name=payload["name"],
         version=payload["version"],
@@ -242,9 +242,10 @@ def _reject_secret_keys(value: Any) -> None:
             _reject_secret_keys(child)
 
 
-def _require_family(family: str) -> None:
+def _require_family(family: str) -> DefinitionFamily:
     if family not in DEFINITION_FAMILIES:
         raise ValueError(f"definition family must be one of: {', '.join(sorted(DEFINITION_FAMILIES))}")
+    return cast(DefinitionFamily, family)
 
 
 __all__ = [

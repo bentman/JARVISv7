@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import numpy as np
 from backend.app.conversation.engine import TurnEngine
@@ -234,7 +234,7 @@ class SessionService:
         pending_approval = getattr(self._engine, "pending_approval", None)
         return pending_approval() if self._active and pending_approval else None
 
-    def turns(self, *, after: str | None = None, limit: int = 50) -> list[dict[str, object]]:
+    def turns(self, *, after: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
         """The active session's turns, oldest first, after `after` when given."""
         if not self._active:
             return []
@@ -244,7 +244,7 @@ class SessionService:
             artifacts = artifacts[index + 1:] if index is not None else artifacts
         return [turn_summary(item) for item in artifacts[:limit]]
 
-    def turn_summary(self, turn_id: str) -> dict[str, object] | None:
+    def turn_summary(self, turn_id: str) -> dict[str, Any] | None:
         artifact = next(
             (item for item in reversed(self._session_manager.turn_artifacts) if item.turn_id == turn_id),
             None,
@@ -392,7 +392,7 @@ class SessionService:
     def process_wake_chunks(self, wake_runtime: WakeRuntime, audio_chunks: Iterable[np.ndarray]) -> WakeMonitorStatus:
         return self._wake_status_store.process_chunks(wake_runtime, audio_chunks)
 
-def turn_summary(artifact) -> dict[str, object]:
+def turn_summary(artifact) -> dict[str, Any]:
     """What any interface needs to show a turn: who said what, where it came from, what it did."""
     executed = {record["proposal_id"]: record["status"] for record in artifact.action_execution_results}
     cancelled = {record["proposal_id"] for record in artifact.action_cancellations}

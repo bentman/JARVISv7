@@ -21,7 +21,10 @@ from backend.app.services.llm_provider_profiles import (
     ProviderSelection,
     SecretStoreLockedError,
 )
-from backend.app.services.llm_provider_service import provider_model_discovery, resolve_provider_test_target
+from backend.app.services.llm_provider_service import (
+    provider_model_discovery,
+    resolve_provider_test_target,
+)
 from fastapi import APIRouter, Depends, HTTPException
 
 router = APIRouter()

@@ -11,8 +11,8 @@ from backend.app.conversation.session_manager import SessionManager
 from backend.app.personality.loader import load_default_personality
 from backend.app.runtimes.llm.base import LLMBase, ToolCall, ToolCallResult
 from backend.app.services.capability_service import CapabilityService
-from backend.app.services.session_service import turn_summary
 from backend.app.services.llm_execution_coordinator import LLMExecutionCoordinator
+from backend.app.services.session_service import turn_summary
 
 pytestmark = [pytest.mark.turn]
 

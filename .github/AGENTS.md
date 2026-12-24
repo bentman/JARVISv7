@@ -1,7 +1,4 @@
-# GitHub authority
+# .github/AGENTS.md
 
-Assigned issues are always the task boundary.
-
-Do not create or begin other issues, restructure issue relationships, merge pull requests, or delete branches unless explicitly requested.
-
-If the assigned issue is too broad, blocked, or unclear, report the problem and proposed next step, then stop.
+- An assigned issue is the task boundary. If it is too broad, blocked, or unclear, report the problem and a proposed next step, then stop.
+- Do not start other issues or change issue relationships unless asked.

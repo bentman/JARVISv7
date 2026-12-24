@@ -395,7 +395,7 @@ def validate_schema(schema: dict[str, Any]) -> None:
 def _check_schema(encoded: str) -> None:
     # Descriptors are rebuilt from live observation on every catalog read, proposal, and
     # approval, but a schema's validity is a property of the schema, not of the observation.
-    from jsonschema.validators import validator_for
+    from jsonschema.validators import validator_for  # type: ignore[import-untyped]
 
     schema = json.loads(encoded)
     validator_for(schema).check_schema(schema)

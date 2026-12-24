@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from backend.app.core.capabilities import CapabilityFlags, HardwareProfile
 from backend.app.hardware.preflight import PreflightResult
 from backend.app.services.startup_context import StartupContext
@@ -65,6 +66,27 @@ def test_profile_subcommand_prints_fingerprint_first_line(monkeypatch, capsys, t
     assert exit_code == 0
     assert output[0].startswith("[fingerprint]")
     assert "preflight" in output[1]
+
+
+@pytest.mark.parametrize("flag_first", [False, True])
+@pytest.mark.parametrize(
+    "command", ["profile", "unit", "integration", "runtime", "regression", "matrix", "all", "ci"]
+)
+def test_dry_run_runs_nothing_and_writes_nothing(monkeypatch, capsys, tmp_path, command, flag_first) -> None:
+    _patch_context(monkeypatch, tmp_path)
+    monkeypatch.setattr(validate_backend, "DIAGNOSTICS_DIR", tmp_path)
+    monkeypatch.setattr(validate_backend, "CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr(
+        validate_backend.subprocess,
+        "run",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("command executed")),
+    )
+
+    exit_code = validate_backend.main(["--dry-run", command] if flag_first else [command, "--dry-run"])
+
+    assert exit_code == 0
+    assert list(tmp_path.iterdir()) == []
+    assert ("dry-run: would run" in capsys.readouterr().out) == (command != "profile")
 
 
 def test_write_report_uses_timestamp_before_label(monkeypatch) -> None:

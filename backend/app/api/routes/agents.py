@@ -8,6 +8,7 @@ from backend.app.api.schemas.agents import (
     AgentInvokeRequest,
     AgentInvokeResponse,
     AgentListResponse,
+    AgentProfileProblem,
     AgentProfileResponse,
     AgentProfileWriteRequest,
     AgentProfileWriteResponse,
@@ -83,7 +84,7 @@ def list_agents(
 ) -> AgentListResponse:
     agents = [_profile_to_response(registry, p) for p in registry.profiles()]
     problems = [
-        {"capability_id": capability_id, "reason": reason}
+        AgentProfileProblem(capability_id=capability_id, reason=reason)
         for capability_id, reason in registry.errors()
     ]
     return AgentListResponse(agents=agents, problems=problems)
@@ -216,7 +217,8 @@ def invoke_agent(
     except CapabilityServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail()) from exc
     execution = view.execution if isinstance(view.execution, dict) else {}
-    result = execution.get("result") if isinstance(execution.get("result"), dict) else {}
+    recorded = execution.get("result")
+    result: dict[str, Any] = recorded if isinstance(recorded, dict) else {}
     # A failed agent run is reported in the invocation result rather than raised, so the
     # capability execution status is not the agent's outcome.
     return AgentInvokeResponse(

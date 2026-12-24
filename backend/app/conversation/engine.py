@@ -1224,7 +1224,9 @@ class TurnEngine:
         """
         catalog = list(self.extension_runtime.tool_catalog()) if self.extension_runtime else []
         registry = self.agent_registry
-        for profile in registry.profiles() if registry is not None else ():
+        if registry is None:
+            return catalog
+        for profile in registry.profiles():
             if "as_tool" not in profile.invocation_modes or profile.runtime_kind != "internal":
                 continue
             if registry.unavailable_reason(profile):
@@ -1466,12 +1468,12 @@ class TurnEngine:
     ) -> str:
         assert self._handoff is not None
         handoff = self._handoff
-        profile = self.agent_registry.get(handoff.profile_id)
+        profile = self.agent_registry.get(handoff.profile_id) if self.agent_registry else None
         reason = (
             "its profile no longer exists" if profile is None
             else router.ineligible_reason(profile, "handoff")
         )
-        if not reason:
+        if profile is not None and not reason:
             proposal = self._agent_proposal(
                 profile, transcript, "user",
                 f"the conversation is handed off to {profile.display_name}",

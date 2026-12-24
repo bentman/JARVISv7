@@ -19,7 +19,11 @@ from backend.app.actions.boundaries import (
     bounded_deadline,
     run_bounded,
 )
-from backend.app.actions.catalog import CapabilityObservation, build_descriptors
+from backend.app.actions.catalog import (
+    AgentCapabilityRecord,
+    CapabilityObservation,
+    build_descriptors,
+)
 from backend.app.actions.contracts import (
     ActionCancellationRecord,
     ApprovalAuditRecord,
@@ -176,7 +180,9 @@ class CapabilityService:
         self._held: dict[str, _HeldTurnApproval] = {}
         self._audit: deque[dict[str, Any]] = deque(maxlen=MAX_AUDIT_RECORDS)
         self._active: dict[str, ActionOperation] = {}
-        self._extension_bindings: Callable[[], list[tuple[CapabilityDescriptor, CapabilityHandler]]] | None = None
+        self._extension_bindings: (
+            Callable[[], list[tuple[CapabilityDescriptor, CapabilityHandler | None]]] | None
+        ) = None
         self._handler_providers: list[Callable[[], dict[str, CapabilityHandler]]] = []
         self._problems: list[dict[str, str]] = []
         self._contexts: dict[str, AuthorizationContext] = {}
@@ -889,6 +895,9 @@ class CapabilityService:
         expires_at = datetime.fromtimestamp(now.timestamp() + PENDING_TTL_S, tz=UTC).isoformat()
         with self._lock:
             self._evict_expired()
+            # A refresh can drop the capability before this; deciding the approval reports that.
+            descriptor = self._registry.get(proposal.capability_id)
+            claims = descriptor.metadata_claims if descriptor else {}
             if len(self._pending) >= MAX_PENDING:
                 oldest = min(self._pending, key=lambda key: self._pending[key].created_at)
                 self._pending.pop(oldest)
@@ -897,7 +906,7 @@ class CapabilityService:
                 decision=decision,
                 created_at=now.timestamp(),
                 expires_at=expires_at,
-                definition_claim=dict(self._registry.get(proposal.capability_id).metadata_claims.get("definition", {})),
+                definition_claim=dict(claims.get("definition", {})),
             )
         return self._view_proposal(
             proposal, decision, status="awaiting_approval", expires_at=expires_at
@@ -1329,9 +1338,7 @@ def observe_capabilities(
         except Exception:
             store_present = False
 
-    agent_capability_records: tuple[
-        tuple[str, str, str, str, str, int, bool, str, str, dict[str, Any]], ...
-    ] = ()
+    agent_capability_records: tuple[AgentCapabilityRecord, ...] = ()
     agent_registry_present = False
     agent_errors: tuple[tuple[str, str], ...] = ()
     if agent_registry_provider is not None:

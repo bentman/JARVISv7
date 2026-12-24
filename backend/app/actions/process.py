@@ -47,7 +47,9 @@ def run_process(
     command = [str(executable), *argv[1:]]
     working_directory = process_boundary.resolve_working_directory()
     working_directory.mkdir(parents=True, exist_ok=True)
-    creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+    creationflags = 0
+    if sys.platform == "win32":
+        creationflags = subprocess.CREATE_NEW_PROCESS_GROUP
     try:
         process = subprocess.Popen(
             command,

@@ -176,6 +176,8 @@ def test_preflight_reports_whether_windows_cuda_provider_has_cudnn(monkeypatch) 
         monkeypatch.setattr(preflight.ctypes.util, "find_library", lambda name, found=found: found)
         result = preflight.run_preflight(_make_profile(os_name="windows"), ["hw-x64-base"])
         assert [token for token in result.tokens if "cudnn" in token] == [expected]
+        assert any(entry.startswith("cudnn:missing:") for entry in result.dll_discovery_log) == (found is None)
+        assert result.probe_errors == {}
 
 
 def test_preflight_probes_linux_openwakeword_import(monkeypatch) -> None:

@@ -26,7 +26,7 @@ class ExtensionRuns:
 
     def create(self, extension_id: str, operation: ActionOperation) -> str:
         run_id = uuid4().hex
-        payload = {
+        payload: dict[str, Any] = {
             "run_id": run_id, "extension_id": extension_id,
             "session_id": operation.session_id, "turn_id": operation.turn_id,
             "proposal_id": operation.proposal_id, "status": "running",

@@ -1,50 +1,9 @@
 # runtimes/AGENTS.md
 
-Applies to `runtimes/**`. The root contract still applies.
+`runtimes/` holds optional LLM server builds made by `docs/helpers/`. JARVIS uses one only when it is present and the installed `llama` or GenieX cannot serve. A missing build is not a fault.
 
-## Purpose
-
-`runtimes/` stores optional LLM server builds staged by `docs/helpers`. JARVIS uses one only when it is present; the default server is the installed `llama` or GenieX command.
-
-Keep boundaries clear:
-
-- model artifacts belong in `models/`
-- backend adapters belong in `backend/app/runtimes/`
-- runtime sidecar files belong here only when explicitly staged
-- third-party build trees stay outside the repo
-
-Generated sidecar payloads are normally local artifacts and must not be committed unless the task explicitly requires it.
-
-## Layout and naming
-
-Keep folder names aligned with catalog/profile metadata. Do not create new sidecar paths without updating the relevant config and validation path.
-
-Runtime sidecar path convention:
-
-- `runtimes/<runtime-family>/<host-profile>/`
-
-The `<runtime-family>` and `<host-profile>` values must come from the catalog/profile design, not from an ad hoc artifact name.
-
-A sidecar folder should contain only required runtime files plus approved provenance when useful.
-
-Do not add new sidecar folders, helper docs, or staging scripts unless the catalog/profile/config design already requires them or the task explicitly approves that design change.
-
-## Build and staging
-
-Use the matching `docs/helpers` script. If none exists, stop and propose the missing catalog/profile/config change instead of creating a new workflow.
-
-Do not commit build folders, package caches, temporary archives, or host-local absolute paths.
-
-Do not replace a known-good sidecar in place without approval. Prefer side-by-side staging or a reversible plan.
-
-## Validation
-
-Presence is not proof. Verify sidecars through repo commands.
-
-Common checks:
-
-- `backend/.venv/Scripts/python scripts/validate_backend.py profile`
-
-For accelerator sidecars, live proof must show the expected accelerator in readiness output, runtime logs, or focused live tests. If accelerator proof is missing, report staged/degraded rather than verified.
-
-A missing sidecar is not a fault: its profile is skipped.
+- Each build lives at the `binary_path` its profile names in `config/models/llm.yaml`. Get approval before adding a path.
+- Build only with the matching helper. If there is none, propose the catalog change and stop.
+- Keep only the files needed to run. Build trees, caches, and archives stay outside the repo. Do not commit any of it.
+- Stage a new build beside a working one. Replacing a working build needs approval.
+- A present build is not proof. Before calling an accelerator verified, show it in readiness output, server logs, or a live test.

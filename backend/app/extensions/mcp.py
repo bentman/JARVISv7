@@ -424,7 +424,7 @@ class McpSdkPeer:
         except ImportError as exc:  # pragma: no cover - dependency provisioning owns this path.
             raise McpError("MCP Python SDK v2 is not installed") from exc
 
-        async def on_elicitation(_context: Any, params: Any) -> Any:
+        async def on_elicitation(context: Any, params: Any) -> Any:
             from mcp.types import ElicitResult
 
             response = await elicitation(definition, _to_mapping(params))
@@ -523,7 +523,7 @@ class McpSdkPeer:
             from mcp.types import CancelledNotification, CancelledNotificationParams
 
             await send_notification(
-                CancelledNotification(params=CancelledNotificationParams(requestId=request_id))
+                CancelledNotification(params=CancelledNotificationParams(request_id=request_id))
             )
         except Exception:
             # MCP cancellation is cooperative. The host cancellation signal remains authoritative.
@@ -593,7 +593,7 @@ def _listen_event_kind(event: Any) -> str | None:
     return None
 
 
-def _stop_pump(task: "asyncio.Task[None]") -> None:
+def _stop_pump(task: asyncio.Task[None]) -> None:
     task.cancel()
 
 

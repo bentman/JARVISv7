@@ -249,25 +249,36 @@ def _build_pytest_command(
 
 
 def _run_pytest(
-    targets: list[str], marker_expr: str | None = None, keyword_expr: str | None = None, log_file=None
+    targets: list[str],
+    marker_expr: str | None = None,
+    keyword_expr: str | None = None,
+    log_file=None,
+    dry_run: bool = False,
 ) -> int:
     if not _pytest_available():
         print("pytest is not installed in backend/.venv")
         return 3
 
     command = _build_pytest_command(targets, marker_expr=marker_expr, keyword_expr=keyword_expr)
+    if dry_run:
+        print(f"dry-run: would run {subprocess.list2cmdline(command)}")
+        return 0
     completed = subprocess.run(command, cwd=APP_REPO_ROOT, check=False, stdout=log_file, stderr=subprocess.STDOUT if log_file else None)
     if completed.returncode == 5:
         return 2
     return completed.returncode
 
 
-def _run_quality_tool(module: str, arguments: list[str], log_file=None) -> int:
+def _run_quality_tool(module: str, arguments: list[str], log_file=None, dry_run: bool = False) -> int:
     if importlib.util.find_spec(module) is None:
         print(f"{module} is not installed in backend/.venv")
         return 3
+    command = [sys.executable, "-m", module, *arguments]
+    if dry_run:
+        print(f"dry-run: would run {subprocess.list2cmdline(command)}")
+        return 0
     completed = subprocess.run(
-        [sys.executable, "-m", module, *arguments],
+        command,
         cwd=APP_REPO_ROOT,
         check=False,
         stdout=log_file,
@@ -300,13 +311,15 @@ def _regression_targets() -> list[str]:
 
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
-    shared = argparse.ArgumentParser(add_help=False)
-    shared.add_argument("--verbose", action="store_true")
-    shared.add_argument("--dry-run", action="store_true")
-    shared.add_argument("--trace-to")
-    shared.add_argument("--profile", action="store_true")
+    parser = argparse.ArgumentParser(prog="validate_backend.py")
+    # Without SUPPRESS, a subcommand's defaults overwrite options given before it.
+    shared = argparse.ArgumentParser(add_help=False, argument_default=argparse.SUPPRESS)
+    for target in (parser, shared):
+        target.add_argument("--verbose", action="store_true")
+        target.add_argument("--dry-run", action="store_true")
+        target.add_argument("--trace-to")
+        target.add_argument("--profile", action="store_true")
 
-    parser = argparse.ArgumentParser(prog="validate_backend.py", parents=[shared])
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     subparsers.add_parser("profile", parents=[shared])
@@ -328,30 +341,31 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _command_unit(log_file=None) -> int:
-    return _run_pytest(["backend/tests/unit"], log_file=log_file)
+def _command_unit(**options) -> int:
+    return _run_pytest(["backend/tests/unit"], **options)
 
 
-def _command_integration(log_file=None) -> int:
-    return _run_pytest(["backend/tests/integration"], log_file=log_file)
+def _command_integration(**options) -> int:
+    return _run_pytest(["backend/tests/integration"], **options)
 
 
-def _command_runtime(args: argparse.Namespace) -> int:
+def _command_runtime(args: argparse.Namespace, **options) -> int:
     if getattr(args, "mock", False):
         return _run_pytest(
             ["backend/tests/runtime"],
             keyword_expr="governed or fallback or mock",
+            **options,
         )
     marker_expr = _runtime_marker_expr(args.families, args.devices)
-    return _run_pytest(["backend/tests/runtime"], marker_expr=marker_expr)
+    return _run_pytest(["backend/tests/runtime"], marker_expr=marker_expr, **options)
 
 
-def _command_regression() -> int:
-    return _run_pytest(_regression_targets())
+def _command_regression(**options) -> int:
+    return _run_pytest(_regression_targets(), **options)
 
 
-def _command_matrix() -> int:
-    return _run_pytest(["backend/tests/runtime/acceleration_matrix"])
+def _command_matrix(**options) -> int:
+    return _run_pytest(["backend/tests/runtime/acceleration_matrix"], **options)
 
 
 def _combine_codes(codes: list[int]) -> int:
@@ -364,21 +378,38 @@ def _combine_codes(codes: list[int]) -> int:
     return 0
 
 
-def _command_all() -> int:
-    return _combine_codes([_command_unit(), _command_integration(), _command_regression()])
+def _command_all(**options) -> int:
+    return _combine_codes(
+        [_command_unit(**options), _command_integration(**options), _command_regression(**options)]
+    )
 
 
-def _command_ci(log_file=None) -> int:
+def _command_ci(**options) -> int:
     marker_expr = "not live"
     return _combine_codes(
         [
-            _run_quality_tool("ruff", ["check", "backend", "scripts"], log_file=log_file),
-            _run_quality_tool("mypy", ["backend/app"], log_file=log_file),
-            _run_pytest(["backend/tests/unit"], marker_expr=marker_expr, log_file=log_file),
-            _run_pytest(["backend/tests/integration"], marker_expr=marker_expr, log_file=log_file),
-            _run_pytest(_regression_targets(), marker_expr=marker_expr, log_file=log_file),
+            _run_quality_tool("ruff", ["check", "backend", "scripts"], **options),
+            _run_quality_tool("mypy", ["backend/app"], **options),
+            _run_pytest(["backend/tests/unit"], marker_expr=marker_expr, **options),
+            _run_pytest(["backend/tests/integration"], marker_expr=marker_expr, **options),
+            _run_pytest(_regression_targets(), marker_expr=marker_expr, **options),
         ]
     )
+
+
+def _dry_run(args: argparse.Namespace) -> int:
+    if args.command == "runtime":
+        return _command_runtime(args, dry_run=True)
+    if args.command == "regression":
+        return _command_regression(marker_expr="not live", dry_run=True)
+    commands = {
+        "unit": _command_unit,
+        "integration": _command_integration,
+        "matrix": _command_matrix,
+        "all": _command_all,
+        "ci": _command_ci,
+    }
+    return commands[args.command](dry_run=True)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -403,6 +434,9 @@ def main(argv: list[str] | None = None) -> int:
                 "probe_errors": preflight.probe_errors,
             },
         }
+        if args.dry_run:
+            print(json.dumps(payload, sort_keys=True))
+            return 0
         body = "\n".join([fingerprint_line, json.dumps(payload, sort_keys=True)])
         _write_report(
             DIAGNOSTICS_DIR,
@@ -423,6 +457,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(json.dumps(payload, sort_keys=True))
         return 0
+    if args.dry_run:
+        return _dry_run(args)
     if args.command in ("unit", "integration", "ci"):
         started_at = _current_timestamp()
         report_path = VALIDATION_DIR / f"{_timestamp_slug()}-{args.command}_backend.txt"
