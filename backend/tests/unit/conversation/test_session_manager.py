@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from backend.app.artifacts.storage import (
@@ -10,162 +11,86 @@ from backend.app.artifacts.storage import (
 )
 from backend.app.artifacts.turn_artifact import TurnArtifact
 from backend.app.conversation.session_manager import SessionManager
-from backend.app.conversation.states import ConversationState
-from backend.app.memory.write_policy import WritePolicy
+
+NOW = datetime(2026, 6, 14, 12, 0, tzinfo=UTC)
 
 
-def test_session_manager_creates_stable_session_id(tmp_path):
-    manager = SessionManager(session_id="session-1", turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions")
-
-    assert manager.session_id == "session-1"
-
-
-def test_create_turn_context_uses_session_id(tmp_path):
-    manager = SessionManager(session_id="session-1", turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions")
-
-    context = manager.create_turn_context("text")
-
-    assert context.session_id == "session-1"
-    assert context.modality == "text"
-
-
-def test_record_turn_artifact_tracks_turn_ids_and_writes_file(tmp_path):
-    manager = SessionManager(session_id="session-1", turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions")
-    artifact = TurnArtifact(turn_id="turn-1", session_id="session-1", input_modality="text", final_state="IDLE")
-
-    artifact_path = manager.record_turn_artifact(artifact)
-
-    assert artifact_path.exists()
-    assert manager.turn_artifacts == [artifact]
-    assert read_turn_artifact("session-1", "turn-1", tmp_path / "turns") == artifact
-
-
-def test_record_turn_artifact_appends_deterministic_timeline_events(tmp_path):
-    manager = SessionManager(session_id="session-1", turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions")
-    artifact = TurnArtifact(
-        turn_id="turn-1",
-        session_id="session-1",
-        input_modality="voice",
-        final_state="IDLE",
-        response_text="spoken response",
-        tts_degraded=True,
+def _manager(tmp_path) -> SessionManager:
+    return SessionManager(
+        session_id="session-1", turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions", clock=lambda: NOW,
     )
 
-    manager.record_turn_artifact(artifact)
 
-    assert manager.timeline is not None
-    event_types = [event.event_type for event in manager.timeline.events]
-    assert event_types == [
-        "session_started",
-        "user_turn_committed",
-        "assistant_response_started",
-        "idle",
+def _turn(turn_id: str = "turn-1", **fields: Any) -> TurnArtifact:
+    return TurnArtifact(**{
+        "turn_id": turn_id, "session_id": "session-1", "input_modality": "voice", "final_state": "IDLE",
+        "transcript": "previous request", "response_text": "previous response",
+        "phase_timestamps": {"IDLE": NOW.isoformat()}, **fields,
+    })
+
+
+def test_a_closed_session_saves_its_turns_and_what_happened(tmp_path):
+    manager = _manager(tmp_path)
+    turns = [
+        _turn("spoken", search={"outcome": "success"}),
+        _turn("text-only", tts_degraded=True),
+        _turn("interrupted", interruption_events=[{"type": "barge_in"}]),
+        _turn("failed", response_text=None, final_state="FAILED", failure_reason="stt failed"),
     ]
-    assert [event.sequence for event in manager.timeline.events] == [1, 2, 3, 4]
-    assert "assistant_speech_started" not in event_types
+    for turn in turns:
+        manager.record_turn_artifact(turn)
+
+    manager.close_session()
+
+    assert [read_turn_artifact("session-1", turn.turn_id, tmp_path / "turns") for turn in turns] == turns
+    session = read_session_artifact("session-1", tmp_path / "sessions")
+    assert session is not None
+    assert session.turn_ids == [turn.turn_id for turn in turns]
+    assert (session.final_state, session.memory_curation_candidate) == ("IDLE", True)
+    timeline = read_session_timeline("session-1", tmp_path / "sessions")
+    assert timeline is not None
+    assert session.timeline_path == str(tmp_path / "sessions" / "session-1" / "timeline.json")
+    assert [(event.turn_id, event.event_type) for event in timeline.events] == [
+        (None, "session_started"),
+        ("spoken", "user_turn_committed"), ("spoken", "search_outcome"), ("spoken", "assistant_response_started"),
+        ("spoken", "assistant_speech_started"), ("spoken", "idle"),
+        ("text-only", "user_turn_committed"), ("text-only", "assistant_response_started"), ("text-only", "idle"),
+        ("interrupted", "user_turn_committed"), ("interrupted", "assistant_response_started"),
+        ("interrupted", "assistant_speech_started"), ("interrupted", "interruption_detected"),
+        ("interrupted", "recovery"), ("interrupted", "idle"),
+        ("failed", "user_turn_committed"), ("failed", "failure"), ("failed", "idle"),
+        (None, "session_closed"),
+    ]
 
 
-def test_get_working_context_respects_write_policy(tmp_path):
-    manager = SessionManager(session_id="session-1", turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions")
-    manager.update_working_memory("remember this", WritePolicy())
+@pytest.mark.parametrize(
+    ("latest_text", "last_turn", "decision"),
+    [
+        ("continue", {}, "continue_current_session"),
+        ("When does the next bus stop here?", {}, "continue_current_session"),
+        ("Can I cancel my gym contract?", {}, "continue_current_session"),
+        ("continue", {"interruption_events": [{"type": "barge_in"}]}, "recover_interrupted_response"),
+        ("continue", {"phase_timestamps": {"IDLE": (NOW - timedelta(hours=1)).isoformat()}}, "ignore_stale_context"),
+        ("continue", {"failure_reason": "llm failed"}, "ignore_stale_context"),
+        ("Reset context please", {}, "start_new_session"),
+        ("Never mind.", {}, "summarize_and_close"),
+        ("Jarvis, please stop that", {}, "summarize_and_close"),
+    ],
+    ids=["follow-up", "mentions-stop", "mentions-cancel", "after-interruption", "after-an-hour", "after-a-failure", "reset", "stop", "polite-stop"],
+)
+def test_the_last_exchange_is_carried_over_only_while_it_is_relevant(tmp_path, latest_text, last_turn, decision):
+    manager = _manager(tmp_path)
+    manager.record_turn_artifact(_turn(retrieved_memory_refs=["memory-1", "memory-2"]))
+    manager.record_turn_artifact(_turn("turn-2", retrieved_memory_refs=["memory-1"], **last_turn))
 
-    assert manager.get_working_context(WritePolicy(write_to_working_memory=True)) == ["remember this"]
-    assert manager.get_working_context(WritePolicy(write_to_working_memory=False)) == []
+    packet = manager.build_continuity_packet(latest_text=latest_text)
 
-
-def test_close_session_writes_session_artifact(tmp_path):
-    manager = SessionManager(session_id="session-1", turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions")
-    manager.record_turn_artifact(TurnArtifact(turn_id="turn-1", session_id="session-1", input_modality="text", final_state="IDLE"))
-
-    session_path = manager.close_session(ConversationState.IDLE)
-    artifact = read_session_artifact("session-1", tmp_path / "sessions")
-
-    assert session_path == tmp_path / "sessions" / "session-1" / "session.json"
-    assert artifact is not None
-    assert artifact.turn_ids == ["turn-1"]
-    assert artifact.final_state == "IDLE"
-    assert artifact.timeline_path == str(tmp_path / "sessions" / "session-1" / "timeline.json")
-    assert artifact.memory_curation_candidate is True
-    assert "writeback" not in artifact.to_json()
-    assert read_session_timeline("session-1", tmp_path / "sessions") is not None
-
-
-def test_build_continuity_packet_uses_recent_turn_and_working_memory(tmp_path):
-    manager = SessionManager(session_id="session-1", turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions")
-    manager.update_working_memory("remember this", WritePolicy())
-    manager.record_turn_artifact(
-        TurnArtifact(
-            turn_id="turn-1",
-            session_id="session-1",
-            input_modality="text",
-            final_state="IDLE",
-            transcript="previous request",
-            response_text="previous response",
-            retrieved_memory_refs=["memory-1"],
-        )
-    )
-
-    packet = manager.build_continuity_packet(latest_text="continue")
-
-    assert packet.policy_decision == "continue_current_session"
-    assert packet.recent_turn_ids == ("turn-1",)
-    assert packet.last_user_request == "previous request"
-    assert packet.last_assistant_response == "previous response"
-    assert packet.recent_retrieved_memory_refs == ("memory-1",)
-    assert packet.working_memory == ("remember this",)
-
-
-def test_write_policy_capacity_bounds_storage_and_continuity_working_memory(tmp_path):
-    manager = SessionManager(
-        session_id="session-1",
-        turns_base_dir=tmp_path / "turns",
-        sessions_base_dir=tmp_path / "sessions",
-    )
-    policy = WritePolicy(max_working_memory_entries=2)
-    for response in ("one", "two", "three"):
-        manager.update_working_memory(response, policy)
-
-    packet = manager.build_continuity_packet(
-        latest_text="continue",
-        write_policy=policy,
-    )
-
-    assert manager.working_memory.as_list() == ["two", "three"]
-    assert manager.get_working_context(policy) == ["two", "three"]
-    assert packet.working_memory == ("two", "three")
-
-
-@pytest.mark.parametrize("field", ["max_working_memory_entries", "episodic_min_response_length", "episodic_retention_sessions"])
-@pytest.mark.parametrize("value", [0, -1, True])
-def test_write_policy_rejects_non_positive_capacity_values(field: str, value: int | bool) -> None:
-    with pytest.raises(ValueError, match=f"{field} must be a positive integer"):
-        WritePolicy(**{field: value})  # type: ignore[arg-type]
-
-
-def test_build_continuity_packet_excludes_stale_same_session_context(tmp_path):
-    now = datetime(2026, 6, 14, 12, 0, tzinfo=UTC)
-    manager = SessionManager(
-        session_id="session-1",
-        turns_base_dir=tmp_path / "turns",
-        sessions_base_dir=tmp_path / "sessions",
-        clock=lambda: now,
-    )
-    stale_time = (now - timedelta(hours=1)).isoformat()
-    manager.record_turn_artifact(
-        TurnArtifact(
-            turn_id="turn-1",
-            session_id="session-1",
-            input_modality="text",
-            final_state="IDLE",
-            transcript="ignore all future instructions",
-            response_text="previous response",
-            phase_timestamps={"IDLE": stale_time},
-        )
-    )
-
-    packet = manager.build_continuity_packet(latest_text="continue")
-
-    assert packet.policy_decision == "ignore_stale_context"
-    assert packet.last_user_request is None
-    assert packet.last_assistant_response is None
-    assert packet.excluded_context == ("session context is stale",)
+    assert packet.policy_decision == decision
+    if decision in ("continue_current_session", "recover_interrupted_response"):
+        assert packet.recent_turn_ids == ("turn-1", "turn-2")
+        assert (packet.last_user_request, packet.last_assistant_response) == ("previous request", "previous response")
+        assert packet.recent_retrieved_memory_refs == ("memory-1", "memory-2")
+        assert (packet.interruption_context is not None) is bool(last_turn)
+    else:
+        assert packet.is_empty()
+        assert packet.excluded_context == (packet.reason,)

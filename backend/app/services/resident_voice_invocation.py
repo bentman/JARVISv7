@@ -10,7 +10,6 @@ from typing import Any, cast
 
 import numpy as np
 from backend.app.conversation.engine import TurnEngine
-from backend.app.conversation.realtime.events import RealtimeEvent
 from backend.app.conversation.realtime.session import RealtimeConversationSession
 from backend.app.core.settings import load_settings
 from backend.app.runtimes.stt.barge_in import BargeInDetector
@@ -76,7 +75,6 @@ class ResidentVoiceInvocationService:
         self._queue: queue.Queue[ResidentInvocationRequest] = queue.Queue()
         self._lock = threading.Lock()
         self._worker: threading.Thread | None = None
-        self._last_realtime_events: tuple[RealtimeEvent, ...] = ()
         self._mode = "ptt-only"
         self._follow_up_listening = False
         self._follow_up_source: str | None = None
@@ -128,9 +126,6 @@ class ResidentVoiceInvocationService:
         self._continuous_active = normalized == "continuous"
         return self._mode
 
-    def last_realtime_events(self) -> tuple[RealtimeEvent, ...]:
-        return self._last_realtime_events
-
     def follow_up_status(self) -> ResidentFollowUpStatus:
         return ResidentFollowUpStatus(
             listening=self._follow_up_listening,
@@ -163,7 +158,6 @@ class ResidentVoiceInvocationService:
 
     def _invoke(self, request: ResidentInvocationRequest) -> None:
         hook_state: object = None
-        realtime_session: RealtimeConversationSession | None = None
         engine: TurnEngine | None = None
         previous_barge_in_detector: BargeInDetector | None = None
         previous_interruption_audio_chunks: InterruptionAudioFactory | Iterable[np.ndarray] | None = None
@@ -222,8 +216,6 @@ class ResidentVoiceInvocationService:
         except Exception as exc:
             self._session_service.fail_voice_invocation(str(exc))
         finally:
-            if realtime_session is not None:
-                self._last_realtime_events = tuple(realtime_session.ledger.events)
             if engine is not None:
                 engine.barge_in_detector = previous_barge_in_detector
                 engine.interruption_audio_chunks = previous_interruption_audio_chunks

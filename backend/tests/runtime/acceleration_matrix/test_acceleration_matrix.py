@@ -214,7 +214,7 @@ def _assert_successful_voice_turn(
         ),
         pytest.param(
             VoiceSmokeCase(device="cuda", tts_reason="x64 STT and LLM full-turn proof", expected_device="cuda"),
-            marks=[pytest.mark.stt, pytest.mark.cuda, pytest.mark.x64, pytest.mark.skipif(SKIP_UNLESS_X64, reason="requires x64 host")],
+            marks=[pytest.mark.stt, pytest.mark.cuda, pytest.mark.x64, pytest.mark.skipif(SKIP_UNLESS_X64, reason="requires x64 host"), pytest.mark.skipif(SKIP_UNLESS_CUDA, reason="requires CUDA execution provider readiness")],
             id="x64-cuda",
         ),
         pytest.param(

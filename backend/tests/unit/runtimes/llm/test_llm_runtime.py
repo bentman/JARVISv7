@@ -294,6 +294,15 @@ def test_ollama_request_carries_the_conversation_and_generation_settings(server:
         )
 
 
+def test_ollama_stops_at_an_invented_turn_but_not_at_the_label_of_its_own_reply(server: _Server) -> None:
+    server.replies[_OLLAMA_CHAT] = {"message": {"content": "ready"}}
+    OllamaLLM(base_url=server.url, enabled=True).generate_envelope(_USER)
+
+    stops = server.requests[-1][1]["options"]["stop"]
+    assert not any(stop in "Assistant: ready" for stop in stops)
+    assert all(any(stop in f"ready{turn}" for stop in stops) for turn in ("\nUser: more", "\nAssistant: more"))
+
+
 def test_ollama_is_used_only_when_enabled_and_running(server: _Server) -> None:
     disabled = OllamaLLM(base_url=server.url, enabled=False)
     enabled = OllamaLLM(base_url=server.url, enabled=True)

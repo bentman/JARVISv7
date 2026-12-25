@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
@@ -22,6 +23,8 @@ RESET_PHRASES: tuple[str, ...] = (
     "ignore previous",
 )
 STOP_PHRASES: tuple[str, ...] = ("stop", "cancel", "never mind", "nevermind")
+# Words that leave a stop phrase a stop phrase: "Jarvis, please cancel that."
+STOP_FILLER = frozenset({"jarvis", "hey", "ok", "okay", "no", "please", "just", "that", "it", "this", "now"})
 DEFAULT_STALE_AFTER = timedelta(minutes=30)
 
 
@@ -50,7 +53,7 @@ def decide_continuity(inputs: ContinuityPolicyInput) -> ContinuityPolicyResult:
     latest_text = (inputs.latest_text or "").strip().lower()
     if _contains_phrase(latest_text, RESET_PHRASES):
         return ContinuityPolicyResult("start_new_session", False, "explicit reset phrase")
-    if _contains_phrase(latest_text, STOP_PHRASES):
+    if _is_stop_request(latest_text):
         return ContinuityPolicyResult("summarize_and_close", False, "explicit stop phrase")
     if not inputs.active_session or not inputs.same_session:
         return ContinuityPolicyResult("start_new_session", False, "no matching active session")
@@ -67,6 +70,11 @@ def decide_continuity(inputs: ContinuityPolicyInput) -> ContinuityPolicyResult:
 
 def _contains_phrase(text: str, phrases: tuple[str, ...]) -> bool:
     return any(phrase in text for phrase in phrases)
+
+
+def _is_stop_request(text: str) -> bool:
+    words = [word for word in re.findall(r"[\w'-]+", text) if word not in STOP_FILLER]
+    return " ".join(words) in STOP_PHRASES
 
 
 def _is_stale(inputs: ContinuityPolicyInput) -> bool:

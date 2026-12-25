@@ -16,6 +16,8 @@ from backend.app.runtimes.llm.base import (
 )
 
 DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434"
+# Only at a new line: a reply may open with its own "Assistant:" label, and stopping there leaves it empty.
+_STOP = ("\nUser:", "\nAssistant:")
 
 
 class OllamaLLM(LLMBase):
@@ -108,7 +110,7 @@ class OllamaLLM(LLMBase):
             "think": False,
             "keep_alive": self.keep_alive,
             "options": {
-                "stop": ["\nUser:", "\nAssistant:", "User:", "Assistant:"],
+                "stop": list(_STOP),
                 "num_predict": DEFAULT_REPLY_TOKENS,
             },
         }
@@ -152,7 +154,7 @@ class OllamaLLM(LLMBase):
 
     def _chat_payload(self, messages: list[dict[str, str]], generation: dict[str, object]) -> dict[str, Any]:
         options: dict[str, Any] = {
-            "stop": ["\nUser:", "\nAssistant:", "User:", "Assistant:"],
+            "stop": list(_STOP),
             "num_predict": DEFAULT_REPLY_TOKENS,
         }
         if self.num_ctx is not None:

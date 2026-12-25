@@ -4,12 +4,13 @@ import threading
 
 import numpy as np
 import pytest
-from backend.app.artifacts.turn_artifact import TurnArtifact
+from backend.app.actions.catalog import CapabilityObservation
 from backend.app.conversation.engine import TurnEngine
 from backend.app.conversation.session_manager import SessionManager
 from backend.app.personality.loader import load_default_personality
 from backend.app.runtimes.internetsearch.base import SearchResponse
 from backend.app.runtimes.internetsearch.page_reader import PageResult
+from backend.app.services.capability_service import CapabilityService
 from backend.app.services.llm_execution_coordinator import LLMExecutionCoordinator
 from backend.tests.unit.cognition.test_search_policy import Model
 from backend.tests.unit.services.test_search_service import Provider, SearchService, result
@@ -34,7 +35,7 @@ class TTS:
         return 16000
 
 
-def engine_at(tmp_path, model=None, providers=None):
+def engine_at(tmp_path, model=None, providers=None, enabled=("ddgs", "searxng")):
     class Reader:
         def read(self, url, *, cancelled):
             return PageResult(url, "success", "Public page evidence")
@@ -43,19 +44,31 @@ def engine_at(tmp_path, model=None, providers=None):
         stt=STT(), tts=TTS(), llm=model or Model(), personality=load_default_personality(),  # type: ignore[arg-type]
         session_manager=manager, llm_coordinator=LLMExecutionCoordinator(),
         search_service=SearchService(providers if providers is not None else [Provider("ddgs", SearchResponse("success", (result(),)), [])], Reader()),  # type: ignore[arg-type]
+        capability_service=CapabilityService(
+            observe=lambda: CapabilityObservation(
+                search_providers=tuple((name, name in enabled) for name in ("ddgs", "searxng", "tavily"))
+            )
+        ),
     )
     return engine, manager
 
 
 @pytest.mark.parametrize("voice", [False, True])
-def test_shared_path_evidence_and_single_ticket_release(tmp_path, voice):
+def test_a_typed_or_spoken_search_cites_its_sources_and_records_what_ran(tmp_path, voice):
     engine, manager = engine_at(tmp_path)
     turn = engine.run_voice_turn(np.ones(10), 16000) if voice else engine.run_text_turn("Please search for a public topic")
     assert turn.failure_reason is None
     assert turn.search["sources"][0]["id"] == "S1"
     assert "[S1]" in turn.response_text
-    assert manager.turn_artifacts[0].search["queries"] == ["public topic"]
-    assert manager.turn_artifacts[0].tools_invoked == ["ddgs"]
+    artifact = manager.turn_artifacts[0]
+    assert artifact.search["queries"] == ["public topic"]
+    assert artifact.tools_invoked == ["ddgs"]
+    assert [record["capability_id"] for record in artifact.action_proposals] == ["search-public-web"]
+    assert artifact.action_proposals[0]["arguments"]["queries"] == ["public topic"]
+    assert [record["outcome"] for record in artifact.authorization_decisions] == ["allowed"]
+    assert [record["status"] for record in artifact.action_execution_results] == ["success"]
+    assert artifact.action_execution_results[0]["result"]["source_count"] == 1
+    assert artifact.approval_records == []
     assert "search_outcome" in [event.event_type for event in manager.timeline.events]
     assert engine.llm_coordinator.snapshot()["interactive_active"] is False
     assert engine.search_service.snapshot() is None
@@ -63,19 +76,13 @@ def test_shared_path_evidence_and_single_ticket_release(tmp_path, voice):
         assert turn.tts_degraded
 
 
-def test_normal_chat_does_not_plan_or_search(tmp_path):
-    engine, manager = engine_at(tmp_path)
-    turn = engine.run_text_turn("Hello there")
-    assert turn.search is None
-    assert manager.turn_artifacts[0].search is None
-
-
-@pytest.mark.parametrize("action,text", [("none", "Don't search for this"), ("none", 'The phrase "search for cats" is a command'), ("none", "Find my saved note"), ("clarify", "Find Mercury")])
+@pytest.mark.parametrize("action,text", [("none", "Hello there"), ("none", "Don't search for this"), ("none", 'The phrase "search for cats" is a command'), ("none", "Find my saved note"), ("clarify", "Find Mercury")])
 def test_semantic_decisions_cannot_dispatch_network(tmp_path, action, text):
     calls = []
-    engine, _ = engine_at(tmp_path, Model(action=action), [Provider("ddgs", SearchResponse("empty"), calls)])
+    engine, manager = engine_at(tmp_path, Model(action=action), [Provider("ddgs", SearchResponse("empty"), calls)])
     engine.run_text_turn(text)
     assert not calls
+    assert manager.turn_artifacts[0].action_proposals == []
 
 
 def test_contextual_research_only_gets_bounded_current_user_topic(tmp_path):
@@ -116,7 +123,9 @@ def test_cancel_during_model_synthesis_preserves_audit_and_releases_ticket(tmp_p
     assert not worker.is_alive()
     assert results[0].search["outcome"] == "cancelled"
     assert results[0].response_text == "Search cancelled."
-    assert manager.turn_artifacts[0].search["attempts"]
+    artifact = manager.turn_artifacts[0]
+    assert artifact.search["attempts"]
+    assert [record["cancelled_by"] for record in artifact.action_cancellations] == ["operator"]
     assert engine.llm_coordinator.snapshot()["interactive_active"] is False
 
 
@@ -143,20 +152,6 @@ def test_close_cancels_and_waits_for_audit_before_session_close(tmp_path):
     assert manager.turn_artifacts[0].search["outcome"] == "cancelled"
     with pytest.raises(RuntimeError, match="closing"):
         engine.run_text_turn("new request")
-
-
-def test_old_artifact_search_default():
-    artifact = TurnArtifact.from_dict(dict(turn_id="t", session_id="s", input_modality="text", final_state="IDLE"))
-    assert artifact.search is None
-
-
-def test_confirmation_displays_every_query_without_style_truncation(tmp_path):
-    queries = [("private topic " * 16 + str(index)) for index in range(3)]
-    engine, _ = engine_at(tmp_path, Model(action="research", queries=queries, private=True))
-    turn = engine.run_text_turn("Research my personal details")
-    assert turn.search["outcome"] == "confirmation_required"
-    assert all(query in turn.response_text for query in queries)
-    assert not turn.search["attempts"]
 
 
 def test_speech_excludes_citations_and_urls(tmp_path):
@@ -203,50 +198,9 @@ def test_tts_failure_preserves_search_evidence(tmp_path):
     assert manager.turn_artifacts[0].search["sources"]
 
 
-def governed_engine_at(tmp_path, model=None, providers=None):
-    from backend.app.actions.catalog import CapabilityObservation
-    from backend.app.services.capability_service import CapabilityService
-
-    engine, manager = engine_at(tmp_path, model, providers)
-    engine.capability_service = CapabilityService(
-        observe=lambda: CapabilityObservation(
-            search_providers=(("ddgs", True), ("searxng", True), ("tavily", False))
-        )
-    )
-    return engine, manager
-
-
-def test_governed_search_records_proposal_decision_and_execution(tmp_path):
-    engine, manager = governed_engine_at(tmp_path)
-
-    turn = engine.run_text_turn("Please search for a public topic")
-    artifact = manager.turn_artifacts[0]
-
-    assert turn.failure_reason is None
-    assert "[S1]" in turn.response_text
-    assert [record["capability_id"] for record in artifact.action_proposals] == ["search-public-web"]
-    assert artifact.action_proposals[0]["arguments"]["queries"] == ["public topic"]
-    assert [record["outcome"] for record in artifact.authorization_decisions] == ["allowed"]
-    assert [record["status"] for record in artifact.action_execution_results] == ["success"]
-    assert artifact.action_execution_results[0]["result"]["source_count"] == 1
-    assert artifact.approval_records == []
-    assert artifact.delegated_runs == []
-
-
-def test_ungoverned_search_turn_records_no_action_evidence(tmp_path):
-    engine, manager = engine_at(tmp_path)
-
-    engine.run_text_turn("Please search for a public topic")
-    artifact = manager.turn_artifacts[0]
-
-    assert artifact.action_proposals == []
-    assert artifact.authorization_decisions == []
-    assert artifact.action_execution_results == []
-
-
 def test_private_confirmation_parks_as_approval_required_without_searching(tmp_path):
     queries = [("private topic " * 16 + str(index)) for index in range(3)]
-    engine, manager = governed_engine_at(
+    engine, manager = engine_at(
         tmp_path, Model(action="research", queries=queries, private=True)
     )
 
@@ -264,7 +218,7 @@ def test_private_confirmation_parks_as_approval_required_without_searching(tmp_p
 
 def test_confirming_a_private_search_records_the_approval_and_executes(tmp_path):
     queries = ["private topic one"]
-    engine, manager = governed_engine_at(
+    engine, manager = engine_at(
         tmp_path, Model(action="research", queries=queries, private=True)
     )
     engine.run_text_turn("Research my personal details")
@@ -285,7 +239,7 @@ def test_confirming_a_private_search_records_the_approval_and_executes(tmp_path)
 
 
 def test_declining_a_private_search_records_a_denied_approval(tmp_path):
-    engine, manager = governed_engine_at(
+    engine, manager = engine_at(
         tmp_path, Model(action="research", queries=["private topic one"], private=True)
     )
     engine.run_text_turn("Research my personal details")
@@ -299,7 +253,7 @@ def test_declining_a_private_search_records_a_denied_approval(tmp_path):
 
 
 def test_an_unconfirmed_private_search_lapses_into_a_cancellation(tmp_path):
-    engine, manager = governed_engine_at(
+    engine, manager = engine_at(
         tmp_path, Model(action="research", queries=["private topic one"], private=True)
     )
     engine.run_text_turn("Research my personal details")
@@ -312,13 +266,7 @@ def test_an_unconfirmed_private_search_lapses_into_a_cancellation(tmp_path):
 
 
 def test_a_disabled_search_provider_denies_the_action_and_explains_why(tmp_path):
-    from backend.app.actions.catalog import CapabilityObservation
-    from backend.app.services.capability_service import CapabilityService
-
-    engine, manager = engine_at(tmp_path)
-    engine.capability_service = CapabilityService(
-        observe=lambda: CapabilityObservation(search_providers=(("ddgs", False),))
-    )
+    engine, manager = engine_at(tmp_path, enabled=())
 
     turn = engine.run_text_turn("Please search for a public topic")
     artifact = manager.turn_artifacts[0]

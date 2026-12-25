@@ -132,14 +132,16 @@ def engine_at(tmp_path, model, runtime=None, capabilities=None):
     return engine, manager
 
 
-def test_a_model_that_selects_nothing_answers_without_action_evidence(tmp_path):
-    engine, manager = engine_at(tmp_path, ToolModel())
+@pytest.mark.parametrize("model", [ToolModel(), PlainModel()], ids=["chooses-no-tool", "cannot-call-tools"])
+def test_an_ordinary_question_is_answered_without_running_anything(tmp_path, model):
+    engine, manager = engine_at(tmp_path, model)
+
     turn = engine.run_text_turn("Hello there")
 
     assert turn.response_text == "Grounded answer."
+    assert bool(model.offered) is not isinstance(model, PlainModel)
     artifact = manager.turn_artifacts[0]
-    assert artifact.action_proposals == []
-    assert artifact.tools_invoked == []
+    assert (artifact.action_proposals, artifact.tools_invoked) == ([], [])
 
 
 def test_an_allowed_capability_runs_and_grounds_its_result(tmp_path):
@@ -249,17 +251,6 @@ def test_a_failing_capability_is_explained_rather_than_hidden(tmp_path):
 
     assert "could not complete" in turn.response_text.casefold()
     assert manager.turn_artifacts[0].action_execution_results[0]["status"] == "failure"
-
-
-def test_a_runtime_without_tool_calling_takes_the_plain_path(tmp_path):
-    model = PlainModel()
-    engine, manager = engine_at(tmp_path, model)
-
-    turn = engine.run_text_turn("Hello there")
-
-    assert turn.response_text == "Grounded answer."
-    assert model.offered == []
-    assert manager.turn_artifacts[0].action_proposals == []
 
 
 def test_a_rejected_tool_offer_still_answers_and_records_why(tmp_path):
