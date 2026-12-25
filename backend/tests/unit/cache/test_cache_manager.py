@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import socket
+import time
 from types import SimpleNamespace
 
 from backend.app.cache import redis_client
@@ -62,6 +64,22 @@ def test_set_stores_value_with_ttl(monkeypatch) -> None:
     monkeypatch.setattr("backend.app.cache.manager.get_client", lambda: fake)
     assert CacheManager().set("k", "v", 60) is True
     assert fake.store["k"] == "v"
+
+
+def test_a_redis_that_is_off_holds_a_reply_for_about_half_a_second(monkeypatch) -> None:
+    with socket.socket() as unused:
+        unused.bind(("127.0.0.1", 0))
+        settings = _redis_settings()
+        settings.redis_port = unused.getsockname()[1]
+    settings.redis_socket_timeout = 5.0
+    monkeypatch.setattr(redis_client, "_CLIENT", None)
+    monkeypatch.setattr(redis_client, "_NEXT_RETRY_AT", None)
+    monkeypatch.setattr(redis_client, "load_settings", lambda: settings)
+
+    started = time.monotonic()
+
+    assert CacheManager().get("k") is None
+    assert time.monotonic() - started < 1.5
 
 
 def test_redis_connection_failures_retry_at_most_once_per_cooldown(monkeypatch) -> None:

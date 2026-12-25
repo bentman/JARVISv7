@@ -418,7 +418,6 @@ def create_app(startup_state: ApiState | None = None) -> FastAPI:
         agents,
         config,
         daemon,
-        diagnostics,
         extensions,
         health,
         llm_config,
@@ -445,7 +444,6 @@ def create_app(startup_state: ApiState | None = None) -> FastAPI:
     app.include_router(personality.router)
     app.include_router(session.router)
     app.include_router(task.router)
-    app.include_router(diagnostics.router)
     app.include_router(status.router)
     app.include_router(config.router)
     app.include_router(llm_config.router)

@@ -1,142 +1,104 @@
 from __future__ import annotations
 
+import signal
 import time
-from collections.abc import Iterator
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator
+from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from backend.app.actions.catalog import CapabilityObservation
 from backend.app.api import app as app_module
-from backend.app.api import service_status
-from backend.app.api.app import ApiState, create_app
+from backend.app.api.app import ApiState, bind_session, create_app
 from backend.app.api.routes import config as config_route
-from backend.app.api.routes import status as status_route
+from backend.app.api.routes import daemon as daemon_route
+from backend.app.api.service_status import ServiceStatus
 from backend.app.artifacts.turn_artifact import TurnArtifact
-from backend.app.cache.manager import CacheManager
-from backend.app.conversation.engine import TurnResult
-from backend.app.conversation.states import ConversationState
+from backend.app.conversation.session_manager import SessionManager
 from backend.app.core.capabilities import CapabilityFlags, FullCapabilityReport, HardwareProfile
 from backend.app.hardware.preflight import PreflightResult
-from backend.app.personality.loader import PersonalityProfileError, PersonalityProfileList
-from backend.app.personality.schema import (
-    PersonalityExample,
-    PersonalityProfile,
-    PersonalityStyle,
-    PersonalityTraits,
-)
+from backend.app.memory.episodic import EpisodicMemory
+from backend.app.memory.semantic import SemanticMemory
+from backend.app.personality import loader
+from backend.app.personality.loader import load_default_personality
 from backend.app.routing.runtime_selector import SelectionTrace
+from backend.app.runtimes.llm.base import LLMBase
 from backend.app.services.audio_stream import ResidentAudioStream
 from backend.app.services.capability_service import CapabilityService
+from backend.app.services.daemon_registry import DaemonRegistry
+from backend.app.services.llm_execution_coordinator import LLMExecutionCoordinator
 from backend.app.services.resident_voice_invocation import (
     ResidentVoiceInvocationService,
     default_utterance_segmenter,
 )
+from backend.app.services.search_service import SearchService
 from backend.app.services.session_service import SessionService
 from backend.app.services.startup_context import StartupContext
 from backend.app.services.wake_monitor import WakeMonitorService
 from fastapi.testclient import TestClient
 
+READY = {
+    "stt": ("cpu", True, "stt ready"),
+    "tts": ("cpu", True, "tts ready"),
+    "llm": ("cpu", True, "llm ready"),
+    "wake": ("cpu", True, "wake ready"),
+}
+PROFILE = HardwareProfile(os_name="windows", arch="amd64", profile_id="profile-test")
+SERVICES = {
+    "redis": ServiceStatus(reachable=True, reason="reachable", endpoint="127.0.0.1:6379"),
+    "searxng": ServiceStatus(reachable=False, reason="not configured"),
+}
 
-class _FakeSTT:
+
+class _STT:
     device = "cpu"
-    model_path = Path("models/stt/fake")
 
     def warmup(self) -> None:
         pass
 
     def runtime_name(self) -> str:
-        return "fake-stt"
+        return "small-stt"
+
+    def is_available(self) -> bool:
+        return True
 
     def transcribe(self, audio: np.ndarray, sample_rate: int) -> str:
         return "hello voice"
 
-    def is_available(self) -> bool:
-        return True
 
-
-class _FakeTTS:
+class _TTS:
     device = "cpu"
-    model_path = Path("models/tts/fake")
 
     def warmup(self) -> None:
         pass
 
     def runtime_name(self) -> str:
-        return "fake-tts"
-
-    def synthesize(self, text: str) -> np.ndarray:
-        return np.zeros(8, dtype=np.float32)
-
-    def sample_rate(self) -> int:
-        return 16000
+        return "small-tts"
 
     def is_available(self) -> bool:
         return False
 
 
-class _FakeLLM:
+class _LLM(LLMBase):
+    def __init__(self, name: str = "small-llm", available: bool = True, **details: object) -> None:
+        self.name = name
+        self.available = available
+        for key, value in details.items():
+            setattr(self, key, value)
+
     def runtime_name(self) -> str:
-        return "fake-llm"
+        return self.name
 
     def is_available(self) -> bool:
-        return True
+        return self.available
 
     def generate(self, prompt: str, **kwargs: object) -> str:
-        return f"response to {prompt}"
+        return "a short answer"
 
 
-class _FakeLocalLLM(_FakeLLM):
-    model = "assistant-qwen3-4b-q4-portable"
-    route = "voice_chat"
-    serve_profile_id = "windows_amd64_gpu_nvidia_cuda"
-    accelerator = "gpu.cuda"
-    base_url = "http://127.0.0.1:8080"
-    selected_reason = "selected current-host gpu.cuda serve profile windows_amd64_gpu_nvidia_cuda"
-    reason = "llama.cpp /v1/models reachable"
-
-    def runtime_name(self) -> str:
-        return "llama.cpp"
-
-    def is_available(self) -> bool:
-        self.reason = "llama.cpp /v1/models reachable"
-        return True
-
-
-class _FakeOllamaLLM(_FakeLLM):
-    def runtime_name(self) -> str:
-        return "ollama"
-
-
-class _DeadExternalLLM(_FakeLLM):
-    model = "local-llama-cpp"
-    reason = "provider request failed: transport unavailable"
-
-    def runtime_name(self) -> str:
-        return "openai_compatible"
-
-    def is_available(self) -> bool:
-        return False
-
-
-class _DeadLocalLLM(_FakeLocalLLM):
-    reason = "managed llama.cpp sidecar is not running"
-
-    def is_available(self) -> bool:
-        self.reason = "managed llama.cpp sidecar is not running"
-        return False
-
-
-class _FakeSidecar:
-    def __init__(self) -> None:
-        self.stop_calls = 0
-
-    def stop(self) -> None:
-        self.stop_calls += 1
-
-
-class _FakeWakeRuntime:
+class _WakeRuntime:
     last_score = 0.0
     threshold = 0.5
 
@@ -144,663 +106,335 @@ class _FakeWakeRuntime:
         return True
 
     def detect(self, audio_chunk: np.ndarray) -> bool:
-        _ = audio_chunk
-        self.last_score = 0.1
         return False
 
 
-def _personality(profile_id: str = "default", display_name: str = "Morgan") -> PersonalityProfile:
-    return PersonalityProfile(
-        profile_id=profile_id,
-        display_name=display_name,
-        description="Balanced assistant.",
-        locale="en",
-        system="Answer directly.",
-        style=PersonalityStyle(
-            max_words_default=120,
-            structure="Answer first, then context.",
-            do=("Lead with the answer.",),
-            avoid=("Filler.",),
-        ),
-        traits=PersonalityTraits(warmth="medium", assertiveness="medium", detail="medium", humor="light"),
-        examples=(PersonalityExample(user="Status?", assistant="Ready."),),
-    )
+class _Sidecar:
+    stopped = 0
+
+    def stop(self) -> None:
+        self.stopped += 1
 
 
-@dataclass(slots=True)
-class _FakeSessionManager:
-    session_id: str = "session-test"
-    turn_artifacts: list[object] = field(default_factory=list)
-    profile_epoch: int = 0
-
-    def close_session(self, final_state: str = "IDLE") -> Path:
-        _ = final_state
-        return Path("data/sessions/session-test.json")
-
-    def mark_profile_switch(self, profile_id: str) -> None:
-        _ = profile_id
-        self.profile_epoch += 1
-
-
-class _FakeEngine:
-    personality = _personality()
-    search_service = None
-
-    def prepare_close(self, timeout=10):
-        pass
-
-    def cancel_search(self, session_id, turn_id):
-        return bool(self.search_service and self.search_service.cancel(session_id, turn_id))
-
-    def __init__(self) -> None:
-        self.barge_in_detector = object()
-        self.interruption_audio_chunks = None
-
-    def run_text_turn(self, text: str, *, origin: str = "api") -> TurnResult:
-        self.last_origin = origin
-        return TurnResult(
-            turn_id="turn-text",
-            session_id="session-test",
-            transcript=text.strip(),
-            response_text="text response",
-            final_state=ConversationState.IDLE,
-            active_personality_profile_id=self.personality.profile_id,
-            profile_epoch=0,
-        )
-
-    def run_voice_turn(
-        self,
-        audio: np.ndarray,
-        sample_rate: int,
-        *,
-        turn_runtime_context: dict[str, object] | None = None,
-    ) -> TurnResult:
-        _ = turn_runtime_context
-        assert sample_rate == 16000
-        assert audio.size > 0
-        return TurnResult(
-            turn_id="turn-voice",
-            session_id="session-test",
-            transcript="hello voice",
-            response_text="voice response",
-            final_state=ConversationState.IDLE,
-            tts_degraded=True,
-            tts_degraded_reason="TTS runtime is unavailable",
-        )
-
-
-def _state(wake_stream: ResidentAudioStream | None = None) -> ApiState:
-    profile = HardwareProfile(
-        os_name="windows",
-        arch="amd64",
-        profile_id="profile-test",
-        profiled_at="2026-04-28T00:00:00Z",
-    )
-    flags = CapabilityFlags(
-        supports_local_stt=True,
-        supports_local_tts=True,
-        supports_local_llm=True,
-        supports_wake_word=True,
-        requires_degraded_mode=False,
-    )
-    session_manager = _FakeSessionManager()
-    stt = _FakeSTT()
-    tts = _FakeTTS()
-    llm = _FakeLLM()
-    engine = _FakeEngine()
-    cache_manager = CacheManager()
-    session_service = SessionService(
-        session_manager=session_manager,  # type: ignore[arg-type]
-        engine=engine,  # type: ignore[arg-type]
-        engine_factory=lambda manager: _FakeEngine(),  # type: ignore[arg-type, return-value]
-    )
-    resident_voice = ResidentVoiceInvocationService(
-        session_service=session_service,
-        engine_provider=lambda: session_service.engine(),
-        audio_capture=lambda: (np.ones(8, dtype=np.float32), 16000),
-    )
-    wake_monitor = WakeMonitorService(
-        session_service=session_service,
-        runtime_factory=lambda: _FakeWakeRuntime(),  # type: ignore[arg-type, return-value]
-        resident_stream=wake_stream or ResidentAudioStream(chunk_source_factory=_wake_source),
-        utterance_segmenter=default_utterance_segmenter(),
-        invocation_callback=resident_voice.enqueue,
-    )
-    resident_voice.set_invocation_hooks(
-        before_invocation=wake_monitor.pause_for_voice_invocation,
-        after_invocation=wake_monitor.resume_after_voice_invocation,
-    )
-
-    state = ApiState(
-        report=FullCapabilityReport(profile=profile, flags=flags),
-        profile=profile,
-        extras=["hw-cpu-base"],
-        preflight=PreflightResult(tokens=["import:onnxruntime"], dll_discovery_log=[], probe_errors={}),
-        readiness={
-            "stt": ("cpu", True, "stt ready"),
-            "tts": ("cpu", True, "tts ready"),
-            "llm": ("cpu", True, "llm ready"),
-            "wake": ("cpu", True, "wake ready"),
-        },
-        personality=_personality(),
-        stt=stt,  # type: ignore[arg-type]
-        tts=tts,  # type: ignore[arg-type]
-        llm=llm,  # type: ignore[arg-type]
-        session_manager=session_manager,  # type: ignore[arg-type]
-        engine=engine,  # type: ignore[arg-type]
-        session_service=session_service,
-        wake_monitor=wake_monitor,
-        cache_manager=cache_manager,
-        resident_voice=resident_voice,
-        capability_service=CapabilityService(
-            observe=lambda: CapabilityObservation(
-                search_providers=(("ddgs", True), ("searxng", True)),
-                memory_service_present=True,
-                memory_curation_present=True,
-                provider_store_present=True,
-                operator_config_present=True,
-                operator_config_keys=("USE_DDGS",),
-            )
-        ),
-    )
-    return state
-
-
-@pytest.fixture
-def wake_stream() -> Iterator[ResidentAudioStream]:
-    stream = ResidentAudioStream(chunk_source_factory=_wake_source)
-    stream.start()
-    yield stream
-    stream.stop()
-
-
-def _client() -> TestClient:
-    return TestClient(create_app(_state()))
-
-
-def test_build_startup_state_uses_provider_profile_service(monkeypatch) -> None:
-    profile = HardwareProfile(os_name="windows", arch="amd64", profile_id="profile-test")
-    report = FullCapabilityReport(profile=profile, flags=CapabilityFlags())
-    preflight = PreflightResult(tokens=["import:ollama"], dll_discovery_log=[], probe_errors={})
-    selected_llm = _FakeLLM()
-    trace = SelectionTrace("fake-llm", "selected")
-    prepare_calls: list[tuple[HardwareProfile, PreflightResult, CapabilityFlags, object]] = []
-
-    monkeypatch.setattr(
-        app_module,
-        "load_startup_context",
-        lambda: StartupContext(
-            report=report,
-            profile=profile,
-            extras=["hw-cpu-base"],
-            preflight=preflight,
-            readiness={
-                "stt": ("cpu", True, "stt ready"),
-                "tts": ("cpu", True, "tts ready"),
-                "llm": ("cpu", True, "llm ready"),
-                "wake": ("cpu", True, "wake ready"),
-            },
-        ),
-    )
-    monkeypatch.setattr(app_module, "load_default_personality", lambda: _FakeEngine.personality)
-    monkeypatch.setattr(app_module, "select_stt_runtime", lambda preflight, profile: _FakeSTT())
-    monkeypatch.setattr(app_module, "select_tts_runtime", lambda preflight, profile: _FakeTTS())
-
-    def fake_prepare_llm_providers(runtime_profile, runtime_preflight, *, flags, settings):
-        prepare_calls.append((runtime_profile, runtime_preflight, flags, settings))
-        return type(
-            "ProviderStartup",
-            (),
-            {"runtime": selected_llm, "sidecar": None, "trace": trace},
-        )()
-
-    monkeypatch.setattr(app_module, "prepare_llm_providers", fake_prepare_llm_providers)
-
-    state = app_module.build_startup_state()
-
-    assert state.llm is selected_llm
-    assert len(prepare_calls) == 1
-    assert prepare_calls[0][:3] == (profile, preflight, report.flags)
-    assert state.llm_trace is trace
-    assert state.resident_audio_stream is not None
-    assert state.utterance_segmenter is not None
-    assert state.resident_voice._utterance_segmenter is state.utterance_segmenter  # type: ignore[union-attr]
-    assert state.wake_monitor._utterance_segmenter is not state.utterance_segmenter
-    assert state.wake_monitor._utterance_segmenter.silence_end_s == 0.8  # type: ignore[union-attr]
-    assert state.wake_monitor._utterance_segmenter.trailing_pad_s == 0.8  # type: ignore[union-attr]
-    assert state.engine.barge_in_detector is not None
-    assert state.engine.interruption_audio_chunks is None
-
-
-def test_build_startup_state_continues_with_provider_service_degradation(monkeypatch) -> None:
-    profile = HardwareProfile(os_name="linux", arch="amd64", profile_id="profile-linux-test")
-    report = FullCapabilityReport(profile=profile, flags=CapabilityFlags())
-    preflight = PreflightResult(tokens=[], dll_discovery_log=[], probe_errors={})
-    selected_llm = _FakeLLM()
-    degraded_reason = "LLM model 'assistant-qwen3-4b-q4-portable' has no CPU serve profile for linux/amd64"
-
-    monkeypatch.setattr(
-        app_module,
-        "load_startup_context",
-        lambda: StartupContext(
-            report=report,
-            profile=profile,
-            extras=["hw-cpu-base"],
-            preflight=preflight,
-            readiness={
-                "stt": ("cpu", True, "stt ready"),
-                "tts": ("cpu", True, "tts ready"),
-                "llm": ("cpu", False, degraded_reason),
-                "wake": ("cpu", True, "wake ready"),
-            },
-        ),
-    )
-    monkeypatch.setattr(app_module, "load_default_personality", lambda: _FakeEngine.personality)
-    monkeypatch.setattr(app_module, "select_stt_runtime", lambda preflight, profile: _FakeSTT())
-    monkeypatch.setattr(app_module, "select_tts_runtime", lambda preflight, profile: _FakeTTS())
-    monkeypatch.setattr(
-        app_module,
-        "prepare_llm_providers",
-        lambda runtime_profile, runtime_preflight, *, flags, settings: type(
-            "ProviderStartup",
-            (),
-            {
-                "runtime": selected_llm,
-                "sidecar": None,
-                "trace": SelectionTrace("fake-llm", degraded_reason),
-            },
-        )(),
-    )
-
-    state = app_module.build_startup_state()
-
-    assert state.llm is selected_llm
-    assert state.local_llm_sidecar is None
-    assert state.llm_trace is not None
-    assert state.llm_trace.reason == degraded_reason
-
-
-def test_build_engine_injects_resident_interruption_chunks_when_stream_running() -> None:
-    state = _state()
-    assert state.resident_audio_stream is None
-
-    def blocking_source(stop_event):
-        while not stop_event.is_set():
-            time.sleep(0.01)
-            if False:
-                yield np.array([], dtype=np.float32)
-
-    stream = ResidentAudioStream(chunk_source_factory=blocking_source)
-    stream.start()
-    try:
-        state.resident_audio_stream = stream
-        engine = app_module.build_engine(state)
-    finally:
-        stream.stop()
-
-    assert engine.barge_in_detector is not None
-    assert engine.interruption_audio_chunks is not None
-
-
-def test_app_shutdown_stops_managed_local_llm_sidecar() -> None:
-    state = _state()
-    sidecar = _FakeSidecar()
-    state.local_llm_sidecar = sidecar  # type: ignore[assignment]
-
-    with TestClient(create_app(state)) as client:
-        assert client.get("/health").status_code == 200
-
-    assert sidecar.stop_calls == 1
-    assert state.local_llm_sidecar is None
-
-
-def test_app_shutdown_stops_resident_audio_stream() -> None:
-    state = _state()
-    state.resident_audio_stream = ResidentAudioStream(chunk_source_factory=_wake_source)
-
-    with TestClient(create_app(state)) as client:
-        response = client.post("/status/resident-voice/start")
-        assert response.status_code == 200
-        assert state.resident_audio_stream.status().running is True
-
-    assert state.resident_audio_stream.status().running is False
-
-
-def test_app_shutdown_tolerates_missing_managed_local_llm_sidecar() -> None:
-    state = _state()
-    state.local_llm_sidecar = None
-
-    with TestClient(create_app(state)) as client:
-        assert client.get("/health").status_code == 200
-
-    assert state.local_llm_sidecar is None
-
-
-def _wake_source(stop_event):
+def _quiet_room(stop_event) -> Iterator[np.ndarray]:
     while not stop_event.is_set():
         time.sleep(0.01)
         yield np.zeros(4)
 
 
-def test_health_returns_200() -> None:
-    response = _client().get("/health")
-    assert response.status_code == 200
-    assert response.json() == {"status": "ok", "service": "jarvisv7-backend"}
+@pytest.fixture
+def mic() -> Iterator[ResidentAudioStream]:
+    stream = ResidentAudioStream(chunk_source_factory=_quiet_room)
+    yield stream
+    stream.stop()
 
 
-def test_daemon_status_returns_public_identity_without_token(tmp_path: Path) -> None:
-    from backend.app.services.daemon_registry import DaemonRegistry
+@pytest.fixture
+def new_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[], SessionManager]:
+    build = partial(SessionManager, turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions")
+    monkeypatch.setattr("backend.app.services.session_service.SessionManager", build)
+    monkeypatch.setattr("backend.app.api.routes.readiness.collect_service_statuses", lambda: SERVICES)
+    return build
 
-    client = _client()
+
+@pytest.fixture
+def state(new_session: Callable[[], SessionManager], mic: ResidentAudioStream) -> ApiState:
+    """The app's state with small stand-ins only for the speech, wake, and language models."""
+    manager = new_session()
+    state = ApiState(
+        report=FullCapabilityReport(profile=PROFILE, flags=CapabilityFlags()),
+        profile=PROFILE,
+        extras=["hw-cpu-base"],
+        preflight=PreflightResult(tokens=["import:onnxruntime"], dll_discovery_log=[], probe_errors={}),
+        readiness=dict(READY),
+        personality=load_default_personality(),
+        stt=_STT(),  # type: ignore[arg-type]
+        tts=_TTS(),  # type: ignore[arg-type]
+        llm=_LLM(),
+        session_manager=manager,
+        engine=None,  # type: ignore[arg-type]
+        session_service=None,  # type: ignore[arg-type]
+        wake_monitor=None,  # type: ignore[arg-type]
+        cache_manager=None,  # type: ignore[arg-type]
+        resident_audio_stream=mic,
+        utterance_segmenter=default_utterance_segmenter(),
+        capability_service=CapabilityService(
+            observe=lambda: CapabilityObservation(
+                operator_config_present=True,
+                operator_config_keys=tuple(spec.key for spec in config_route.OPERATOR_FIELD_SPECS),
+            )
+        ),
+    )
+    state.session_service = SessionService(
+        session_manager=manager,
+        engine=bind_session(state, manager),
+        engine_factory=lambda new_manager: bind_session(state, new_manager),
+    )
+    state.resident_voice = ResidentVoiceInvocationService(
+        session_service=state.session_service,
+        engine_provider=state.session_service.engine,
+        audio_capture=lambda: (np.ones(8, dtype=np.float32), 16000),
+    )
+    state.wake_monitor = WakeMonitorService(
+        session_service=state.session_service,
+        runtime_factory=lambda: _WakeRuntime(),  # type: ignore[arg-type, return-value]
+        resident_stream=mic,
+        utterance_segmenter=default_utterance_segmenter(),
+        invocation_callback=state.resident_voice.enqueue,
+    )
+    state.resident_voice.set_invocation_hooks(
+        before_invocation=state.wake_monitor.pause_for_voice_invocation,
+        after_invocation=state.wake_monitor.resume_after_voice_invocation,
+    )
+    return state
+
+
+@pytest.fixture
+def client(state: ApiState) -> TestClient:
+    return TestClient(create_app(state))
+
+
+def test_the_app_starts_answers_and_shuts_down_cleanly(
+    tmp_path: Path, new_session: Callable[[], SessionManager], mic: ResidentAudioStream, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    report = FullCapabilityReport(profile=PROFILE, flags=CapabilityFlags())
+    sidecar = _Sidecar()
+    memory = SemanticMemory(tmp_path / "memory.sqlite")
+    stand_ins = {
+        "load_startup_context": lambda: StartupContext(
+            report=report, profile=PROFILE, extras=[], readiness=dict(READY),
+            preflight=PreflightResult(tokens=[], dll_discovery_log=[], probe_errors={}),
+        ),
+        "select_stt_runtime": lambda preflight, profile: _STT(),
+        "select_tts_runtime": lambda preflight, profile: _TTS(),
+        "select_wake_runtime": lambda preflight, profile: _WakeRuntime(),
+        "prepare_llm_providers": lambda profile, preflight, *, flags, settings: SimpleNamespace(
+            runtime=_LLM(), sidecar=sidecar, trace=SelectionTrace("small-llm", "selected", selected_reason="first choice")
+        ),
+        "ResidentAudioStream": lambda: mic,
+        "CacheManager": lambda: None,
+        # Everything the app stores goes to tmp_path, never to this computer's data folder.
+        "DATA_DIR": tmp_path,
+        "SessionManager": new_session,
+        "SemanticMemory": lambda: memory,
+        "EpisodicMemory": lambda: EpisodicMemory(tmp_path / "episodic", tmp_path / "sessions"),
+    }
+    for name, stand_in in stand_ins.items():
+        monkeypatch.setattr(app_module, name, stand_in)
+    for module in ("extensions.store", "services.extension_runtime_service", "services.llm_provider_profiles"):
+        monkeypatch.setattr(f"backend.app.{module}.DATA_DIR", tmp_path)
+
+    state = app_module.build_startup_state()
+    with TestClient(create_app(state)) as client:
+        assert client.get("/health").json() == {"status": "ok", "service": "jarvisv7-backend"}
+        for path in (
+            "/readiness", "/status/desktop", "/actions/capabilities", "/agents", "/extensions", "/personality/list",
+            "/memory/policy", "/memory/layers", "/memory/retention/policy", "/memory/curation/status",
+            "/config/llm", "/daemon/status",
+        ):
+            assert client.get(path).status_code == 200, path
+        # The first session and a later one both reach the same model and memory.
+        for start_another in (False, True):
+            if start_another:
+                client.post("/session/create", json={})
+            reply = client.post("/task/text", json={"text": "good morning"}).json()
+            assert reply.get("response_text") == "a short answer", reply
+            engine = state.session_service.engine()
+            assert (engine.semantic, engine.episodic) == (memory, state.episodic_memory)
+            assert engine.capability_service is state.capability_service
+            assert engine.agent_registry is state.agent_registry
+            assert engine.barge_in_detector is not None
+        assert client.post("/status/resident-voice/start").json()["available"] is True
+        assert client.get("/readiness").json()["families"]["llm"]["selected_reason"] == "first choice"
+        # A command after the wake word may pause longer than ordinary speech.
+        assert state.wake_monitor._utterance_segmenter.silence_end_s > state.utterance_segmenter.silence_end_s  # type: ignore[union-attr]
+        # The desktop drains memory work before it closes the app; no turn can start after that.
+        assert client.post("/memory/curation/drain").json()["outcome"]
+        assert client.post("/task/text", json={"text": "one more"}).status_code == 400
+
+    assert (tmp_path / "sessions" / reply["session_id"] / "session.json").exists()
+    assert state.memory_curation_service.status().worker_running is False  # type: ignore[union-attr]
+    assert mic.status().running is False
+    assert (sidecar.stopped, state.local_llm_sidecar) == (1, None)
+
+
+def test_only_the_desktop_holding_the_token_can_shut_the_backend_down(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     registry = DaemonRegistry(
-        repo_root=tmp_path,
-        metadata_path=tmp_path / "cache" / "daemon" / "backend.json",
-        lock_path=tmp_path / "cache" / "daemon" / "backend.lock",
+        repo_root=tmp_path, metadata_path=tmp_path / "backend.json", lock_path=tmp_path / "backend.lock"
     )
     registry.acquire("127.0.0.1", 8765, token="secret-token")
     client.app.state.daemon_registry = registry  # type: ignore[attr-defined]
+    calls: list[str] = []
+    client.app.state.daemon_shutdown = lambda: calls.append("shutdown")  # type: ignore[attr-defined]
 
-    response = client.get("/daemon/status")
-    payload = response.json()
+    status = client.get("/daemon/status")
+    assert status.json()["base_url"] == "http://127.0.0.1:8765"
+    assert status.json()["token_present"] is True
+    assert "secret-token" not in status.text
 
-    assert response.status_code == 200
-    assert payload["service"] == "jarvisv7-backend"
-    assert payload["base_url"] == "http://127.0.0.1:8765"
-    assert payload["repo_root"] == str(tmp_path.resolve())
-    assert payload["token_present"] is True
-    assert "token" not in payload
+    for headers in ({}, {"X-JARVIS-DAEMON-TOKEN": "wrong"}):
+        assert client.post("/daemon/shutdown", headers=headers).status_code == 401
+    assert calls == []
+    for headers in ({"X-JARVIS-DAEMON-TOKEN": "secret-token"}, {"Authorization": "Bearer secret-token"}):
+        assert client.post("/daemon/shutdown", headers=headers).json()["accepted"] is True
+    assert calls == ["shutdown", "shutdown"]
 
-
-def test_daemon_shutdown_requires_local_token(tmp_path: Path, monkeypatch) -> None:
-    import signal
-
-    from backend.app.api.routes import daemon
-    from backend.app.services.daemon_registry import DaemonRegistry
-
-    client = _client()
-    registry = DaemonRegistry(
-        repo_root=tmp_path,
-        metadata_path=tmp_path / "cache" / "daemon" / "backend.json",
-        lock_path=tmp_path / "cache" / "daemon" / "backend.lock",
-    )
-    registry.acquire("127.0.0.1", 8765, token="secret-token")
-    shutdown_calls: list[str] = []
-    client.app.state.daemon_registry = registry  # type: ignore[attr-defined]
-    client.app.state.daemon_shutdown = lambda: shutdown_calls.append("shutdown")  # type: ignore[attr-defined]
-
-    rejected = client.post("/daemon/shutdown", headers={"X-JARVIS-DAEMON-TOKEN": "wrong"})
-    accepted = client.post("/daemon/shutdown", headers={"X-JARVIS-DAEMON-TOKEN": "secret-token"})
-
-    assert rejected.status_code == 401
-    assert accepted.status_code == 200
-    assert accepted.json() == {"accepted": True, "service": "jarvisv7-backend"}
-    assert shutdown_calls == ["shutdown"]
-
-    # The default shutdown raises an in-process signal so the server lifespan runs and stops the
-    # managed LLM sidecar; os.kill with SIGINT is an unconditional TerminateProcess on Windows.
+    # The default shutdown raises an in-process signal so the server stops the language model
+    # server too; os.kill with SIGINT ends the process at once on Windows.
     raised: list[int] = []
     monkeypatch.setattr(signal, "raise_signal", raised.append)
-    daemon._default_shutdown()
+    daemon_route._default_shutdown()
     assert raised == [signal.SIGINT]
 
 
-def test_readiness_returns_family_readiness() -> None:
-    response = _client().get("/readiness")
-    payload = response.json()
-    assert response.status_code == 200
-    assert payload["profile_id"] == "profile-test"
-    assert set(payload["families"]) == {"stt", "tts", "llm", "wake"}
-    assert payload["resident_audio"]["mode"] == "ptt-only"
-    assert payload["resident_audio"]["stream_present"] is False
-    assert payload["resident_audio"]["vad_configured"] is False
-    assert payload["families"]["stt"]["runtime"] == "fake-stt"
-    assert payload["families"]["tts"]["runtime"] == "fake-tts"
-    assert payload["families"]["llm"]["runtime"] == "fake-llm"
-    assert payload["families"]["wake"]["runtime"] == "onnx-wakeword"
-    assert payload["families"]["wake"]["ready"] is True
+def test_readiness_says_what_is_running_and_what_is_missing(client: TestClient, state: ApiState) -> None:
+    payload = client.get("/readiness").json()
 
-
-def test_readiness_adds_provider_selection_without_breaking_existing_fields() -> None:
-    state = _state()
-    state.llm.selection = type(  # type: ignore[attr-defined]
-        "Selection",
-        (),
-        {
-            "primary_profile_id": "profile-primary",
-            "cloud_escalation_enabled": True,
-            "cloud_profile_id": "profile-cloud",
-        },
-    )()
-
-    payload = TestClient(create_app(state)).get("/readiness").json()
-
-    assert payload["active_llm_runtime"] == "fake-llm"
-    assert payload["active_llm_profile_id"] == "profile-primary"
-    assert payload["active_llm_provider"] == "fake-llm"
-    assert payload["cloud_escalation_enabled"] is True
-    assert payload["cloud_escalation_profile_id"] == "profile-cloud"
-
-
-def test_readiness_returns_llm_selection_trace_for_local_runtime() -> None:
-    state = _state()
-    state.llm = _FakeLocalLLM()  # type: ignore[assignment]
-    state.llm_trace = SelectionTrace(
-        runtime_name="llama.cpp",
-        reason="local llama.cpp available",
-        model_id="assistant-qwen3-4b-q4-portable",
-        route="voice_chat",
-        serve_profile_id="windows_amd64_cpu",
-        accelerator="cpu",
-        base_url="http://127.0.0.1:8080",
-        selected_reason="selected current-host CPU serve profile windows_amd64_cpu",
-    )
-
-    response = TestClient(create_app(state)).get("/readiness")
-    llm = response.json()["families"]["llm"]
-
-    assert response.status_code == 200
-    assert llm["runtime"] == "llama.cpp"
-    assert llm["ready"] is True
-    assert llm["model"] == "assistant-qwen3-4b-q4-portable"
-    assert llm["route"] == "voice_chat"
-    assert llm["serve_profile_id"] == "windows_amd64_gpu_nvidia_cuda"
-    assert llm["accelerator"] == "gpu.cuda"
-    assert llm["base_url"] == "http://127.0.0.1:8080"
-    assert llm["selected_reason"] == "selected current-host gpu.cuda serve profile windows_amd64_gpu_nvidia_cuda"
-    assert llm["degraded_reason"] == "llama.cpp /v1/models reachable"
-
-
-def test_readiness_refreshes_dead_local_llm_instead_of_using_stale_trace() -> None:
-    state = _state()
-    state.llm = _DeadLocalLLM()  # type: ignore[assignment]
-    state.llm_trace = SelectionTrace(
-        runtime_name="llama.cpp",
-        reason="local llama.cpp available",
-        model_id="assistant-qwen3-4b-q4-portable",
-        route="voice_chat",
-        serve_profile_id="windows_amd64_cpu",
-        accelerator="cpu",
-        base_url="http://127.0.0.1:8080",
-        selected_reason="selected current-host CPU serve profile windows_amd64_cpu",
-        degraded_reason="llama.cpp /v1/models reachable",
-    )
-
-    response = TestClient(create_app(state)).get("/readiness")
-    llm = response.json()["families"]["llm"]
-
-    assert response.status_code == 200
-    assert llm["runtime"] == "llama.cpp"
-    assert llm["ready"] is False
-    assert llm["reason"] == "managed llama.cpp sidecar is not running"
-    assert llm["serve_profile_id"] == "windows_amd64_gpu_nvidia_cuda"
-    assert llm["accelerator"] == "gpu.cuda"
-    assert llm["degraded_reason"] == "managed llama.cpp sidecar is not running"
-
-
-def test_readiness_returns_llm_fallback_degraded_reason() -> None:
-    state = _state()
-    state.llm = _FakeOllamaLLM()  # type: ignore[assignment]
-    state.llm_trace = SelectionTrace(
-        runtime_name="ollama",
-        reason="test ollama available",
-        degraded_reason="Degraded-no-local-model-artifact",
-    )
-
-    response = TestClient(create_app(state)).get("/readiness")
-    llm = response.json()["families"]["llm"]
-
-    assert response.status_code == 200
-    assert llm["runtime"] == "ollama"
-    assert llm["ready"] is True
-    assert llm["reason"] == "test ollama available"
-    assert llm["degraded_reason"] == "Degraded-no-local-model-artifact"
-    assert llm["accelerator"] is None
-
-
-def test_readiness_reports_selected_ollama_ready_when_local_readiness_is_unavailable() -> None:
-    state = _state()
-    state.readiness["llm"] = ("cpu", False, "local runtime unavailable")
-    state.llm = _FakeOllamaLLM()  # type: ignore[assignment]
-    state.llm_trace = SelectionTrace(
-        runtime_name="ollama",
-        reason="test ollama available",
-        degraded_reason="Degraded-no-sidecar-binary",
-    )
-
-    response = TestClient(create_app(state)).get("/readiness")
-    llm = response.json()["families"]["llm"]
-
-    assert response.status_code == 200
-    assert llm["runtime"] == "ollama"
-    assert llm["ready"] is True
-    assert llm["reason"] == "test ollama available"
-    assert llm["degraded_reason"] == "Degraded-no-sidecar-binary"
-
-
-def test_readiness_refreshes_dead_external_llm_instead_of_using_stale_trace() -> None:
-    state = _state()
-    state.llm = _DeadExternalLLM()  # type: ignore[assignment]
-    state.llm_trace = SelectionTrace(
-        runtime_name="openai_compatible",
-        reason="operator provider profile selected",
-        model_id="local-llama-cpp",
-        serve_profile_id="legacy:external-llama-cpp",
-        accelerator="external",
-        base_url="http://127.0.0.1:8080/v1",
-        selected_reason="selected provider profile External llama.cpp (.env)",
-    )
-
-    response = TestClient(create_app(state)).get("/readiness")
-    llm = response.json()["families"]["llm"]
-
-    assert response.status_code == 200
-    assert llm["runtime"] == "openai_compatible"
-    assert llm["ready"] is False
-    assert llm["reason"] == "provider request failed: transport unavailable"
-    assert llm["model"] == "local-llama-cpp"
-    assert llm["serve_profile_id"] == "legacy:external-llama-cpp"
-    assert llm["accelerator"] == "external"
-    assert llm["base_url"] == "http://127.0.0.1:8080/v1"
-    assert llm["degraded_reason"] == "provider request failed: transport unavailable"
-
-
-def test_readiness_returns_additive_service_status(monkeypatch) -> None:
-    monkeypatch.setattr(
-        "backend.app.api.routes.readiness.collect_service_statuses",
-        lambda: {
-            "redis": service_status.ServiceStatus(reachable=True, reason="reachable"),
-            "searxng": service_status.ServiceStatus(reachable=True, reason="container reachable; json usable"),
-        },
-    )
-
-    response = _client().get("/readiness")
-    payload = response.json()
-
-    assert response.status_code == 200
-    assert payload["services"]["redis"] == {"reachable": True, "reason": "reachable", "endpoint": None}
-    assert payload["services"]["searxng"] == {
-        "reachable": True,
-        "reason": "container reachable; json usable",
-        "endpoint": None,
+    assert payload["status"] == "ready"
+    assert {name: family["runtime"] for name, family in payload["families"].items()} == {
+        "stt": "small-stt", "tts": "small-tts", "llm": "small-llm", "wake": "onnx-wakeword",
     }
-    assert set(payload["families"]) == {"stt", "tts", "llm", "wake"}
+    assert payload["services"]["redis"] == {"reachable": True, "reason": "reachable", "endpoint": "127.0.0.1:6379"}
+    assert payload["services"]["searxng"]["reachable"] is False
+    assert payload["resident_audio"]["stream_present"] is True
+    assert payload["resident_audio"]["degraded_reasons"] == ["resident audio stream is stopped"]
+
+    state.readiness["stt"] = ("cpu", False, "speech model missing")
+    payload = client.get("/readiness").json()
+    assert payload["status"] == "degraded"
+    assert payload["families"]["stt"]["reason"] == "speech model missing"
 
 
-def test_personality_list_returns_available_profiles() -> None:
-    response = _client().get("/personality/list")
-    payload = response.json()
-
-    assert response.status_code == 200
-    assert payload["active_profile_id"] == "default"
-    assert {profile["profile_id"] for profile in payload["profiles"]} >= {"default", "concise", "warm"}
-    default = next(profile for profile in payload["profiles"] if profile["profile_id"] == "default")
-    assert default["description"] == "Balanced general assistant."
-    assert default["locale"] == "en"
-    assert default["max_words_default"] == 120
-    assert "tone" not in default
-    assert payload["profile_errors"] == []
-
-
-def test_personality_list_reports_skipped_profile_errors(monkeypatch) -> None:
-    from backend.app.api.routes import personality as personality_route
-
-    monkeypatch.setattr(
-        personality_route,
-        "list_personality_profiles_with_errors",
-        lambda: PersonalityProfileList(
-            profiles=[],
-            profile_errors=[PersonalityProfileError(profile_path="broken.yaml", reason="invalid personality tone")],
+@pytest.mark.parametrize(
+    ("llm", "at_startup", "shown"),
+    [
+        pytest.param(
+            _LLM("llama.cpp", accelerator="gpu.cuda", serve_profile_id="cuda", model="qwen", reason="reachable"),
+            SelectionTrace("llama.cpp", "available", accelerator="cpu", serve_profile_id="cpu"),
+            {"ready": True, "device": "gpu.cuda", "serve_profile_id": "cuda", "model": "qwen", "reason": "reachable"},
+            id="the server moved to the GPU",
         ),
+        pytest.param(
+            _LLM("llama.cpp", available=False, reason="sidecar is not running"),
+            SelectionTrace("llama.cpp", "available", degraded_reason="reachable"),
+            {"ready": False, "reason": "sidecar is not running", "degraded_reason": "sidecar is not running"},
+            id="the server died",
+        ),
+        pytest.param(
+            _LLM("ollama"),
+            SelectionTrace("ollama", "ollama available", degraded_reason="no local model"),
+            {"ready": True, "reason": "ollama available", "degraded_reason": "no local model"},
+            id="Ollama stands in for the local model",
+        ),
+        pytest.param(
+            _LLM("openai_compatible", available=False, reason="provider request failed"),
+            SelectionTrace("openai_compatible", "selected", accelerator="external", base_url="http://127.0.0.1:8080/v1"),
+            {"ready": False, "reason": "provider request failed", "device": "external",
+             "base_url": "http://127.0.0.1:8080/v1", "degraded_reason": "provider request failed"},
+            id="an outside server stopped answering",
+        ),
+    ],
+)
+def test_readiness_shows_the_language_model_as_it_is_now(
+    client: TestClient, state: ApiState, llm: _LLM, at_startup: SelectionTrace, shown: dict[str, object]
+) -> None:
+    state.llm, state.llm_trace = llm, at_startup
+
+    payload = client.get("/readiness").json()
+
+    family = payload["families"]["llm"]
+    assert {key: family[key] for key in shown} == shown
+    assert payload["active_llm_runtime"] == family["runtime"] == llm.name
+    assert payload["status"] == ("ready" if llm.available else "degraded")
+
+
+def test_readiness_names_the_chosen_provider_and_cloud_escalation(client: TestClient, state: ApiState) -> None:
+    state.llm = _LLM(
+        selection=SimpleNamespace(
+            primary_profile_id="mine", cloud_escalation_enabled=True, cloud_profile_id="cloud"
+        ),
+        profiles={"mine": SimpleNamespace(kind="ollama")},
     )
 
-    response = _client().get("/personality/list")
-    payload = response.json()
+    payload = client.get("/readiness").json()
 
-    assert response.status_code == 200
-    assert payload["profiles"] == []
-    assert payload["profile_errors"] == [{"profile_path": "broken.yaml", "reason": "invalid personality tone"}]
+    assert (payload["active_llm_profile_id"], payload["active_llm_provider"]) == ("mine", "ollama")
+    assert (payload["cloud_escalation_enabled"], payload["cloud_escalation_profile_id"]) == (True, "cloud")
 
 
-def test_personality_select_switches_active_profile_without_session_reset() -> None:
-    client = _client()
-    before = client.get("/session/status").json()
+def test_personalities_are_listed_and_a_broken_one_is_explained(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "personality"
+    folder.mkdir()
+    shipped = (loader.CONFIG_DIR / "personality" / "default.yaml").read_text(encoding="utf-8")
+    (folder / "default.yaml").write_text(shipped, encoding="utf-8")
+    (folder / "broken.yaml").write_text("profile_id: broken\n", encoding="utf-8")
+    monkeypatch.setattr(loader, "CONFIG_DIR", tmp_path)
 
-    response = client.post("/personality/select", json={"profile_id": "warm"})
-    after = client.get("/session/status").json()
-    readiness = client.get("/readiness").json()
+    payload = client.get("/personality/list").json()
 
-    assert response.status_code == 200
-    assert response.json()["active"]["profile_id"] == "warm"
-    assert after["session_id"] == before["session_id"]
-    assert after["turn_count"] == before["turn_count"]
-    assert readiness["active_personality_profile_id"] == "warm"
-    assert client.app.state.jarvis_state.session_service.engine().personality.profile_id == "warm"  # type: ignore[attr-defined]
-
-
-def test_personality_select_rejects_unknown_profile() -> None:
-    response = _client().post("/personality/select", json={"profile_id": "missing"})
-
-    assert response.status_code == 404
+    assert payload["active_profile_id"] == "default"
+    assert [(item["profile_id"], item["enabled"]) for item in payload["profiles"]] == [("default", True)]
+    assert payload["profiles"][0]["description"]
+    [error] = payload["profile_errors"]
+    assert error["profile_path"] == "broken.yaml" and error["reason"]
 
 
-def test_session_create_returns_session_id() -> None:
-    response = _client().post("/session/create", json={})
-    assert response.status_code == 200
-    assert response.json()["session_id"]
-    assert response.json()["state"] == "IDLE"
+def test_choosing_a_personality_keeps_the_conversation(client: TestClient, state: ApiState) -> None:
+    session_id = client.post("/task/text", json={"text": "good morning"}).json()["session_id"]
+
+    chosen = client.post("/personality/select", json={"profile_id": "warm"})
+
+    assert chosen.json()["active"]["profile_id"] == "warm"
+    assert client.get("/readiness").json()["active_personality_profile_id"] == "warm"
+    turn = client.post("/task/text", json={"text": "and now?"}).json()
+    assert (turn["session_id"], turn["active_personality_profile_id"]) == (session_id, "warm")
+    # A session started afterwards keeps the choice.
+    client.post("/session/create", json={})
+    assert state.session_service.engine().personality.profile_id == "warm"
+    assert client.post("/personality/select", json={"profile_id": "missing"}).status_code == 404
 
 
-def test_session_turns_lists_every_interface_turn_after_a_cursor() -> None:
-    from backend.app.artifacts.turn_artifact import TurnArtifact
+def test_a_text_conversation_from_start_to_close(client: TestClient) -> None:
+    created = client.post("/session/create", json={}).json()
+    session_id = created["session_id"]
+    assert (created["state"], created["turn_count"]) == ("IDLE", 0)
 
-    client = _client()
-    turns = client.app.state.jarvis_state.session_service._session_manager.turn_artifacts  # type: ignore[attr-defined]
-    turns.extend([
-        TurnArtifact(turn_id="t1", session_id="session-test", input_modality="text", final_state="IDLE",
-                     origin="desktop", transcript="hi", response_text="Hello.",
-                     phase_timestamps={"IDLE": "2026-09-29T10:00:01+00:00", "REASONING": "2026-09-29T10:00:02+00:00"}),
-        TurnArtifact(turn_id="t2", session_id="session-test", input_modality="text", final_state="IDLE",
+    first = client.post("/task/text", json={"text": "hello", "session_id": session_id, "origin": "desktop"}).json()
+    assert (first["session_id"], first["transcript"], first["response_text"]) == (session_id, "hello", "a short answer")
+    assert (first["final_state"], first["origin"]) == ("IDLE", "desktop")
+    second = client.post("/task/text", json={"text": "again"}).json()
+
+    status = client.get("/session/status").json()
+    assert (status["session_id"], status["active"], status["turn_count"]) == (session_id, True, 2)
+    assert status["latest_turn"]["turn_id"] == second["turn_id"]
+    assert status["latest_turn"]["runtime_context"]["llm"]
+    assert Path(status["latest_turn"]["artifact_path"]).name == f"{second['turn_id']}.json"
+    history = client.get("/session/turns").json()
+    assert [(turn["turn_id"], turn["origin"]) for turn in history["turns"]] == [
+        (first["turn_id"], "desktop"), (second["turn_id"], "api"),
+    ]
+
+    assert client.post("/task/text", json={"text": "hello", "session_id": "other"}).status_code == 400
+    assert client.post("/task/text", json={"text": "   "}).status_code == 400
+    assert client.post("/session/close", json={"session_id": "other"}).status_code == 404
+    closed = client.post("/session/close", json={"session_id": session_id}).json()
+    assert closed["closed"] is True and Path(closed["artifact_path"]).exists()
+    assert client.get("/session/status").json()["active"] is False
+
+
+def test_turn_history_after_a_cursor_shows_who_answered_and_what_awaits_approval(
+    client: TestClient, state: ApiState
+) -> None:
+    session_id = state.session_manager.session_id
+    state.session_manager.turn_artifacts.extend([
+        TurnArtifact(turn_id="t1", session_id=session_id, input_modality="text", final_state="IDLE"),
+        TurnArtifact(turn_id="t2", session_id=session_id, input_modality="text", final_state="IDLE",
                      origin="acp", transcript="tidy", response_text="Done.",
+                     phase_timestamps={"IDLE": "2026-09-29T10:00:01+00:00", "REASONING": "2026-09-29T10:00:02+00:00"},
                      agent={"profile_id": "notes", "display_name": "Notes"},
                      action_proposals=[{"proposal_id": "p1", "capability_id": "agent-invoke-notes"},
                                        {"proposal_id": "p2", "capability_id": "extension-write"}],
@@ -808,862 +442,232 @@ def test_session_turns_lists_every_interface_turn_after_a_cursor() -> None:
                      action_execution_results=[{"proposal_id": "p1", "status": "success"}]),
     ])
 
-    everything = client.get("/session/turns").json()
-    later = client.get("/session/turns", params={"after": "t1"}).json()
+    [turn] = client.get("/session/turns", params={"after": "t1"}).json()["turns"]
 
-    assert [turn["turn_id"] for turn in everything["turns"]] == ["t1", "t2"]
-    assert everything["turns"][0]["started_at"] == "2026-09-29T10:00:01+00:00"
-    assert [turn["turn_id"] for turn in later["turns"]] == ["t2"], "a cursor returns only newer turns"
-    turn = later["turns"][0]
-    assert (turn["origin"], turn["agent"]["display_name"]) == ("acp", "Notes")
+    assert (turn["turn_id"], turn["origin"], turn["agent"]["display_name"]) == ("t2", "acp", "Notes")
+    assert turn["started_at"] == "2026-09-29T10:00:01+00:00"
     assert turn["actions"] == [
         {"proposal_id": "p1", "capability_id": "agent-invoke-notes", "status": "success"},
         {"proposal_id": "p2", "capability_id": "extension-write", "status": "awaiting_approval"},
     ]
 
 
-def test_session_status_returns_active_session() -> None:
-    client = _client()
-    session_id = client.app.state.jarvis_state.session_service.status().session_id  # type: ignore[attr-defined]
-    response = client.get("/session/status")
-    assert response.status_code == 200
-    assert response.json() == {
-        "session_id": session_id,
-        "active": True,
-        "state": "IDLE",
-        "turn_count": 0,
-        "last_transcript": None,
-        "last_response": None,
-        "failure_reason": None,
-        "invocation_source": None,
-        "tts_output_device": None,
-        "latest_turn": None,
-        "voice_capture_diagnostics": None,
-        "failure_phase": None,
-        "active_search": None,
-        "active_agent": None,
-        "pending_approval": None,
-    }
-
-
 @pytest.mark.search
-def test_search_cancel_api_scopes_turn_and_publishes_progress():
-    from backend.app.services.search_service import SearchService
-
-    client = _client()
-    service = client.app.state.jarvis_state.session_service  # type: ignore[attr-defined]
+def test_a_search_is_cancelled_only_by_its_own_turn(client: TestClient, state: ApiState) -> None:
     search = SearchService([])
-    service.engine().search_service = search
-    session_id = service.status().session_id
+    state.engine.search_service = search
+    session_id = state.session_manager.session_id
+
+    def cancel(session: str, turn: str) -> bool:
+        return client.post("/session/search/cancel", json={"session_id": session, "turn_id": turn}).json()["cancelled"]
+
     with search.operation(session_id, "active-turn") as operation:
-        status = client.get("/session/status").json()
-        assert status["active_search"]["stage"] == "planning"
-        assert client.post("/session/search/cancel", json={"session_id": session_id, "turn_id": "stale"}).json() == {"cancelled": False}
-        assert client.post("/session/search/cancel", json={"session_id": "stale-session", "turn_id": "active-turn"}).json() == {"cancelled": False}
-        for _ in range(2):
-            assert client.post("/session/search/cancel", json={"session_id": session_id, "turn_id": "active-turn"}).json() == {"cancelled": True}
+        assert client.get("/session/status").json()["active_search"]["stage"] == "planning"
+        assert cancel(session_id, "stale") is False
+        assert cancel("stale-session", "active-turn") is False
+        assert not operation.cancel.is_set()
+        assert cancel(session_id, "active-turn") is True
         assert operation.cancel.is_set()
         assert client.get("/session/status").json()["active_search"]["cancel_requested"]
 
 
-def test_session_status_returns_latest_turn_summary() -> None:
-    client = _client()
-    state = client.app.state.jarvis_state  # type: ignore[attr-defined]
-    session_id = state.session_service.status().session_id
-    assert session_id is not None
-    state.session_service.session_manager.turn_artifacts.append(
-        TurnArtifact(
-            turn_id="turn-debug",
-            session_id=session_id,
-            input_modality="text",
-            final_state="IDLE",
-            runtime_context={"llm": "fake-llm"},
-        )
-    )
-
-    payload = client.get("/session/status").json()
-
-    assert payload["latest_turn"] == {
-        "turn_id": "turn-debug",
-        "session_id": session_id,
-        "input_modality": "text",
-        "final_state": "IDLE",
-        "failure_reason": None,
-        "degraded_reason": None,
-        "tts_output_device": None,
-        "raw_audio_path": None,
-        "artifact_path": str(Path("data") / "turns" / session_id / "turn-debug.json"),
-        "runtime_context": {"llm": "fake-llm"},
-        "phase_durations_ms": {},
-        "failure_phase": None,
-        "search": None,
-    }
-
-
-def test_session_ptt_queues_resident_voice_invocation() -> None:
-    client = _client()
-
-    response = client.post("/session/ptt")
-
-    assert response.status_code == 200
-    assert response.json()["state"] == "LISTENING"
-    assert response.json()["invocation_source"] == "ptt"
-    assert response.json()["last_transcript"] is None
-    assert response.json()["last_response"] is None
-    deadline = time.monotonic() + 1.0
-    payload = {}
-    while time.monotonic() < deadline:
-        payload = client.get("/session/status").json()
-        if payload["last_transcript"] == "hello voice":
-            break
-        time.sleep(0.01)
-    assert payload["state"] == "IDLE"
-    assert payload["last_transcript"] == "hello voice"
-    assert payload["last_response"] == "voice response"
-    assert payload["failure_reason"] is None
-    assert payload["invocation_source"] == "ptt"
-
-
-def test_session_ptt_works_when_wake_is_unavailable() -> None:
-    client = _client()
-    client.app.state.jarvis_state.readiness["wake"] = ("cpu", False, "wake unavailable")  # type: ignore[attr-defined]
-
-    response = client.post("/session/ptt")
-
-    assert response.status_code == 200
-    deadline = time.monotonic() + 1.0
-    payload = {}
-    while time.monotonic() < deadline:
-        payload = client.get("/session/status").json()
-        if payload["last_transcript"] == "hello voice":
-            break
-        time.sleep(0.01)
-    assert payload["state"] == "IDLE"
-    assert payload["last_transcript"] == "hello voice"
-    assert payload["last_response"] == "voice response"
-    assert payload["failure_reason"] is None
-    assert payload["invocation_source"] == "ptt"
-
-
-def test_session_ptt_works_while_wake_monitoring_is_enabled(wake_stream: ResidentAudioStream) -> None:
-    client = TestClient(create_app(_state(wake_stream)))
-    wake_started = client.post("/status/wake/start")
-    assert wake_started.status_code == 200
-    assert wake_started.json()["active"] is True
-
-    response = client.post("/session/ptt")
-
-    assert response.status_code == 200
-    deadline = time.monotonic() + 1.0
-    payload = {}
-    while time.monotonic() < deadline:
-        payload = client.get("/session/status").json()
-        if payload["last_transcript"] == "hello voice":
-            break
-        time.sleep(0.01)
-    assert payload["state"] == "IDLE"
-    assert payload["last_transcript"] == "hello voice"
-    assert payload["last_response"] == "voice response"
-    assert payload["failure_reason"] is None
-    assert payload["invocation_source"] == "ptt"
-
-    wake_status = client.get("/status/wake").json()
-    assert wake_status["available"] is True
-    assert wake_status["active"] is True
-
-
-def test_session_close_returns_closed() -> None:
-    client = _client()
-    session_id = client.app.state.jarvis_state.session_manager.session_id  # type: ignore[attr-defined]
-    response = client.post("/session/close", json={"session_id": session_id})
-    assert response.status_code == 200
-    assert response.json()["closed"] is True
-
-
-def test_session_close_rejects_unknown_session_id() -> None:
-    response = _client().post("/session/close", json={"session_id": "missing"})
-    assert response.status_code == 404
-
-
-def test_text_turn_returns_turn_result() -> None:
-    response = _client().post("/task/text", json={"text": "hello", "origin": "desktop"})
-    payload = response.json()
-    assert response.status_code == 200
-    assert payload["turn_id"] == "turn-text"
-    assert payload["response_text"] == "text response"
-    assert payload["active_personality_profile_id"] == "default"
-    assert payload["profile_epoch"] == 0
-    assert payload["origin"] == "desktop", "the submitting interface must be recorded with the turn"
-
-
-def test_text_turn_accepts_active_session_id() -> None:
-    client = _client()
-    session_id = client.app.state.jarvis_state.session_service.status().session_id  # type: ignore[attr-defined]
-    response = client.post("/task/text", json={"text": "hello", "session_id": session_id})
-    assert response.status_code == 200
-    assert response.json()["session_id"] == "session-test"
-
-
-def test_text_turn_rejects_mismatched_session_id() -> None:
-    response = _client().post("/task/text", json={"text": "hello", "session_id": "missing"})
-    assert response.status_code == 400
-    assert response.json()["detail"] == "session_id is not active"
-
-
-def test_text_turn_rejects_empty_text() -> None:
-    response = _client().post("/task/text", json={"text": "   "})
-    assert response.status_code == 400
-
-
-def test_diagnostics_profile_returns_profile_payload() -> None:
-    response = _client().get("/diagnostics/profile")
-    payload = response.json()
-    assert response.status_code == 200
-    assert payload["profile"]["arch"] == "amd64"
-    assert payload["flags"]["supports_local_stt"] is True
-
-
-def test_diagnostics_preflight_returns_tokens_and_errors() -> None:
-    response = _client().get("/diagnostics/preflight")
-    payload = response.json()
-    assert response.status_code == 200
-    assert payload["tokens"] == ["import:onnxruntime"]
-    assert payload["probe_errors"] == {}
-
-
-def test_diagnostics_audio_ingress_returns_backend_capture_diagnostics(monkeypatch) -> None:
-    from backend.app.services.voice_service import AudioIngressDiagnostics
-
-    monkeypatch.setattr(
-        "backend.app.api.routes.diagnostics.diagnose_audio_ingress",
-        lambda duration_s: AudioIngressDiagnostics(
-            usable=True,
-            sample_rate=16000,
-            sample_count=1600,
-            dtype="float32",
-            duration=duration_s,
-            input_device="3: USB mic",
-            rms=0.12,
-            peak=0.4,
-            reason="capture succeeded with non-silent audio",
-            resident_speech_rms_threshold=0.02,
-            resident_vad_speech=True,
-        ),
-    )
-
-    response = _client().post("/diagnostics/audio-ingress?duration_s=0.5")
-
-    assert response.status_code == 200
-    assert response.json() == {
-        "usable": True,
-        "sample_rate": 16000,
-        "sample_count": 1600,
-        "dtype": "float32",
-        "duration": 0.5,
-        "input_device": "3: USB mic",
-        "rms": 0.12,
-        "peak": 0.4,
-        "reason": "capture succeeded with non-silent audio",
-        "resident_speech_rms_threshold": 0.02,
-        "resident_vad_speech": True,
-    }
-
-
-def test_agent_routes_present_in_openapi() -> None:
-    paths = _client().app.openapi()["paths"]  # type: ignore[attr-defined]
-
-    assert any(path.startswith("/agents") for path in paths)
-
-
-def test_action_routes_are_wired_into_the_real_app() -> None:
-    # Full behavioral coverage (approval flow, privileged-capability refusal, etc.)
-    # lives in test_action_routes.py; this only proves the router is mounted here.
-    paths = _client().app.openapi()["paths"]  # type: ignore[attr-defined]
-
-    assert "/actions/capabilities" in paths
-    assert "/actions/propose" in paths
-
-
-def test_wake_status_uses_readiness_without_starting_monitor() -> None:
-    response = _client().get("/status/wake")
-    assert response.status_code == 200
-    assert response.json() == {
-        "provider": "onnx-wakeword",
-        "available": True,
-        "reason": "wake ready",
-        "active": False,
-        "enabled": False,
-        "monitoring": False,
-        "last_detected": None,
-        "detection_count": 0,
-        "last_error": None,
-        "last_score": None,
-        "threshold": None,
-    }
-
-
-def test_desktop_status_snapshot_builds_each_underlying_status_once(
-    monkeypatch, wake_stream: ResidentAudioStream
+def test_push_to_talk_works_while_the_wake_word_is_listening(
+    client: TestClient, mic: ResidentAudioStream
 ) -> None:
-    state = _state(wake_stream)
-    state.resident_voice.set_mode("ptt-only")  # type: ignore[union-attr]
-    assert state.wake_monitor.start().active is True
-    calls = {"session": 0, "configure_wake": 0, "read_wake": 0, "tts": 0}
-    original_session_status = state.session_service.status
-    original_configure_wake = state.session_service.configure_wake_status
-    original_wake_status = state.session_service.wake_status
+    mic.start()
+    assert client.post("/status/wake/start").json()["active"] is True
 
-    def session_status():
-        calls["session"] += 1
-        return original_session_status()
+    pressed = client.post("/session/ptt").json()
+    assert (pressed["state"], pressed["invocation_source"]) == ("LISTENING", "ptt")
 
-    def configure_wake_status(*, provider: str, available: bool, reason: str):
-        calls["configure_wake"] += 1
-        return original_configure_wake(provider=provider, available=available, reason=reason)
-
-    def wake_status():
-        calls["read_wake"] += 1
-        return original_wake_status()
-
-    def tts_voice_config(*, active_voice: str | None = None):
-        calls["tts"] += 1
-        return {
-            "model": "test-tts",
-            "voice": active_voice or "test-voice",
-            "supported_voices": ["test-voice"],
-            "restart_required": False,
-        }
-
-    monkeypatch.setattr(state.session_service, "status", session_status)
-    monkeypatch.setattr(state.session_service, "configure_wake_status", configure_wake_status)
-    monkeypatch.setattr(state.session_service, "wake_status", wake_status)
-    monkeypatch.setattr(status_route, "tts_voice_config", tts_voice_config)
-
-    response = TestClient(create_app(state)).get("/status/desktop")
-    payload = response.json()
-
-    assert response.status_code == 200
-    assert payload["session"]["session_id"] == "session-test"
-    assert payload["resident_voice"]["mode"] == "ptt-only"
-    assert payload["wake"]["available"] is True
-    assert payload["wake"]["active"] is True
-    assert payload["resident_voice"]["wake_active"] == payload["wake"]["active"]
-    assert calls == {"session": 1, "configure_wake": 1, "read_wake": 0, "tts": 1}
+    deadline = time.monotonic() + 5.0
+    status = client.get("/session/status").json()
+    while (status["last_response"], status["state"]) != ("a short answer", "IDLE") and time.monotonic() < deadline:
+        time.sleep(0.01)
+        status = client.get("/session/status").json()
+    assert (status["last_transcript"], status["last_response"]) == ("hello voice", "a short answer")
+    assert status["failure_reason"] is None
+    while not (wake := client.get("/status/wake").json())["active"] and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert wake["active"] is True
 
 
-def test_wake_monitor_start_stop_and_toggle_endpoints(wake_stream: ResidentAudioStream) -> None:
-    client = TestClient(create_app(_state(wake_stream)))
-
-    started = client.post("/status/wake/start")
-    assert started.status_code == 200
-    assert started.json()["active"] is True
-    assert started.json()["enabled"] is True
-    assert started.json()["monitoring"] is True
-
-    stopped = client.post("/status/wake/stop")
-    assert stopped.status_code == 200
-    assert stopped.json()["active"] is False
-    assert stopped.json()["enabled"] is False
-    assert stopped.json()["monitoring"] is False
-
-    toggled_on = client.post("/status/wake/toggle")
-    assert toggled_on.status_code == 200
-    assert toggled_on.json()["active"] is True
-
-    toggled_off = client.post("/status/wake/toggle")
-    assert toggled_off.status_code == 200
-    assert toggled_off.json()["active"] is False
-
-
-def test_wake_status_shows_the_latest_detection() -> None:
-    client = _client()
-
-    client.app.state.jarvis_state.session_service.configure_wake_status(  # type: ignore[attr-defined]
-        provider="onnx-wakeword",
-        available=True,
-        reason="wake ready",
+def test_the_wake_word_can_be_switched_and_the_desktop_snapshot_agrees(
+    client: TestClient, mic: ResidentAudioStream
+) -> None:
+    mic.start()
+    wake = client.get("/status/wake").json()
+    assert (wake["provider"], wake["available"], wake["reason"], wake["active"]) == (
+        "onnx-wakeword", True, "wake ready", False,
     )
-    client.app.state.jarvis_state.session_service.record_wake_detection(last_score=0.7, threshold=0.5)  # type: ignore[attr-defined]
-    response = client.get("/status/wake")
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["provider"] == "onnx-wakeword"
-    assert payload["available"] is True
-    assert payload["last_detected"] is not None
-    assert payload["detection_count"] == 1
-    assert payload["last_score"] == 0.7
-
-
-def test_resident_voice_status_reports_configured_stream_and_vad() -> None:
-    state = _state()
-
-    state.resident_audio_stream = ResidentAudioStream()
-    state.utterance_segmenter = default_utterance_segmenter()
-    response = TestClient(create_app(state)).get("/status/resident-voice")
-    payload = response.json()
-
-    assert response.status_code == 200
-    assert payload["mode"] == "ptt-only"
-    assert payload["available"] is False
-    assert payload["degraded_reasons"] == ["resident audio stream is stopped"]
-    assert payload["stream"] == {
-        "present": True,
-        "running": False,
-        "subscribers": 0,
-        "buffer_chunks": 0,
-        "dropped_chunks": 0,
-        "last_error": None,
-    }
-    assert payload["stream_present"] is True
-    assert payload["stream_running"] is False
-    assert payload["vad_configured"] is True
-    assert payload["ptt_supported"] is True
-    assert payload["wake_supported"] is True
-    assert payload["barge_in_supported"] is False
-    assert payload["barge_in_wired"] is False
-    assert payload["tts_voice"] == "bf_isabella"
-    assert "bf_isabella" in payload["tts_supported_voices"]
-    assert payload["tts_voice_restart_required"] is False
-
-
-def test_resident_voice_tts_voice_endpoint_applies_runtime_voice_without_rewriting_yaml() -> None:
-    config_path = Path("config/models/tts.yaml")
-    before = config_path.read_text(encoding="utf-8")
-    client = _client()
-
-    accepted = client.put("/status/resident-voice/tts-voice", json={"voice": "af_bella"})
-    rejected = client.put("/status/resident-voice/tts-voice", json={"voice": "not_a_voice"})
-
-    assert accepted.status_code == 200
-    assert accepted.json()["tts_voice"] == "af_bella"
-    assert "af_bella" in accepted.json()["tts_supported_voices"]
-    assert accepted.json()["tts_voice_restart_required"] is False
-    assert client.app.state.jarvis_state.tts.voice == "af_bella"  # type: ignore[attr-defined]
-    assert rejected.status_code == 400
-    assert "unsupported tts voice" in rejected.json()["detail"]
-    assert config_path.read_text(encoding="utf-8") == before
-
-
-def test_resident_voice_stream_start_stop_endpoints_report_lifecycle_truth() -> None:
-    state = _state()
-
-    state.resident_audio_stream = ResidentAudioStream(chunk_source_factory=_wake_source)
-    state.utterance_segmenter = default_utterance_segmenter()
-    engine = state.engine
-    session_engine = state.session_service.engine()
-    session_manager = state.session_manager
-    stt = state.stt
-    tts = state.tts
-    llm = state.llm
-    personality = state.personality
-    cache_manager = state.cache_manager
-    semantic_memory = state.semantic_memory
-    barge_in_detector = state.engine.barge_in_detector
-    client = TestClient(create_app(state))
-
-    started = client.post("/status/resident-voice/start")
-    assert started.status_code == 200
-    started_payload = started.json()
-    assert started_payload["available"] is True
-    assert started_payload["stream_running"] is True
-    assert started_payload["degraded_reasons"] == []
-    assert started_payload["mode"] == "ptt-only"
-    assert started_payload["barge_in_supported"] is False
-    assert started_payload["barge_in_wired"] is True
-    assert started_payload["stream"]["running"] is True
-    assert state.engine is engine
-    assert state.session_service.engine() is session_engine is engine
-    assert state.session_manager is session_manager
-    assert state.stt is stt
-    assert state.tts is tts
-    assert state.llm is llm
-    assert state.personality is personality
-    assert state.cache_manager is cache_manager
-    assert state.semantic_memory is semantic_memory
-    assert state.engine.barge_in_detector is barge_in_detector
-    first_interruption_factory = (
-        client.app.state.jarvis_state.session_service.engine().interruption_audio_chunks  # type: ignore[attr-defined]
-    )
-    assert callable(first_interruption_factory)
-
-    stopped = client.post("/status/resident-voice/stop")
-    assert stopped.status_code == 200
-    stopped_payload = stopped.json()
-    assert stopped_payload["available"] is False
-    assert stopped_payload["stream_running"] is False
-    assert stopped_payload["degraded_reasons"] == ["resident audio stream is stopped"]
-    assert stopped_payload["barge_in_supported"] is False
-    assert stopped_payload["barge_in_wired"] is False
-    assert stopped_payload["stream"]["running"] is False
-    assert state.engine is engine
-    assert state.session_service.engine() is session_engine is engine
-    assert state.session_manager is session_manager
-    assert state.stt is stt
-    assert state.tts is tts
-    assert state.llm is llm
-    assert state.personality is personality
-    assert state.cache_manager is cache_manager
-    assert state.semantic_memory is semantic_memory
-    assert state.engine.barge_in_detector is barge_in_detector
-    assert client.app.state.jarvis_state.session_service.engine().interruption_audio_chunks is None  # type: ignore[attr-defined]
-
-    restarted = client.post("/status/resident-voice/start")
-    assert restarted.status_code == 200
-    assert restarted.json()["stream_running"] is True
-    second_interruption_factory = (
-        client.app.state.jarvis_state.session_service.engine().interruption_audio_chunks  # type: ignore[attr-defined]
-    )
-    assert callable(second_interruption_factory)
-    assert second_interruption_factory is not first_interruption_factory
-    interruption_chunks = second_interruption_factory()
-    assert interruption_chunks is not None
-    assert state.resident_audio_stream.status().subscribers == 1
-    interruption_chunks.close()
-    assert state.resident_audio_stream.status().subscribers == 0
-    assert state.engine is engine
-    assert state.session_service.engine() is session_engine is engine
-    assert state.session_manager is session_manager
-    assert state.stt is stt
-    assert state.tts is tts
-    assert state.llm is llm
-    assert state.personality is personality
-    assert state.cache_manager is cache_manager
-    assert state.semantic_memory is semantic_memory
-    assert state.engine.barge_in_detector is barge_in_detector
-
-    restopped = client.post("/status/resident-voice/stop")
-    assert restopped.status_code == 200
-    assert restopped.json()["stream_running"] is False
-
-
-def test_resident_voice_hands_free_and_continuous_report_barge_in_supported_when_wired() -> None:
-    state = _state()
-
-    state.resident_audio_stream = ResidentAudioStream(chunk_source_factory=_wake_source)
-    state.utterance_segmenter = default_utterance_segmenter()
-    client = TestClient(create_app(state))
-
-    started = client.post("/status/resident-voice/start")
-    assert started.status_code == 200
-    assert started.json()["barge_in_wired"] is True
-    assert started.json()["barge_in_supported"] is False
-
-    for mode in ("hands-free", "continuous"):
-        response = client.put("/status/resident-voice/mode", json={"mode": mode})
-        payload = response.json()
-
-        assert response.status_code == 200
-        assert payload["mode"] == mode
-        assert payload["barge_in_wired"] is True
-        assert payload["barge_in_supported"] is True
-
-    client.post("/status/resident-voice/stop")
-
-
-def test_resident_voice_stream_start_endpoint_rejects_missing_stream() -> None:
-    state = _state()
-    state.resident_audio_stream = None
-
-    response = TestClient(create_app(state)).post("/status/resident-voice/start")
-
-    assert response.status_code == 409
-    assert response.json()["detail"] == "resident audio stream is not configured"
-
-
-def test_resident_voice_mode_endpoint_sets_visible_mode_and_stops_wake_for_ptt_only(wake_stream: ResidentAudioStream) -> None:
-    client = TestClient(create_app(_state(wake_stream)))
-    wake_started = client.post("/status/wake/start")
-    assert wake_started.status_code == 200
-    assert wake_started.json()["active"] is True
-
-    response = client.put("/status/resident-voice/mode", json={"mode": "ptt-only"})
-    payload = response.json()
-
-    assert response.status_code == 200
-    assert payload["mode"] == "ptt-only"
-    assert payload["wake_active"] is False
-    assert payload["wake_monitoring"] is False
-    assert payload["barge_in_supported"] is False
-    assert client.get("/status/wake").json()["active"] is False
-
-
-def test_resident_voice_wake_mode_keeps_wake_plus_ptt_available() -> None:
-    client = _client()
-
-    response = client.put("/status/resident-voice/mode", json={"mode": "ptt+wake"})
-    payload = response.json()
-
-    assert response.status_code == 200
-    assert payload["mode"] == "ptt+wake"
-    assert payload["ptt_supported"] is True
-    assert payload["wake_supported"] is True
-    assert payload["barge_in_supported"] is False
-
-
-def test_resident_voice_status_reports_ptt_only_wake_inconsistency_without_mutation(wake_stream: ResidentAudioStream) -> None:
-    client = TestClient(create_app(_state(wake_stream)))
-    state = client.app.state.jarvis_state  # type: ignore[attr-defined]
-    state.resident_voice.set_mode("ptt-only")
-    wake_started = client.post("/status/wake/start")
-    assert wake_started.status_code == 200
-    assert wake_started.json()["active"] is True
-
-    response = client.get("/status/resident-voice")
-    payload = response.json()
-
-    assert response.status_code == 200
-    assert payload["mode"] == "ptt-only"
-    assert payload["wake_active"] is True
-    assert payload["wake_monitoring"] is True
-    assert client.get("/status/wake").json()["active"] is True
-    assert client.get("/status/desktop").json()["wake"]["active"] is True
-
-    mode_response = client.put("/status/resident-voice/mode", json={"mode": "ptt-only"})
-    assert mode_response.status_code == 200
-    assert mode_response.json()["wake_active"] is False
-    assert client.get("/status/wake").json()["active"] is False
-
-
-def test_resident_voice_mode_endpoint_rejects_unknown_mode() -> None:
-    response = _client().put("/status/resident-voice/mode", json={"mode": "ambient"})
-
-    assert response.status_code == 400
-    assert "unsupported resident voice mode" in response.json()["detail"]
-
-
-def test_resident_voice_hands_free_mode_is_visible_without_unimplemented_degradation() -> None:
-    client = _client()
-
-    response = client.put("/status/resident-voice/mode", json={"mode": "hands-free"})
-    payload = response.json()
-
-    assert response.status_code == 200
-    assert payload["mode"] == "hands-free"
-    assert "resident mode hands-free follow-up behavior is not implemented" not in payload["degraded_reasons"]
-    assert payload["follow_up_listening"] is False
-    assert payload["follow_up_source"] is None
-    assert payload["continuous_active"] is False
-
-
-def test_resident_voice_continuous_mode_reports_active_state() -> None:
-    client = _client()
-
-    response = client.put("/status/resident-voice/mode", json={"mode": "continuous"})
-    payload = response.json()
-
-    assert response.status_code == 200
-    assert payload["mode"] == "continuous"
-    assert payload["continuous_active"] is True
-    assert payload["follow_up_listening"] is False
-    assert payload["follow_up_source"] is None
-    assert "resident mode continuous follow-up behavior is not implemented" not in payload["degraded_reasons"]
-
-
-def test_resident_voice_status_reports_degraded_missing_stream_and_vad() -> None:
-    state = _state()
-    state.resident_audio_stream = None
-    state.utterance_segmenter = None
-
-    response = TestClient(create_app(state)).get("/status/resident-voice")
-    payload = response.json()
-
-    assert response.status_code == 200
-    assert payload["available"] is False
-    assert "resident audio stream is not configured" in payload["degraded_reasons"]
-    assert "utterance segmenter is not configured" in payload["degraded_reasons"]
-    assert payload["stream"]["present"] is False
-    assert payload["stream"]["running"] is False
-    assert payload["stream_present"] is False
-    assert payload["vad_configured"] is False
-
-
-def test_readiness_embeds_resident_voice_diagnostics() -> None:
-    state = _state()
-
-    state.resident_audio_stream = ResidentAudioStream()
-    state.utterance_segmenter = default_utterance_segmenter()
-    response = TestClient(create_app(state)).get("/readiness")
-    payload = response.json()
-
-    assert response.status_code == 200
-    assert payload["resident_audio"]["available"] is False
-    assert payload["resident_audio"]["stream_present"] is True
-    assert payload["resident_audio"]["vad_configured"] is True
-    assert payload["resident_audio"]["barge_in_supported"] is False
-
-
-def test_wake_status_reflects_error_state() -> None:
-    client = _client()
-
-    client.app.state.jarvis_state.session_service.configure_wake_status(  # type: ignore[attr-defined]
-        provider="onnx-wakeword",
-        available=True,
-        reason="wake ready",
-    )
-    client.app.state.jarvis_state.session_service.record_wake_error(  # type: ignore[attr-defined]
-        RuntimeError("wake failed"), last_score=0.25, threshold=0.5
-    )
-    response = client.get("/status/wake")
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["available"] is False
-    assert payload["reason"] == "wake detection error; PTT-only fallback is active"
-    assert payload["active"] is False
-    assert payload["enabled"] is False
-    assert payload["last_detected"] is None
-    assert payload["detection_count"] == 0
-    assert payload["last_error"] == "wake failed"
-    assert payload["last_score"] == 0.25
-    assert payload["threshold"] == 0.5
-
-
-def test_operator_config_returns_allowlisted_fields_and_masks_secret(tmp_path: Path, monkeypatch) -> None:
-    env_file = tmp_path / ".env"
-    env_file.write_text(
-        "USE_OLLAMA=true\n"
-        "OLLAMA_BASE_URL=http://localhost:11434\n"
-        "TAVILY_API_KEY=secret-token\n"
-        "UNRELATED=value\n",
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(config_route, "ENV_FILE", env_file)
-
-    response = _client().get("/config/operator")
-    payload = response.json()
-
-    assert response.status_code == 200
-    fields = {field["key"]: field for field in payload["fields"]}
-    assert set(fields) == {spec.key for spec in config_route.OPERATOR_FIELD_SPECS}
-    assert fields["USE_SEARXNG"]["section"] == "Optional Services"
-    assert fields["SEARXNG_PORT"]["section"] == "Optional Services"
-    assert fields["SEARXNG_PORT"]["advanced"] is False
-    assert fields["SEARXNG_BASE_URL"]["section"] == "Optional Services"
-    assert fields["SEARXNG_BASE_URL"]["advanced"] is True
-    assert fields["TAVILY_API_KEY"]["secret"] is True
-    assert fields["TAVILY_API_KEY"]["section"] == "Optional Services"
-    assert fields["TAVILY_API_KEY"]["advanced"] is True
-    assert fields["TAVILY_API_KEY"]["has_value"] is True
-    assert fields["TAVILY_API_KEY"]["value"] == "***"
-    assert fields["REDIS_HOST"]["section"] == "Optional Services"
-    assert fields["REDIS_HOST"]["advanced"] is False
-    assert fields["REDIS_PORT"]["section"] == "Optional Services"
-    assert fields["REDIS_PORT"]["advanced"] is False
-    assert {
-        "APP_NAME",
-        "CONFIG_PATH",
-        "DATA_PATH",
-        "MODEL_PATH",
-        "STT_MODELS",
-        "TTS_MODELS",
-        "WAKE_MODEL",
-    }.isdisjoint(fields)
-    assert "secret-token" not in str(payload)
-    assert "UNRELATED" not in fields
-    assert {
-        "USE_LOCAL_MODEL",
-        "LLM_MODEL_ID",
-        "USE_OLLAMA",
-        "OLLAMA_MODEL",
-        "OLLAMA_BASE_URL",
-        "OLLAMA_KEEP_ALIVE",
-        "LLM_SERVE_PORT",
-    }.isdisjoint(fields)
-
-
-def test_operator_config_missing_env_returns_409_without_creating_file(tmp_path: Path, monkeypatch) -> None:
+
+    for action, listening in (("start", True), ("stop", False), ("toggle", True), ("toggle", False)):
+        wake = client.post(f"/status/wake/{action}").json()
+        assert (wake["active"], wake["enabled"], wake["monitoring"]) == (listening,) * 3
+        snapshot = client.get("/status/desktop").json()
+        assert snapshot["wake"]["active"] is snapshot["resident_voice"]["wake_active"] is listening
+        assert snapshot["session"] == client.get("/session/status").json()
+
+
+def test_wake_status_shows_the_latest_detection_and_error(client: TestClient, state: ApiState) -> None:
+    client.get("/status/wake")
+    state.session_service.record_wake_detection(last_score=0.7, threshold=0.5)
+    wake = client.get("/status/wake").json()
+    assert (wake["detection_count"], wake["last_score"], wake["threshold"]) == (1, 0.7, 0.5)
+    assert wake["last_detected"]
+
+    state.session_service.record_wake_error(RuntimeError("wake failed"), last_score=0.25, threshold=0.5)
+    wake = client.get("/status/wake").json()
+    assert (wake["available"], wake["enabled"], wake["last_error"]) == (False, False, "wake failed")
+    assert wake["reason"] == "wake detection error; PTT-only fallback is active"
+
+
+def test_starting_and_stopping_the_microphone_turns_interruption_on_and_off(
+    client: TestClient, state: ApiState, mic: ResidentAudioStream
+) -> None:
+    assert client.get("/status/resident-voice").json()["degraded_reasons"] == ["resident audio stream is stopped"]
+
+    for _ in range(2):
+        started = client.post("/status/resident-voice/start").json()
+        assert (started["available"], started["stream_running"], started["degraded_reasons"]) == (True, True, [])
+        assert (started["barge_in_wired"], started["barge_in_supported"]) == (True, False)
+        chunks = state.engine.interruption_audio_chunks()  # type: ignore[operator, misc]
+        assert mic.status().subscribers == 1, "interruption listens to the running microphone"
+        chunks.close()
+
+        stopped = client.post("/status/resident-voice/stop").json()
+        assert (stopped["available"], stopped["stream"]["running"], stopped["barge_in_wired"]) == (False, False, False)
+        assert state.engine.interruption_audio_chunks is None
+
+
+def test_a_voice_mode_decides_interruption_and_whether_the_wake_word_stays_on(
+    client: TestClient, mic: ResidentAudioStream
+) -> None:
+    client.post("/status/resident-voice/start")
+    client.post("/status/wake/start")
+
+    def choose(mode: str) -> tuple[object, ...]:
+        shown = client.put("/status/resident-voice/mode", json={"mode": mode}).json()
+        return tuple(shown[key] for key in ("mode", "barge_in_supported", "continuous_active", "wake_active"))
+
+    assert choose("ptt+wake") == ("ptt+wake", False, False, True)
+    assert choose("hands-free") == ("hands-free", True, False, True)
+    assert choose("continuous") == ("continuous", True, True, True)
+    assert choose("ptt-only") == ("ptt-only", False, False, False)
+    refused = client.put("/status/resident-voice/mode", json={"mode": "ambient"})
+    assert refused.status_code == 400
+    assert "unsupported resident voice mode" in refused.json()["detail"]
+
+
+def test_voice_without_a_microphone_says_so(client: TestClient, state: ApiState) -> None:
+    state.resident_audio_stream = state.utterance_segmenter = None
+
+    status = client.get("/status/resident-voice").json()
+
+    assert (status["available"], status["stream_present"], status["vad_configured"]) == (False, False, False)
+    assert status["degraded_reasons"] == [
+        "resident audio stream is not configured", "utterance segmenter is not configured",
+    ]
+    for action in ("start", "stop"):
+        assert client.post(f"/status/resident-voice/{action}").status_code == 409
+
+
+def test_choosing_a_voice_changes_the_next_reply(client: TestClient, state: ApiState) -> None:
+    before = client.get("/status/resident-voice").json()
+    assert before["tts_voice"] in before["tts_supported_voices"]
+
+    chosen = client.put("/status/resident-voice/tts-voice", json={"voice": "af_bella"}).json()
+
+    assert (chosen["tts_voice"], chosen["tts_voice_restart_required"]) == ("af_bella", False)
+    assert state.engine.tts.voice == "af_bella"  # type: ignore[attr-defined]
+    refused = client.put("/status/resident-voice/tts-voice", json={"voice": "not_a_voice"})
+    assert refused.status_code == 400
+    assert "unsupported tts voice" in refused.json()["detail"]
+
+
+def test_operator_settings_are_shown_without_secrets_or_unknown_keys(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     env_file = tmp_path / ".env"
     monkeypatch.setattr(config_route, "ENV_FILE", env_file)
-
-    response = _client().get("/config/operator")
-
-    assert response.status_code == 409
-    assert response.json()["detail"] == {"error": "env_file_missing"}
+    missing = client.get("/config/operator")
+    assert (missing.status_code, missing.json()["detail"]) == (409, {"error": "env_file_missing"})
     assert not env_file.exists()
 
+    env_file.write_text("TAVILY_API_KEY=secret-token\nREDIS_HOST=box\nUNRELATED=value\n", encoding="utf-8")
+    response = client.get("/config/operator")
 
-def test_operator_config_write_rejects_non_allowlisted_keys_and_preserves_unknown_lines(tmp_path: Path, monkeypatch) -> None:
+    fields = {field["key"]: field for field in response.json()["fields"]}
+    assert set(fields) == {spec.key for spec in config_route.OPERATOR_FIELD_SPECS}
+    assert fields["REDIS_HOST"]["value"] == "box"
+    secret = fields["TAVILY_API_KEY"]
+    assert (secret["secret"], secret["has_value"], secret["value"]) == (True, True, "***")
+    assert "secret-token" not in response.text
+
+
+def test_saving_settings_changes_only_allowed_lines_of_the_env_file(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     env_file = tmp_path / ".env"
-    env_file.write_text(
-        "# leading comment\n"
-        "USE_OLLAMA=true\n"
-        "UNRELATED=value\n"
-        "TAVILY_API_KEY=old-secret\n"
-        "REDIS_PORT=6379\n",
-        encoding="utf-8",
-    )
+    env_file.write_text("# mine\nUNRELATED=value\nTAVILY_API_KEY=old\nREDIS_PORT=6379\n", encoding="utf-8")
     monkeypatch.setattr(config_route, "ENV_FILE", env_file)
 
-    response = _client().post(
-        "/config/operator",
-        json={"fields": {"USE_DDGS": "false", "TAVILY_API_KEY": "new-secret", "CONFIG_PATH": "x"}},
-    )
+    def save(**fields: str) -> dict:
+        return client.post("/config/operator", json={"fields": fields}).json()
 
-    assert response.status_code == 200
-    assert response.json() == {
+    assert save(TAVILY_API_KEY="***", REDIS_PORT="6380") == {"written": ["REDIS_PORT"], "rejected": []}
+    assert save(TAVILY_API_KEY="new", USE_DDGS="false", CONFIG_PATH="x", REDIS_HOST="box\r\nINJECTED=1") == {
         "written": ["TAVILY_API_KEY", "USE_DDGS"],
-        "rejected": [{"key": "CONFIG_PATH", "reason": "not_allowlisted"}],
-    }
-    assert env_file.read_text(encoding="utf-8") == (
-        "# leading comment\n"
-        "USE_OLLAMA=true\n"
-        "UNRELATED=value\n"
-        "TAVILY_API_KEY=new-secret\n"
-        "REDIS_PORT=6379\n"
-        "USE_DDGS=false\n"
-    )
-
-
-def test_operator_config_write_appends_missing_allowlisted_key_without_creating_missing_env(tmp_path: Path, monkeypatch) -> None:
-    env_file = tmp_path / ".env"
-    env_file.write_text("USE_OLLAMA=true\n", encoding="utf-8")
-    monkeypatch.setattr(config_route, "ENV_FILE", env_file)
-
-    response = _client().post("/config/operator", json={"fields": {"REDIS_HOST": "127.0.0.1"}})
-
-    assert response.status_code == 200
-    assert response.json() == {"written": ["REDIS_HOST"], "rejected": []}
-    assert env_file.read_text(encoding="utf-8") == "USE_OLLAMA=true\nREDIS_HOST=127.0.0.1\n"
-
-
-def test_operator_config_write_rejects_values_containing_line_breaks(tmp_path: Path, monkeypatch) -> None:
-    env_file = tmp_path / ".env"
-    original = "USE_OLLAMA=true\nREDIS_HOST=localhost\n"
-    env_file.write_text(original, encoding="utf-8")
-    monkeypatch.setattr(config_route, "ENV_FILE", env_file)
-
-    response = _client().post(
-        "/config/operator",
-        json={
-            "fields": {
-                "USE_DDGS": "false\nINJECTED_KEY=oops",
-                "REDIS_HOST": "victim\r\nINJECTED=1",
-                "REDIS_PORT": "6380",
-            }
-        },
-    )
-
-    assert response.status_code == 200
-    assert response.json() == {
-        "written": ["REDIS_PORT"],
         "rejected": [
-            {"key": "USE_DDGS", "reason": "value_contains_line_break"},
+            {"key": "CONFIG_PATH", "reason": "not_allowlisted"},
             {"key": "REDIS_HOST", "reason": "value_contains_line_break"},
         ],
     }
-    assert env_file.read_text(encoding="utf-8") == original + "REDIS_PORT=6380\n"
-    assert "INJECTED" not in env_file.read_text(encoding="utf-8")
-
-
-def test_operator_config_write_treats_masked_secret_as_unchanged(tmp_path: Path, monkeypatch) -> None:
-    env_file = tmp_path / ".env"
-    env_file.write_text("USE_OLLAMA=true\nTAVILY_API_KEY=real-secret\n", encoding="utf-8")
-    monkeypatch.setattr(config_route, "ENV_FILE", env_file)
-
-    response = _client().post(
-        "/config/operator",
-        json={"fields": {"USE_DDGS": "false", "TAVILY_API_KEY": "***"}},
+    assert env_file.read_text(encoding="utf-8") == (
+        "# mine\nUNRELATED=value\nTAVILY_API_KEY=new\nREDIS_PORT=6380\nUSE_DDGS=false\n"
     )
 
-    assert response.status_code == 200
-    assert response.json() == {"written": ["USE_DDGS"], "rejected": []}
-    assert env_file.read_text(encoding="utf-8") == "USE_OLLAMA=true\nTAVILY_API_KEY=real-secret\nUSE_DDGS=false\n"
+
+@pytest.mark.parametrize(
+    ("service", "path", "operation"),
+    [
+        ("capability_service", "/actions/capabilities", "action"),
+        ("extension_service", "/extensions", "extension"),
+        ("memory_service", "/memory/policy", "memory"),
+    ],
+)
+def test_a_failing_service_is_reported_without_private_details(
+    state: ApiState, service: str, path: str, operation: str
+) -> None:
+    class Broken:
+        def fail(self) -> object:
+            raise RuntimeError("C:/private/state.sqlite exploded")
+
+        catalog = read_policy = fail
+
+    client = TestClient(create_app(state), raise_server_exceptions=False)
+
+    setattr(state, service, Broken())
+    failed = client.get(path)
+    assert (failed.status_code, failed.json()["detail"]) == (
+        500, {"error": "internal_error", "message": f"{operation} operation failed"},
+    )
+    setattr(state, service, None)
+    missing = client.get(path)
+    assert (missing.status_code, missing.json()["detail"]["error"]) == (503, "unavailable")
+
+
+def test_closing_the_app_leaves_the_model_running_while_memory_work_uses_it(state: ApiState) -> None:
+    sidecar = _Sidecar()
+    state.local_llm_sidecar = sidecar  # type: ignore[assignment]
+    state.llm_coordinator = LLMExecutionCoordinator()
+    assert state.llm_coordinator.try_acquire_background(session_inactive=True, policy_enabled=True, llm_ready=True)
+
+    with TestClient(create_app(state)):
+        pass
+    assert sidecar.stopped == 0
+
+    state.llm_coordinator.release_background()
+    with TestClient(create_app(state)):
+        pass
+    assert sidecar.stopped == 1

@@ -1,132 +1,89 @@
 from __future__ import annotations
 
-from pathlib import Path
+import socket
+import threading
+import time
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-import httpx
+import pytest
 import yaml
-from backend.app.api.service_status import _probe_searxng
+from backend.app.api.service_status import _probe_redis, _probe_searxng
+from backend.app.core.paths import REPO_ROOT
 from backend.app.core.settings import Settings
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
+
+@pytest.fixture
+def search_server() -> Iterator[ThreadingHTTPServer]:
+    """A local server that answers /healthz, and /search as the test sets it."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            status, body = (200, "OK") if self.path == "/healthz" else self.server.search  # type: ignore[attr-defined]
+            if status is None:
+                time.sleep(0.7)
+                return
+            self.send_response(status)
+            self.end_headers()
+            self.wfile.write(body.encode())
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server
+    server.shutdown()
+    server.server_close()
 
 
-class _Response:
-    def __init__(self, status_code: int = 200, payload: object | None = None) -> None:
-        self.status_code = status_code
-        self._payload = payload if payload is not None else {"results": []}
-
-    def json(self) -> object:
-        return self._payload
+def _settings(port: int) -> Settings:
+    return Settings(use_searxng=True, searxng_base_url=f"http://127.0.0.1:{port}/")
 
 
-class _InvalidJsonResponse(_Response):
-    def json(self) -> object:
-        raise ValueError("not json")
+@pytest.mark.parametrize(
+    ("answer", "usable", "reason"),
+    [
+        ((200, '{"results": []}'), True, "container reachable; json usable"),
+        ((400, '{"error": "No query"}'), True, "container reachable; json usable"),
+        ((403, '{"error": "forbidden"}'), False, "container reachable; json unavailable: HTTP 403"),
+        ((200, "<html>"), False, "container reachable; json unavailable: invalid JSON"),
+        ((None, ""), False, "container reachable; json probe timeout: ReadTimeout"),
+    ],
+    ids=["results", "asks for a query", "JSON not allowed", "a web page", "too slow"],
+)
+def test_searxng_status_says_whether_search_will_work(
+    search_server: ThreadingHTTPServer, answer: tuple[int | None, str], usable: bool, reason: str
+) -> None:
+    search_server.search = answer  # type: ignore[attr-defined]
+
+    status = _probe_searxng(_settings(search_server.server_port))
+
+    assert (status.reachable, status.reason) == (usable, reason)
 
 
-def _searxng_settings() -> Settings:
-    settings = Settings()
-    settings.use_searxng = True
-    settings.searxng_base_url = "http://searxng.test:8080"
-    return settings
+def test_services_that_are_off_or_unused_are_reported_not_raised() -> None:
+    with socket.socket() as unused:
+        unused.bind(("127.0.0.1", 0))
+        port = unused.getsockname()[1]
+    settings = _settings(port)
+
+    off = _probe_searxng(settings)
+
+    assert off.reachable is False and off.reason.startswith("unreachable: ")
+    settings.redis_host, settings.redis_port = "127.0.0.1", port
+    redis = _probe_redis(settings)
+    assert (redis.reachable, redis.endpoint) == (False, f"127.0.0.1:{port}")
+    assert redis.reason.startswith("unreachable: ")
+    settings.use_searxng = False
+    assert _probe_searxng(settings).reason == "not configured"
 
 
-def test_repo_searxng_settings_enable_default_settings_and_json_format() -> None:
-    config_path = REPO_ROOT / "config" / "search" / "searxng" / "settings.yml"
-    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+def test_the_shipped_searxng_container_answers_in_json() -> None:
+    settings = yaml.safe_load((REPO_ROOT / "config/search/searxng/settings.yml").read_text(encoding="utf-8"))
+    container = yaml.safe_load((REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]["searxng"]
 
-    assert config["use_default_settings"] is True
-    assert "json" in set(config["search"]["formats"])
-
-
-def test_compose_points_searxng_to_repo_mounted_settings() -> None:
-    compose_path = REPO_ROOT / "docker-compose.yml"
-    compose = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
-    service = compose["services"]["searxng"]
-
-    assert "SEARXNG_SETTINGS_PATH=/etc/searxng/settings.yml" in service["environment"]
-    assert "./config/search/searxng:/etc/searxng:rw" in service["volumes"]
-
-
-def test_searxng_probe_reports_json_usable(monkeypatch) -> None:
-    def _get(url: str, **kwargs: object) -> _Response:
-        if url.endswith("/healthz"):
-            return _Response()
-        assert kwargs["params"] == {"q": "", "format": "json"}
-        return _Response(status_code=400, payload={"error": "No query"})
-
-    monkeypatch.setattr("backend.app.api.service_status.httpx.get", _get)
-
-    status = _probe_searxng(_searxng_settings())
-
-    assert status.reachable is True
-    assert status.reason == "container reachable; json usable"
-
-
-def test_searxng_probe_accepts_empty_query_error_as_json_usable(monkeypatch) -> None:
-    def _get(url: str, **kwargs: object) -> _Response:
-        if url.endswith("/healthz"):
-            return _Response()
-        assert kwargs["params"] == {"q": "", "format": "json"}
-        return _Response(payload={"results": []})
-
-    monkeypatch.setattr("backend.app.api.service_status.httpx.get", _get)
-
-    status = _probe_searxng(_searxng_settings())
-
-    assert status.reachable is True
-    assert status.reason == "container reachable; json usable"
-
-
-def test_searxng_probe_reports_container_unreachable(monkeypatch) -> None:
-    def _get(url: str, **kwargs: object) -> _Response:
-        raise httpx.ConnectError("down")
-
-    monkeypatch.setattr("backend.app.api.service_status.httpx.get", _get)
-
-    status = _probe_searxng(_searxng_settings())
-
-    assert status.reachable is False
-    assert status.reason == "unreachable: ConnectError"
-
-
-def test_searxng_probe_reports_json_unavailable(monkeypatch) -> None:
-    def _get(url: str, **kwargs: object) -> _Response:
-        if url.endswith("/healthz"):
-            return _Response()
-        return _Response(status_code=403)
-
-    monkeypatch.setattr("backend.app.api.service_status.httpx.get", _get)
-
-    status = _probe_searxng(_searxng_settings())
-
-    assert status.reachable is False
-    assert status.reason == "container reachable; json unavailable: HTTP 403"
-
-
-def test_searxng_probe_reports_json_probe_timeout(monkeypatch) -> None:
-    def _get(url: str, **kwargs: object) -> _Response:
-        if url.endswith("/healthz"):
-            return _Response()
-        raise httpx.ReadTimeout("search timed out")
-
-    monkeypatch.setattr("backend.app.api.service_status.httpx.get", _get)
-
-    status = _probe_searxng(_searxng_settings())
-
-    assert status.reachable is False
-    assert status.reason == "container reachable; json probe timeout: ReadTimeout"
-
-
-def test_searxng_probe_reports_invalid_json(monkeypatch) -> None:
-    def _get(url: str, **kwargs: object) -> _Response:
-        if url.endswith("/healthz"):
-            return _Response()
-        return _InvalidJsonResponse()
-
-    monkeypatch.setattr("backend.app.api.service_status.httpx.get", _get)
-
-    status = _probe_searxng(_searxng_settings())
-
-    assert status.reachable is False
-    assert status.reason == "container reachable; json unavailable: invalid JSON"
+    assert settings["use_default_settings"] is True
+    assert "json" in settings["search"]["formats"]
+    assert "SEARXNG_SETTINGS_PATH=/etc/searxng/settings.yml" in container["environment"]
+    assert "./config/search/searxng:/etc/searxng:rw" in container["volumes"]

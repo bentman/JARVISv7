@@ -4,13 +4,31 @@ import logging
 import time
 
 import redis
+from redis.backoff import NoBackoff
+from redis.retry import Retry
 
-from backend.app.core.settings import load_settings
+from backend.app.core.settings import Settings, load_settings
 
 _LOGGER = logging.getLogger(__name__)
 _CLIENT: redis.Redis | None = None
 _NEXT_RETRY_AT: float | None = None
 _RETRY_COOLDOWN_SECONDS = 30.0
+CONNECT_TIMEOUT_SECONDS = 0.5
+
+
+def new_client(settings: Settings, *, socket_timeout: float) -> redis.Redis:
+    # The library retries with growing pauses by default, which holds a reply for about 25 seconds
+    # when Redis is off.
+    return redis.Redis(
+        host=settings.redis_host,
+        port=settings.redis_port,
+        db=settings.redis_db,
+        max_connections=settings.redis_max_connections,
+        socket_timeout=socket_timeout,
+        socket_connect_timeout=CONNECT_TIMEOUT_SECONDS,
+        retry=Retry(NoBackoff(), 0),
+        decode_responses=True,
+    )
 
 
 def get_client() -> redis.Redis | None:
@@ -22,14 +40,7 @@ def get_client() -> redis.Redis | None:
         return None
     settings = load_settings()
     try:
-        client = redis.Redis(
-            host=settings.redis_host,
-            port=settings.redis_port,
-            db=settings.redis_db,
-            max_connections=settings.redis_max_connections,
-            socket_timeout=settings.redis_socket_timeout,
-            decode_responses=True,
-        )
+        client = new_client(settings, socket_timeout=settings.redis_socket_timeout)
         client.ping()
         _CLIENT = client
         _NEXT_RETRY_AT = None

@@ -10,6 +10,7 @@ from backend.app.core.capabilities import HardwareProfile
 from backend.app.hardware.preflight import PreflightResult
 from backend.app.runtimes.stt.barge_in import BargeInDetector
 from backend.app.runtimes.stt.onnx_whisper_runtime import (
+    SHARED_WHISPER_FILES,
     STT_SILENCE_PEAK_THRESHOLD,
     STT_SILENCE_RMS_THRESHOLD,
     OnnxWhisperRuntime,
@@ -84,7 +85,9 @@ def test_speech_that_cannot_run_says_why() -> None:
 
 def test_npu_model_files_are_found_by_name_or_by_configured_path(tmp_path: Path) -> None:
     runtime = QnnWhisperRuntime(model_path=tmp_path)
-    for name in ("artifact/encoder.onnx", "artifact/decoder.onnx"):
+    # Its tokenizer and audio settings come with the CPU model, which setup downloads on every host.
+    runtime._shared_path = tmp_path / "shared"
+    for name in ("artifact/encoder.onnx", "artifact/decoder.onnx", *(f"shared/{name}" for name in SHARED_WHISPER_FILES)):
         assert not runtime.is_available()
         (tmp_path / name).parent.mkdir(exist_ok=True)
         (tmp_path / name).write_text("x", encoding="utf-8")
@@ -142,7 +145,7 @@ def _npu_runtime(decoder: _NpuSession, text: str) -> QnnWhisperRuntime:
 def test_npu_speech_is_decoded_one_token_at_a_time_until_the_end_token() -> None:
     decoder = _NpuSession(replies=(42, 50257))
 
-    assert _npu_runtime(decoder, " Hello ").transcribe(_SPEECH, 16000) == "hello"
+    assert _npu_runtime(decoder, " Hello Siobhan. ").transcribe(_SPEECH, 16000) == "Hello Siobhan."
     assert decoder.fed == [
         (50258, 0, [-100.0, -100.0, -100.0, 0.0]),
         (42, 1, [-100.0, -100.0, 0.0, 0.0]),

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from backend.app.cache.keys import NS_RETRIEVAL
@@ -37,27 +38,32 @@ def _seed_episodic_entry(base_dir: Path, session_id: str, turn_id: str, transcri
 def test_retrieval_cache_hit_returns_same_results_as_miss(tmp_path: Path) -> None:
     episodic = EpisodicMemory(base_dir=tmp_path / "episodic", sessions_base_dir=tmp_path / "sessions")
     manager = RetrievalManager()
-    cache = CacheManager()
+    answers: list[str | None] = []
+
+    class RecordedCache(CacheManager):
+        def get(self, key: str) -> str | None:
+            assert key.startswith(f"{NS_RETRIEVAL}:")
+            answers.append(super().get(key))
+            return answers[-1]
+
+    cache = RecordedCache()
     if not cache.is_available():
         pytest.skip("Redis unavailable")
+    # A new query each run, so an earlier run's answer is never found.
+    query = f"cache proof {uuid4().hex}"
 
     _seed_episodic_entry(
         base_dir=tmp_path / "episodic",
         session_id="live-cache-session",
         turn_id="live-cache-turn",
-        transcript="cache proof transcript",
+        transcript=query,
         response_text="cache proof response",
     )
 
-    key = manager._cache_key("cache proof", 3)
-    cache.delete(key)
+    miss = manager.retrieve(query=query, n=3, cache_manager=cache, episodic=episodic)
+    hit = manager.retrieve(query=query, n=3, cache_manager=cache, episodic=episodic)
 
-    miss = manager.retrieve(query="cache proof", n=3, cache_manager=cache, episodic=episodic)
-    cached_value = cache.get(key)
-    hit = manager.retrieve(query="cache proof", n=3, cache_manager=cache, episodic=episodic)
-
-    assert key.startswith(f"{NS_RETRIEVAL}:keyword:")
-    assert cached_value is not None
+    assert answers[0] is None and answers[1] is not None
     assert len(miss) > 0
     assert len(hit) == len(miss)
     assert [(f.turn_id, f.session_id, f.content) for f in hit] == [(f.turn_id, f.session_id, f.content) for f in miss]

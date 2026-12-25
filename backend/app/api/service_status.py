@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import httpx
-import redis
+from backend.app.cache.redis_client import new_client
 from backend.app.core.settings import Settings, load_settings
 
 _READINESS_TIMEOUT_S = 0.5
@@ -19,15 +19,7 @@ class ServiceStatus:
 def _probe_redis(settings: Settings) -> ServiceStatus:
     endpoint = f"{settings.redis_host}:{settings.redis_port}"
     try:
-        client = redis.Redis(
-            host=settings.redis_host,
-            port=settings.redis_port,
-            db=settings.redis_db,
-            socket_timeout=min(settings.redis_socket_timeout, _READINESS_TIMEOUT_S),
-            socket_connect_timeout=_READINESS_TIMEOUT_S,
-            decode_responses=True,
-        )
-        client.ping()
+        new_client(settings, socket_timeout=min(settings.redis_socket_timeout, _READINESS_TIMEOUT_S)).ping()
         return ServiceStatus(reachable=True, reason="reachable", endpoint=endpoint)
     except Exception as exc:
         return ServiceStatus(reachable=False, reason=f"unreachable: {type(exc).__name__}", endpoint=endpoint)

@@ -11,6 +11,19 @@ from backend.app.runtimes.stt.base import STTBase
 ONNX_WHISPER_QNN_NOT_WIRED_REASON = (
     "QNN STT is not wired through OnnxWhisperRuntime; use QnnWhisperRuntime for verified QNN execution"
 )
+# Every Whisper size shares these files, so the NPU models use the ones downloaded with the CPU model.
+SHARED_WHISPER_MODEL = "whisper-small-onnx"
+SHARED_WHISPER_FILES = (
+    "config.json",
+    "preprocessor_config.json",
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "special_tokens_map.json",
+    "vocab.json",
+    "merges.txt",
+    "normalizer.json",
+    "added_tokens.json",
+)
 STT_SILENCE_RMS_THRESHOLD = 1e-5
 STT_SILENCE_PEAK_THRESHOLD = 1e-4
 
@@ -73,16 +86,8 @@ class OnnxWhisperRuntime(STTBase):
         required = (
             "encoder_model.onnx",
             "decoder_model_merged.onnx",
-            "config.json",
             "generation_config.json",
-            "preprocessor_config.json",
-            "tokenizer.json",
-            "tokenizer_config.json",
-            "special_tokens_map.json",
-            "vocab.json",
-            "merges.txt",
-            "normalizer.json",
-            "added_tokens.json",
+            *SHARED_WHISPER_FILES,
         )
         return all((self.model_path / filename).is_file() for filename in required)
 
@@ -118,6 +123,7 @@ class QnnWhisperRuntime(STTBase):
         super().__init__(device=device, model_path=model_path or get_model_path("stt", model_name))
         self.model_name = model_name
         self._model_config = {} if model_path is not None else get_model_entry("stt", model_name).config
+        self._shared_path = get_model_path("stt", SHARED_WHISPER_MODEL)
         self._encoder_session: Any | None = None
         self._decoder_session: Any | None = None
         self._feature_extractor: Any | None = None
@@ -128,9 +134,9 @@ class QnnWhisperRuntime(STTBase):
         if self._feature_extractor is None or self._tokenizer is None or self._whisper_config is None:
             from transformers import WhisperConfig, WhisperFeatureExtractor, WhisperTokenizer
 
-            self._feature_extractor = WhisperFeatureExtractor.from_pretrained("openai/whisper-base")
-            self._tokenizer = WhisperTokenizer.from_pretrained("openai/whisper-base")
-            self._whisper_config = WhisperConfig.from_pretrained("openai/whisper-base")
+            self._feature_extractor = WhisperFeatureExtractor.from_pretrained(self._shared_path)
+            self._tokenizer = WhisperTokenizer.from_pretrained(self._shared_path)
+            self._whisper_config = WhisperConfig.from_pretrained(self._shared_path)
             self._whisper_config.return_dict = False
             self._whisper_config.tie_word_embeddings = False
             self._whisper_config.mask_neg = -100.0
@@ -178,7 +184,7 @@ class QnnWhisperRuntime(STTBase):
             self._configured_model_file("decoder", "decoder.onnx")
         except FileNotFoundError:
             return False
-        return True
+        return all((self._shared_path / filename).is_file() for filename in SHARED_WHISPER_FILES)
 
     def warmup(self) -> None:
         """Pre-load model weights and warm up execution providers."""
@@ -369,7 +375,7 @@ class QnnWhisperRuntime(STTBase):
                 break
 
         transcript = tokenizer.decode(token_ids, skip_special_tokens=True)
-        result = transcript.strip().lower()
+        result = transcript.strip()
         if not result and audio_peak > 1e-4 and audio_rms > 1e-5:
             raise RuntimeError(
                 "QNN STT returned empty transcript for non-silent audio "

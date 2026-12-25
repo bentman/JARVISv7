@@ -27,18 +27,6 @@ def _get_server(request: Request) -> AcpServer | None:
     return getattr(request.app.state, _SERVER_KEY, None)
 
 
-def _get_or_create_server(request: Request, state: ApiState) -> AcpServer:
-    server = _get_server(request)
-    if server is not None:
-        return server
-    server = AcpServer(
-        config=AcpServerConfig(),
-        turn_engine_getter=lambda: getattr(request.app.state.jarvis_state, "engine", None),
-    )
-    setattr(request.app.state, _SERVER_KEY, server)
-    return server
-
-
 @router.get("/status", response_model=AcpServerStatusResponse)
 def acp_server_status(
     request: Request,
