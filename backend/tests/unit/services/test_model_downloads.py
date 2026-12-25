@@ -35,6 +35,7 @@ _FILES = {
 def cache(tmp_path: Path, monkeypatch) -> Path:
     monkeypatch.setenv("LLAMA_CACHE", str(tmp_path / "hub"))
     monkeypatch.setattr(library, "geniex_store", lambda: tmp_path / "geniex")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr(model_hub, "_remote_details", lambda *_args: None)
     monkeypatch.setattr(model_hub, "get_token", lambda: None)
     return tmp_path / "hub"
@@ -255,7 +256,12 @@ def test_declared_drafters_are_offered_downloaded_and_kept_while_in_use(
         models.save_settings(model_id, {"drafter": drafter_id})
 
     target = cache / "models--org--D" / "snapshots" / "abc" / "m-dflash-Q4_0.gguf"
-    _downloader(monkeypatch, f"import pathlib; p=pathlib.Path({str(target)!r}); p.parent.mkdir(parents=True); p.write_text('x')")
+    source = write_gguf(tmp_path / "source.gguf")
+    _downloader(
+        monkeypatch,
+        f"import pathlib,shutil; p=pathlib.Path({str(target)!r}); p.parent.mkdir(parents=True); "
+        f"shutil.copy({str(source)!r}, p)",
+    )
     downloads = ModelDownloads()
     monkeypatch.setattr(model_downloads, "_require_space", lambda *_args: None)
     with pytest.raises(ModelHubError, match="no drafter named"):
@@ -271,6 +277,17 @@ def test_declared_drafters_are_offered_downloaded_and_kept_while_in_use(
     models.save_settings(model_id, {"drafter": "none"})
     delete_local_model(models, drafter_id, _GPU, model_id)
     assert not target.exists()
+
+    # Magnitude's copy is used where it is, never downloaded again, and never deleted from here.
+    kept = write_gguf(tmp_path / ".magnitude/models/hub/models--org--D/snapshots/abc/m-dflash-Q4_0.gguf")
+    with pytest.raises(ModelHubError, match="already on this computer"):
+        downloads.start_drafter(hub, drafter_id)
+    models.save_settings(model_id, {"drafter": drafter_id})
+    assert models.drafter(model).path == kept  # type: ignore[union-attr]
+    models.save_settings(model_id, {"drafter": "none"})
+    with pytest.raises(ValueError, match="another app keeps"):
+        delete_local_model(models, drafter_id, _GPU, model_id)
+    assert kept.exists()
 
 
 def test_a_refused_token_is_not_stored(cache: Path, tmp_path: Path, monkeypatch) -> None:

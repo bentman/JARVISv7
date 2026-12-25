@@ -406,7 +406,6 @@ def test_endpoint_adoption_stop_leaves_the_external_server_alone(
 @pytest.mark.parametrize(
     ("fitted", "expected", "absent"),
     [
-        (40960, ["ctx-size = 32768", "gpu-layers = all"], []),
         (16384, ["ctx-size = 16384", "gpu-layers = all"], []),
         (None, [], ["ctx-size", "gpu-layers"]),
     ],
@@ -424,7 +423,7 @@ def test_installed_llama_serves_a_preset_fitted_to_the_gpu(
     monkeypatch.setattr(
         local_llm_sidecar,
         "fitted_context",
-        lambda _binary, _model, options: fit_options.append(options) or fitted,  # type: ignore[func-returns-value]
+        lambda _binary, _model, options, _longest: fit_options.append(options) or fitted,  # type: ignore[func-returns-value]
     )
     service = LocalLLMSidecarService(
         process_factory=lambda argv: calls.append(argv) or _FakeProcess(),  # type: ignore[func-returns-value]
@@ -469,7 +468,7 @@ def test_a_drafter_is_served_only_when_it_fits_on_the_gpu_with_its_model(
     monkeypatch.setattr(
         local_llm_sidecar,
         "fitted_context",
-        lambda _binary, _model, _options, extra_gpu_bytes=0: fitted if extra_gpu_bytes > 700 * 1024**2 else 32768,
+        lambda _binary, _model, _options, _longest, extra_gpu_bytes=0: fitted if extra_gpu_bytes > 700 * 1024**2 else 32768,
     )
     service = LocalLLMSidecarService(process_factory=lambda _argv: _FakeProcess())
 

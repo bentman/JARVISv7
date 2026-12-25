@@ -22,7 +22,6 @@ from backend.app.models.geniex_store import geniex_store, served_name
 from backend.app.models.library import (
     LocalModel,
     ModelSettingsError,
-    cached_file,
     hugging_face_cache,
     list_local_models,
     repository_folder,
@@ -181,6 +180,8 @@ def _delete_drafter(library: ModelLibrary, drafter: Drafter, in_use: set[str | N
         used = library.drafter(model) if model.model_id in in_use else None
         if used and used.drafter_id == drafter.drafter_id:
             raise ModelSettingsError(f"{model.title} uses this drafter; choose another one before deleting it")
+    if drafter.store != "huggingface":
+        raise ModelSettingsError("another app keeps this drafter; delete it there")
     assert drafter.path is not None
     try:
         _delete_cached(drafter.repository, (drafter.path,))
@@ -256,7 +257,7 @@ def _download_argv(name: str, version: HubVersion, geniex: Path | None, cache: P
 
 def _installed(name: str, version: HubVersion) -> bool:
     if version.quantization == "drafter":
-        return cached_file(name, version.files[0]) is not None
+        return installed_drafter(f"{name}/{version.files[0]}") is not None
     file = Path(version.files[0]).name
     return any(
         model.installed and model.repository.casefold() == name.casefold() and model.entry.source.get("file") == file

@@ -595,6 +595,8 @@ def test_wake_invocation_uses_provided_audio_without_new_capture(tmp_path: Path)
     assert np.array_equal(calls[0][0], wake_audio)
     assert calls[0][1] == 16000
     assert service.status().invocation_source == "wake"
+    # The turn's events are published just after its transcript.
+    _wait_for(lambda: bool(resident.last_realtime_events()))
     event_types = [event.event_type for event in resident.last_realtime_events()]
     assert RealtimeEventType.AUDIO_CAPTURE_STARTED not in event_types
     assert RealtimeEventType.AUDIO_CAPTURE_COMPLETED in event_types

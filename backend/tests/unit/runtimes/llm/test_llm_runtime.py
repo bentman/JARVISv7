@@ -201,6 +201,9 @@ def test_local_runtime_generate_posts_openai_chat_completion(monkeypatch):
             7.0,
         )
     ]
+    # A long prompt takes the server time to read before it can answer.
+    runtime.generate("word " * 20_000)
+    assert calls[-1][2] == 107.0
 
 
 def test_local_runtime_generate_skips_sidecar_probe_before_successful_post(monkeypatch):

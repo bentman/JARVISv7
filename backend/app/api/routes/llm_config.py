@@ -35,6 +35,7 @@ from backend.app.api.schemas.llm_config import (
     SecretRotationResponse,
 )
 from backend.app.core.paths import REPO_ROOT
+from backend.app.hardware.llama_runtime import context_sizes
 from backend.app.models.drafters import NO_DRAFTER
 from backend.app.models.library import (
     LocalModel,
@@ -149,6 +150,7 @@ def _local_model_response(
         size_label=details.size_label if details else None,
         license=details.license if details else None,
         context_length=details.context_length if details else None,
+        context_sizes=context_sizes(details.context_length) if details and details.context_length else [],
         expert_count=details.expert_count if details else None,
         base_models=list(details.base_models) if details else [],
         settings=settings.values,
@@ -195,6 +197,7 @@ def _drafter_response(choice: DrafterChoice, gpu_total_bytes: int) -> DrafterCho
         target=drafter.target if drafter else "",
         size_bytes=drafter.size_bytes if drafter else 0,
         installed=drafter.installed if drafter else True,
+        store=drafter.store if drafter else "",
         recommended=choice.recommended,
         active=choice.active,
         memory=MemoryEstimateResponse(**asdict(memory), gpu_total_bytes=gpu_total_bytes) if memory else None,

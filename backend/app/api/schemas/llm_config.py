@@ -21,6 +21,7 @@ class LocalModelResponse(BaseModel):
     size_label: str | None
     license: str | None
     context_length: int | None
+    context_sizes: list[int]
     expert_count: int | None
     base_models: list[str]
     settings: dict[str, Any]
@@ -56,6 +57,7 @@ class DrafterChoiceResponse(BaseModel):
     target: str
     size_bytes: int
     installed: bool
+    store: str
     recommended: bool
     active: bool
     memory: MemoryEstimateResponse | None

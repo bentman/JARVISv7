@@ -536,7 +536,7 @@ test("Your models must save a changed setting, bring back the model's value, and
   const model = {
     model_id: "org/Small-GGUF:Q4_K_M", title: "Small", repository: "org/Small-GGUF", quantization: "Q4_K_M",
     shown_path: "C:\\hub\\Small-Q4_K_M.gguf", path: "C:\\hub\\Small-Q4_K_M.gguf",
-    size_bytes: 5e9, store: "huggingface", shipped: false, installed: true, fit: "gpu", base_models: [],
+    size_bytes: 5e9, store: "huggingface", shipped: false, installed: true, fit: "gpu", base_models: [], context_sizes: [4096, 8192],
     settings: { temperature: 0.7, top_k: 20 }, setting_sources: { temperature: "file", top_k: "template" }, overrides: {},
   };
   const other = { ...model, model_id: "org/Big-GGUF:Q8_0", title: "Big" };
@@ -618,6 +618,7 @@ test("a drafter must show its memory, download, and be used once the operator pi
       choices: [
         { ...drafter("none"), repository: "", method: "", source: "", size_bytes: 0, installed: true, active: !installed || chosen === "none", memory: memory(7.8) },
         drafter("a/D/d-dflash2.gguf", { recommended: true, installed, active: installed && chosen !== "none", memory: memory(9.4) }),
+        drafter("c/M/m-dflash2.gguf", { source: "declared", installed: true, store: "magnitude", memory: memory(9.4) }),
         drafter("b/Big/big-dflash2.gguf", { source: "declared", memory: memory(10.5, false) }),
       ],
     }),
@@ -634,7 +635,9 @@ test("a drafter must show its memory, download, and be used once the operator pi
   try {
     app.$("#advanced-controls-trigger").click();
     await app.until(() => app.$(".model-drafters li"), "the drafter choices");
-    assert.match(app.$(".model-drafters").textContent, /9\.4 GB GPU, 0\.5 GB RAM/);
+    assert.match(app.$(".model-drafters").textContent, /9\.4 of 12\.0 GB GPU0\.5 GB RAM/);
+    assert.match(app.$(".model-drafters").textContent, /Already on this computer, in Magnitude/);
+    assert.equal(app.$('[data-focus-key="model:drafter-delete:c/M/m-dflash2.gguf"]'), null, "another app's file is not JARVIS's to delete");
     assert.match(app.$(".model-drafters").textContent, /Too big for the GPU, so it is not used/);
     assert.match(app.$(".model-library").textContent, /About 7\.8 of 12\.0 GB GPU memory/);
     app.$('[data-focus-key="model:drafter-download:a/D/d-dflash2.gguf"]').click();
@@ -642,6 +645,7 @@ test("a drafter must show its memory, download, and be used once the operator pi
     await app.until(() => app.$(".advanced-restart") && !app.$(".advanced-restart").hidden, "the restart notice");
     app.$('[data-focus-key="model:drafter-use:none"]').click();
     await app.until(() => app.$(".model-library").textContent.includes("About 7.8 of 12.0 GB GPU memory"), "the estimate without a drafter");
+    await app.until(() => app.document.activeElement?.dataset.focusKey === "model:drafter-use:none", "focus on the new choice");
     assert.deepEqual(app.calls.find((call) => call.command === "save_local_model_settings").args.settings, { top_k: 5, drafter: "none" });
   } finally {
     app.close();

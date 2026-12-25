@@ -30,6 +30,8 @@ _GRAMMAR_REPETITION_LIMIT = 2000
 _GENIEX_READ_TIMEOUT_SECONDS = 90.0
 # A slower server than this is treated as stuck.
 _SLOWEST_TOKENS_PER_SECOND = 10.0
+# The server reads the whole prompt before it answers.
+_SLOWEST_PROMPT_CHARACTERS_PER_SECOND = 1000
 _REPETITION_BOUNDS = frozenset({"minLength", "maxLength", "minItems", "maxItems"})
 SidecarRecovery = Callable[[], LocalLLMSidecarStatus]
 
@@ -232,7 +234,7 @@ class LlamaCppLLM(LLMBase):
         response = post_func(
             f"{self.api_base_url}/chat/completions",
             json=payload,
-            timeout=self.timeout,
+            timeout=self.timeout + len(json.dumps(payload)) // _SLOWEST_PROMPT_CHARACTERS_PER_SECOND,
         )
         response.raise_for_status()
         return response.json()

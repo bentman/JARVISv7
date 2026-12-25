@@ -473,7 +473,9 @@ def _fit_installed_launch(resolution: LLMServeProfileResolution) -> LLMServeProf
     if resolution.accelerator == "cpu" or "ctx_size" not in launch or "gpu_layers" in fixed:
         return resolution
     probe_launch = {key: value for key, value in launch.items() if key not in {"ctx_size", "gpu_layers"}}
-    fitted = fitted_context(resolution.binary_path, resolution.local_model_path, fit_flags(launch))
+    fitted = fitted_context(
+        resolution.binary_path, resolution.local_model_path, fit_flags(launch), int(launch["ctx_size"])
+    )
     if "ctx_size" in fixed:
         if fitted is None or fitted < int(launch["ctx_size"]):
             # Without a layer count llama.cpp moves layers to system memory until the context fits.
@@ -481,7 +483,7 @@ def _fit_installed_launch(resolution: LLMServeProfileResolution) -> LLMServeProf
         return replace(resolution, launch=launch)
     if fitted is None:
         return replace(resolution, launch=probe_launch)
-    launch["ctx_size"] = min(int(launch["ctx_size"]), fitted)
+    launch["ctx_size"] = fitted
     return replace(resolution, launch=launch)
 
 
@@ -498,13 +500,14 @@ def _fitted_with_drafter(
         resolution.binary_path,
         resolution.local_model_path,
         fit_flags(resolution.launch),
+        context,
         extra_gpu_bytes=drafter_bytes,
     )
-    if fitted is None or fitted < min(context, DRAFTER_MIN_CONTEXT):
+    if fitted is None or fitted < min(context or fitted, DRAFTER_MIN_CONTEXT):
         return None
     if resolution.fixed_launch & {"ctx_size", "gpu_layers"}:
         return resolution if fitted >= context else None
-    return replace(resolution, launch={**resolution.launch, "ctx_size": min(context, fitted)})
+    return replace(resolution, launch={**resolution.launch, "ctx_size": fitted})
 
 
 def fit_flags(launch: dict[str, Any]) -> list[str]:

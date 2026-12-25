@@ -356,6 +356,7 @@ def test_operator_chooses_a_local_model_and_its_settings(tmp_path, monkeypatch):
     assert body["loaded_context"] == 8192
     shown = body["models"][0]
     assert shown["fit"] == "memory"
+    assert shown["context_sizes"] == [4096, 6144, 8192]
     assert Path(shown["path"]) == MODELS_DIR / "llm" / "Cached.gguf"
     assert Path(shown["shown_path"]) == Path("models/llm/Cached.gguf")
     assert body["models"][1]["path"] is None

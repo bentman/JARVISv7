@@ -96,20 +96,11 @@ def cached_weights(entry: ModelEntry) -> Path | None:
 
 
 def cached_file(repository: str, file: str) -> Path | None:
-    for snapshot in _snapshots(repository_folder(repository)):
+    for snapshot in snapshot_folders(repository_folder(repository)):
         path = snapshot / file
         if path.is_file() and path.stat().st_size > 0:
             return path
     return None
-
-
-def repository_files(repository: str) -> dict[str, Path]:
-    """The repository's GGUF files on this computer, by their path inside it."""
-    files: dict[str, Path] = {}
-    for snapshot in _snapshots(repository_folder(repository)):
-        for path in snapshot.rglob("*.gguf"):
-            files.setdefault(path.relative_to(snapshot).as_posix(), path)
-    return files
 
 
 # A drafter guesses ahead for one particular model and cannot answer on its own. "MTP" counts only
@@ -239,7 +230,7 @@ def launch_settings(model: LocalModel, settings: ModelSettings, launch: dict[str
     adjusted = dict(launch)
     limit = model.details.context_length if model.details else None
     if "ctx_size" in adjusted and limit:
-        adjusted["ctx_size"] = min(int(adjusted["ctx_size"]), limit)
+        adjusted["ctx_size"] = min(int(adjusted["ctx_size"]) or limit, limit)
     if "context_size" in settings.overrides:
         adjusted["ctx_size"] = settings.overrides["context_size"]
     # A profile without these options serves on a device or server that has no use for them.
@@ -346,7 +337,7 @@ def _cached_weights(root: Path) -> list[tuple[str, list[Path], str]]:
     for folder in sorted(root.glob("models--*--*")):
         owner, name = folder.name.removeprefix("models--").split("--", 1)
         weights: dict[Path, Path] = {}
-        for snapshot in _snapshots(folder):
+        for snapshot in snapshot_folders(folder):
             for path in snapshot.rglob("*.gguf"):
                 # A version downloaded before the repository last changed is still on this computer.
                 if is_weights(path):
@@ -355,7 +346,7 @@ def _cached_weights(root: Path) -> list[tuple[str, list[Path], str]]:
     return found
 
 
-def _snapshots(folder: Path) -> list[Path]:
+def snapshot_folders(folder: Path) -> list[Path]:
     """The repository's revisions on this computer, the current one first."""
     try:
         current = (folder / "refs" / "main").read_text(encoding="utf-8").strip()

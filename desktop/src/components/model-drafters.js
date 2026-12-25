@@ -1,7 +1,7 @@
 // The drafter a model answers with: each choice, the memory it takes, and its download.
 import { formatSize } from "./model-library.js";
 import { confirmDestructive } from "./ui/confirm.js";
-import { button, statusBadge } from "./ui/dom.js";
+import { button } from "./ui/dom.js";
 import { errorMessage } from "./ui/format.js";
 
 const NO_DRAFTER = "none";
@@ -10,8 +10,10 @@ const SOURCE_TEXT = {
   model: "Published with this model",
   reviewed: "Made for this model",
   "built-in": "Built into this model",
-  declared: "Made for this model, says its publisher",
+  declared: "Its publisher says it is made for this model",
 };
+// JARVIS's own downloads need no explaining; a file another app keeps does.
+const STORE_TEXT = { magnitude: "Magnitude", lmstudio: "LM Studio", geniex: "GenieX" };
 
 function element(tagName, text = "", className = "") {
   const node = document.createElement(tagName);
@@ -33,8 +35,32 @@ function choiceName(choice) {
 
 function choiceNote(choice) {
   if (choice.drafter_id === NO_DRAFTER) return "The model answers on its own";
-  if (choice.source === "base") return `Made for ${choice.target.split("/").pop()}, which this model was trained from, so it may help less`;
-  return SOURCE_TEXT[choice.source] || "";
+  const origin = choice.source === "base"
+    ? `Made for ${choice.target.split("/").pop()}, which this model was trained from, so it may help less`
+    : SOURCE_TEXT[choice.source] || "";
+  return [
+    choice.recommended ? `Suggested. ${origin}` : origin,
+    STORE_TEXT[choice.store] && `Already on this computer, in ${STORE_TEXT[choice.store]}`,
+  ].filter(Boolean).join(". ");
+}
+
+// Every bar has the whole GPU as its length, so the choices compare at a glance.
+function memoryUse(choice) {
+  const node = element("div", "", "drafter-memory");
+  const { memory } = choice;
+  if (!memory) return node;
+  const bar = element("progress");
+  bar.max = memory.gpu_total_bytes;
+  bar.value = memory.gpu_bytes;
+  bar.setAttribute("aria-hidden", "true");
+  const amount = `${gigabytes(memory.gpu_bytes)} of ${gigabytes(memory.gpu_total_bytes)} GB GPU`;
+  const rest = memory.fits
+    ? `${gigabytes(memory.ram_bytes)} GB RAM, ${memory.context.toLocaleString()}-token context`
+    : choice.drafter_id === NO_DRAFTER
+      ? `${gigabytes(memory.ram_bytes)} GB RAM, shared with the GPU`
+      : "Too big for the GPU, so it is not used";
+  node.append(element("span", amount), bar, element("p", rest, "panel-help"));
+  return node;
 }
 
 // `callbacks.save` stores the operator's choice and shows the model again.
@@ -44,9 +70,11 @@ export function createDrafterChoices(model, handlers, callbacks) {
   const status = element("p", "", "panel-help");
   status.setAttribute("aria-live", "polite");
   const list = element("ul");
+  list.setAttribute("role", "radiogroup");
+  list.setAttribute("aria-label", "Drafter");
   node.append(
     element("h3", "Drafter"),
-    element("p", "A drafter guesses the next words so the model answers faster. The model still checks every guess.", "panel-help"),
+    element("p", "Guesses the next words so the model answers faster. The model still checks every guess, so its answers stay as good.", "panel-help"),
     status,
     list,
   );
@@ -69,50 +97,44 @@ export function createDrafterChoices(model, handlers, callbacks) {
       report(errorMessage(error), true);
     }
   };
+  const use = (choice) => callbacks.save(choice.drafter_id).catch((error) => {
+    render();
+    report(`Not saved: ${errorMessage(error)}`, true);
+  });
   const row = (choice) => {
     const item = element("li");
-    const name = element("div");
-    name.append(element("strong", choiceName(choice)), element("p", choiceNote(choice), "panel-help"));
-    const memory = element("div");
-    if (choice.memory) {
-      memory.append(
-        element("span", `${gigabytes(choice.memory.gpu_bytes)} GB GPU, ${gigabytes(choice.memory.ram_bytes)} GB RAM`),
-        element("p", choice.memory.fits
-          ? `${choice.memory.context.toLocaleString()}-token context`
-          : choice.drafter_id === NO_DRAFTER ? "Shared by GPU and memory" : "Too big for the GPU, so it is not used", "panel-help"),
-      );
-    }
-    const badge = element("span");
-    if (choice.active) badge.append(statusBadge("Chosen", "running"));
-    else if (choice.recommended) badge.append(statusBadge("Suggested", "ready"));
-    const actions = element("div", "", "model-drafter-actions");
+    item.setAttribute("role", "none");
+    const label = element("label", "", "drafter-choice");
+    const pick = element("input");
+    pick.type = "radio";
+    pick.name = "model-drafter";
+    pick.checked = choice.active;
+    pick.disabled = !choice.installed;
+    pick.dataset.focusKey = `model:drafter-use:${choice.drafter_id}`;
+    pick.addEventListener("change", () => use(choice));
+    const name = element("span");
+    name.append(element("strong", choiceName(choice)), element("span", choiceNote(choice), "panel-help"));
+    label.append(pick, name);
+    const action = element("div");
     if (!choice.installed) {
-      const get = button("Download", {
+      const get = button(`Download ${formatSize(choice.size_bytes)}`, {
         variant: choice.recommended ? "primary" : "",
         focusKey: `model:drafter-download:${choice.drafter_id}`,
         disabled: callbacks.downloading?.(),
         onClick: () => callbacks.onDownload?.(choice.drafter_id),
       });
       get.setAttribute("aria-label", `Download ${choiceName(choice)}, ${formatSize(choice.size_bytes)}`);
-      actions.append(get);
-    } else if (!choice.active) {
-      const use = button("Use", {
-        focusKey: `model:drafter-use:${choice.drafter_id}`,
-        onClick: () => callbacks.save(choice.drafter_id).catch((error) => report(`Not saved: ${errorMessage(error)}`, true)),
+      action.append(get);
+    } else if (choice.store === "huggingface" && !choice.active) {
+      const drop = button("Delete", {
+        variant: "ghost",
+        focusKey: `model:drafter-delete:${choice.drafter_id}`,
+        onClick: () => remove(choice),
       });
-      use.setAttribute("aria-label", `Use ${choiceName(choice)}`);
-      actions.append(use);
-      if (choice.size_bytes) {
-        const drop = button("Delete", {
-          variant: "danger",
-          focusKey: `model:drafter-delete:${choice.drafter_id}`,
-          onClick: () => remove(choice),
-        });
-        drop.setAttribute("aria-label", `Delete ${choiceName(choice)}`);
-        actions.append(drop);
-      }
+      drop.setAttribute("aria-label", `Delete ${choiceName(choice)}, ${formatSize(choice.size_bytes)}`);
+      action.append(drop);
     }
-    item.append(name, element("span", choice.size_bytes ? formatSize(choice.size_bytes) : ""), memory, badge, actions);
+    item.append(label, memoryUse(choice), action);
     return item;
   };
   const render = () => list.replaceChildren(...shown.map(row));
@@ -131,7 +153,9 @@ export function createDrafterChoices(model, handlers, callbacks) {
       ].filter(Boolean).join(" "));
       render();
       const active = choices.find((choice) => choice.active);
-      if (active?.memory) callbacks.onMemory?.(active.memory);
+      // A drafter that does not fit is left out, so the model runs as it would without one.
+      const served = active?.memory?.fits === false ? choices.find((choice) => choice.drafter_id === NO_DRAFTER) : active;
+      if (served?.memory) callbacks.onMemory?.(served.memory);
       if (restart) callbacks.onRestartRequired?.();
     } catch (error) {
       if (current !== request) return;

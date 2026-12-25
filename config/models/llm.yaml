@@ -14,7 +14,8 @@ serve_profiles: &serve_profiles
     command: llama
     validation_status: validated
     launch: &cuda_launch
-      ctx_size: 32768
+      # The model's own limit, lowered to what the GPU can hold.
+      ctx_size: 0
       gpu_layers: all
       split_mode: layer
       main_gpu: 0

@@ -25,29 +25,56 @@ _SNAPDRAGON = replace(
 )
 
 
-def test_a_memory_estimate_shortens_the_context_before_spilling_out_of_the_gpu(
+def test_the_context_shrinks_in_steps_before_the_model_leaves_the_gpu(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     binary = tmp_path / "llama.exe"
     binary.write_bytes(b"x")
+    model = tmp_path / "model.gguf"
+    free = 0
     monkeypatch.setattr(llama_runtime, "find_installed_llama", lambda: binary)
-    monkeypatch.setattr(llama_runtime, "_run", lambda *_args: "printing...\nCUDA0 5000 3200 300\nHost 400 0 50\n")
+
+    def run(_binary: Path, *arguments: str) -> str:
+        if "--fit-print" not in arguments:
+            spare = int(arguments[arguments.index("--fit-target") + 1])
+            return f"-c {(free - spare) // 100 * 1024} -ngl -1"
+        # 5300 MiB for the model and 100 MiB for every 1024 tokens.
+        context = int(arguments[arguments.index("--ctx-size") + 1])
+        return f"printing...\nCUDA0 5000 {context // 1024 * 100} 300\nHost 400 0 50\n"
+
+    monkeypatch.setattr(llama_runtime, "_run", run)
     mebibyte = 1024**2
 
-    def estimate(gpu_mib: int, *, extra: int = 0, fixed: bool = False) -> tuple[int, int, int, bool]:
+    def estimate(
+        gpu_mib: int, *, longest: int = 40960, extra: int = 0, fixed: bool = False
+    ) -> tuple[int, int, int, bool]:
         found = llama_runtime.memory_estimate(
-            tmp_path / "model.gguf", [], 32768, fixed_context=fixed, extra_gpu_bytes=extra * mebibyte,
+            model, [], longest, fixed_context=fixed, extra_gpu_bytes=extra * mebibyte,
             gpu_total_bytes=gpu_mib * mebibyte,
         )
         assert found is not None
         return found.gpu_bytes // mebibyte, found.ram_bytes // mebibyte, found.context, found.fits
 
-    # The server leaves 1 GiB free and other programs hold about half that.
-    assert estimate(12288) == (8500, 450, 32768, True)
+    # The server leaves 1 GiB free and other programs hold about as much. Past 32K it leaves half as much again.
+    assert estimate(12288) == (9300, 450, 40960, True)
+    assert estimate(12288, longest=262144) == (8500, 450, 32768, True)
+    assert estimate(12800, longest=262144) == (10100, 450, 49152, True)
     assert estimate(12288, extra=1700) == (10200, 450, 32768, True)
-    assert estimate(10240, extra=1700) == (8700, 450, 17408, True)
-    assert estimate(10240, extra=1700, fixed=True) == (8704, 1946, 32768, False)
-    assert estimate(6144) == (4608, 1542, 4096, False)
+    assert estimate(10240, extra=1700, fixed=True) == (8192, 3258, 40960, False)
+    assert estimate(6144) == (4096, 2054, 4096, False)
+
+    def fitted(memory: int, longest: int, *, extra: int = 0) -> int | None:
+        nonlocal free
+        free = memory
+        return llama_runtime.fitted_context(binary, model, [], longest, extra_gpu_bytes=extra * mebibyte)
+
+    # A start measures the free memory instead, and takes the same steps.
+    assert fitted(1024 + 512 + 25600, 262144) == 262144
+    assert fitted(1024 + 512 + 25500, 262144) == 196608
+    assert fitted(1024 + 512 + 4000, 40960) == 40960
+    assert fitted(1024 + 4000, 40960) == 32768
+    assert fitted(1024 + 3200 + 700, 40960, extra=700) == 32768
+    assert fitted(1024 + 2500, 40960) == 24576
 
 
 class _Host:

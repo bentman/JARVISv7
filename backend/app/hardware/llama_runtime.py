@@ -12,8 +12,9 @@ from pathlib import Path
 from backend.app.core.capabilities import HardwareProfile
 
 _PROBE_TIMEOUT_SECONDS = 15.0
-# The shortest context `fit-params` settles for.
-_SHORTEST_CONTEXT = 4096
+# Contexts to choose between, from the shortest `fit-params` settles for. Steps leave spare memory
+# and keep the context the same from one start to the next.
+_CONTEXT_SIZES = (*(size for power in range(12, 20) for size in (2**power, 2**power * 3 // 2)), 2**20)
 _BUILD = re.compile(r"build (\d+)")
 _FITTED = re.compile(r"-c (\d+) -ngl (-?\d+)")
 # Each line of `--fit-print` is a device, then its MiB for the model, its context, and its work space.
@@ -21,8 +22,11 @@ _MEMORY_USE = re.compile(r"^(\S+) (\d+) (\d+) (\d+)\s*$", re.MULTILINE)
 _DRAFT_METHOD = re.compile(r"\bdraft-[a-z0-9]+")
 # GPU memory `fit-params` leaves free by default.
 _FIT_MARGIN_BYTES = 1024**3
+# A tight fit is worth it up to this context. A longer one has to leave more memory for other programs.
+_TIGHT_FIT_CONTEXT = 32768
+_LONG_CONTEXT_MARGIN_BYTES = 512 * 1024**2
 # GPU memory other programs and the desktop usually hold.
-_SHARED_GPU_BYTES = 512 * 1024**2
+_SHARED_GPU_BYTES = 1024**3
 _GENIEX_VERSION = re.compile(r"GenieX CLI Version:\s*(v?[\d.]+[\w.-]*)")
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # GenieX has no device listing; each compute unit is a backend library shipped beside it.
@@ -185,33 +189,48 @@ def memory_estimate(
     installed = find_installed_llama()
     if installed is None:
         return None
-    used = _memory_use(installed, model, tuple(options), context)
+    usable = gpu_total_bytes - _FIT_MARGIN_BYTES - _SHARED_GPU_BYTES - extra_gpu_bytes
+    sizes = [context] if fixed_context else context_sizes(context)
+    served, used = sizes[0], _memory_use(installed, model, tuple(options), sizes[0])
     if used is None:
         return None
-    gpu_fixed, gpu_context, ram_bytes = used
-    usable = gpu_total_bytes - _FIT_MARGIN_BYTES - _SHARED_GPU_BYTES
-    room = usable - gpu_fixed - extra_gpu_bytes
-    served = context
-    if not fixed_context and gpu_context > room:
-        served = max(_SHORTEST_CONTEXT, int(context * room / gpu_context) // 256 * 256)
-    needed = gpu_fixed + gpu_context * served // context + extra_gpu_bytes
+    if used[0] <= usable:
+        for size in reversed(sizes[1:]):
+            longer = _memory_use(installed, model, tuple(options), size)
+            spare = _LONG_CONTEXT_MARGIN_BYTES if size > _TIGHT_FIT_CONTEXT else 0
+            if longer and longer[0] + spare <= usable:
+                served, used = size, longer
+                break
+    gpu_bytes, ram_bytes = used
     # What the GPU cannot hold stays in system memory.
-    spilled = max(0, needed - usable)
-    return MemoryEstimate(needed - spilled, ram_bytes + spilled, served, not spilled)
+    spilled = max(0, gpu_bytes - usable)
+    return MemoryEstimate(gpu_bytes + extra_gpu_bytes - spilled, ram_bytes + spilled, served, not spilled)
 
 
-def fitted_context(binary: Path, model: Path, options: list[str], *, extra_gpu_bytes: int = 0) -> int | None:
-    """Largest context that keeps the whole model on the GPU now, or None when it does not fit."""
-    if extra_gpu_bytes:
-        options = [*options, "--fit-target", str((_FIT_MARGIN_BYTES + extra_gpu_bytes) // 1024**2)]
-    try:
-        output = _run(binary, "fit-params", "--model", str(model), *options)
-    except LlamaRuntimeError:
+def context_sizes(longest: int) -> list[int]:
+    """The contexts to offer for a model that holds this many tokens."""
+    return [size for size in _CONTEXT_SIZES if size < longest] + [longest]
+
+
+def fitted_context(
+    binary: Path, model: Path, options: list[str], longest: int, *, extra_gpu_bytes: int = 0
+) -> int | None:
+    """Largest context, up to `longest`, that keeps the whole model on the GPU now, or None when none does."""
+    def fit(margin_bytes: int) -> int | None:
+        target = str((margin_bytes + extra_gpu_bytes) // 1024**2)
+        try:
+            output = _run(binary, "fit-params", "--model", str(model), "--fit-target", target, *options)
+        except LlamaRuntimeError:
+            return None
+        match = _FITTED.search(output)
+        return int(match.group(1)) if match and match.group(2) == "-1" else None
+
+    fitted = fit(_FIT_MARGIN_BYTES)
+    if fitted is None:
         return None
-    match = _FITTED.search(output)
-    if match is None or match.group(2) != "-1":
-        return None
-    return int(match.group(1))
+    if min(fitted, longest or fitted) > _TIGHT_FIT_CONTEXT:
+        fitted = max(_TIGHT_FIT_CONTEXT, fit(_FIT_MARGIN_BYTES + _LONG_CONTEXT_MARGIN_BYTES) or 0)
+    return next((size for size in reversed(context_sizes(longest or fitted)) if size <= fitted), fitted)
 
 
 @lru_cache(maxsize=4)
@@ -235,8 +254,8 @@ def _probe_draft_methods(path: Path, _modified_ns: int, _size: int) -> frozenset
 
 
 @lru_cache(maxsize=64)
-def _memory_use(binary: Path, model: Path, options: tuple[str, ...], context: int) -> tuple[int, int, int] | None:
-    """GPU bytes that stay the same, GPU bytes that grow with the context, and system memory bytes."""
+def _memory_use(binary: Path, model: Path, options: tuple[str, ...], context: int) -> tuple[int, int] | None:
+    """The GPU and system memory bytes the model takes at this context."""
     try:
         output = _run(
             binary, "fit-params", "--model", str(model), "--fit-print", "on",
@@ -244,14 +263,14 @@ def _memory_use(binary: Path, model: Path, options: tuple[str, ...], context: in
         )
     except LlamaRuntimeError:
         return None
-    fixed = growing = ram = 0
+    gpu = ram = 0
     for device, *amounts in _MEMORY_USE.findall(output):
-        weights, kept, work = (int(amount) * 1024**2 for amount in amounts)
+        size = sum(int(amount) for amount in amounts) * 1024**2
         if device == "Host":
-            ram += weights + kept + work
+            ram += size
         else:
-            fixed, growing = fixed + weights + work, growing + kept
-    return (fixed, growing, ram) if fixed else None
+            gpu += size
+    return (gpu, ram) if gpu else None
 
 
 @lru_cache(maxsize=4)

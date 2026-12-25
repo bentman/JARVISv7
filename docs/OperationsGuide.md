@@ -152,7 +152,7 @@ Both `http://127.0.0.1:8888` and `http://127.0.0.1:8888/v1` are accepted. Ollama
 The server listens on `127.0.0.1` at `LLM_SERVE_PORT` (`8080` by default), the only server setting in `.env`. If another program holds that port without serving the selected model, the local model is reported unavailable.
 
 - **NVIDIA on Windows:** the llama.app installer picks its CUDA build only when the CUDA Toolkit is present (`winget install Nvidia.CUDA`). When provisioning reports `CPU only`, install the toolkit and rerun the installer: `irm https://llama.app/install.ps1 | iex`.
-- **Context:** the NVIDIA profile targets 32,768 tokens with Q8 context memory. JARVIS lowers the context when the GPU has less free memory, and uses the size the server reports.
+- **Context:** on NVIDIA, JARVIS serves the longest context, up to the model's own limit, that keeps the model and its drafter on the GPU with 1 GB to spare. It uses Q8 context memory and measures free GPU memory at each start, so closing other GPU programs first can give more. Choose a size yourself under **Context** in **Your models**.
 - **Update:** run `llama update`. JARVIS uses whichever version is installed.
 
 ### Installed GenieX on Windows ARM64

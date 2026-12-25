@@ -24,7 +24,6 @@ const SOURCE_TEXT = {
   you: "Your setting",
 };
 const MAIN_SETTINGS = [
-  { key: "context_size", label: "Context (tokens)", step: 1024, placeholder: "Automatic", unset: "As much as fits, chosen by JARVIS" },
   { key: "max_tokens", label: "Longest reply (tokens)", step: 64 },
 ];
 const ADVANCED_SETTINGS = [
@@ -35,7 +34,7 @@ const ADVANCED_SETTINGS = [
   { key: "presence_penalty", label: "Presence penalty", step: 0.1 },
   { key: "gpu_layers", label: "Layers on the GPU", step: 1, placeholder: "Automatic", unset: "As many as fit, chosen by JARVIS" },
 ];
-const SETTING_LABELS = Object.fromEntries([...MAIN_SETTINGS, ...ADVANCED_SETTINGS].map(({ key, label }) => [key, label]));
+const SETTING_LABELS = { context_size: "Context", ...Object.fromEntries([...MAIN_SETTINGS, ...ADVANCED_SETTINGS].map(({ key, label }) => [key, label])) };
 const UNSET_TEXT = "Left to the model server";
 // What llama.cpp uses when nothing sets a temperature.
 const SERVER_TEMPERATURE = 0.8;
@@ -190,8 +189,20 @@ function settingsForm(initial, handlers, callbacks) {
     read: () => cache.value,
   });
 
+  const context = document.createElement("select");
+  const sizes = new Set([...(model.context_sizes || []), model.overrides.context_size].filter(Boolean));
+  context.append(
+    option("", "Automatic"),
+    ...[...sizes].sort((a, b) => a - b).map((size) => option(String(size), `${size.toLocaleString()} tokens`)),
+  );
+  const contextRow = row("Context", context, context, "context_size", {
+    unset: "The longest that fits, chosen by JARVIS",
+    show: (value) => { context.value = value ?? ""; },
+    read: () => (context.value === "" ? "" : Number(context.value)),
+  });
+
   const main = element("div", "", "panel-columns");
-  main.append(...MAIN_SETTINGS.map(numberRow));
+  main.append(contextRow, ...MAIN_SETTINGS.map(numberRow));
   const advanced = disclosure("Advanced", "model:advanced");
   const advancedFields = element("div", "", "panel-columns");
   advancedFields.append(...ADVANCED_SETTINGS.map(numberRow), cacheRow);
@@ -211,6 +222,7 @@ export function createModelLibrary(initial, handlers, callbacks = {}) {
   let payload = initial;
   let shownId = callbacks.shownModelId;
   let drafters = null;
+  let drafterList = null;
   const root = element("div", "", "model-library");
   const status = element("p", "", "panel-notice");
   status.setAttribute("aria-live", "polite");
@@ -264,13 +276,15 @@ export function createModelLibrary(initial, handlers, callbacks = {}) {
       const scroll = pane()?.scrollTop || 0;
       render();
       if (pane()) pane().scrollTop = scroll;
+      await drafterList;
+      drafters?.node.querySelector("input:checked")?.focus({ preventScroll: true });
     },
   });
 
   const detail = (model) => {
     const memory = element("span", FIT_TEXT[model.fit] || model.fit);
     drafters = model.installed ? drafterChoices(model, memory) : null;
-    drafters?.load();
+    drafterList = drafters?.load();
     const chosen = model.model_id === payload.selected_model_id;
     const inUse = chosen || model.model_id === payload.loaded_model_id;
     const use = !model.installed ? button("Download", {

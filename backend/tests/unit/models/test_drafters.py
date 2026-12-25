@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,7 @@ _REVIEWED = "org/D-GGUF/base-dflash2-Q4_0.gguf"
 def cache(tmp_path: Path, monkeypatch) -> Path:
     monkeypatch.setenv("LLAMA_CACHE", str(tmp_path / "hub"))
     monkeypatch.setattr(library, "geniex_store", lambda: tmp_path / "geniex")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
     entry = {"repo_id": "org/D-GGUF", "file": "base-dflash2-Q4_0.gguf", "size_mb": 700, "draft_max": 11}
     monkeypatch.setattr(drafters, "load_catalog", lambda _family: {"drafters": {"Lab/Base-8B": entry}})
     return tmp_path / "hub"
@@ -69,6 +71,34 @@ def test_a_model_trained_from_the_target_gets_its_drafter_only_when_asked(cache:
     assert recommended_drafter([offered]) is None
     assert selected_drafter(model, None) is None
     assert selected_drafter(model, _REVIEWED) == offered
+
+
+@pytest.mark.parametrize(
+    ("app", "settings", "folder"),
+    [
+        ("magnitude", None, ".magnitude/models/hub/models--org--D-GGUF/snapshots/abc"),
+        ("magnitude", (".magnitude/config.json", "modelsDirectory"), "moved/hub/models--org--D-GGUF/snapshots/abc"),
+        ("lmstudio", None, ".lmstudio/models/org/D-GGUF"),
+        ("lmstudio", (".lmstudio/settings.json", "downloadsFolder"), "moved/org/D-GGUF"),
+    ],
+)
+def test_a_drafter_another_app_downloaded_is_used_where_it_is(
+    cache: Path, tmp_path: Path, app: str, settings: tuple[str, str] | None, folder: str
+) -> None:
+    model = _model(cache, "packer/Base-8B-GGUF")
+    if settings:
+        file, key = settings
+        (tmp_path / file).parent.mkdir()
+        (tmp_path / file).write_text(json.dumps({key: str(tmp_path / "moved")}), encoding="utf-8")
+    path = write_gguf(tmp_path / folder / "base-dflash2-Q4_0.gguf")
+
+    drafter = selected_drafter(model, None)
+
+    assert drafter is not None
+    assert (drafter.source, drafter.store, drafter.path) == ("reviewed", app, path)
+    # A copy that was cut short cannot be served.
+    path.write_bytes(path.read_bytes()[:-3])
+    assert selected_drafter(model, None) is None
 
 
 def test_one_drafter_of_each_kind_is_offered_smallest_first_unless_another_is_downloaded(cache: Path) -> None:

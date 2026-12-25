@@ -63,11 +63,11 @@ def test_catalog_encodes_qwen3_sampling_and_host_contexts() -> None:
     expected_contexts = {
         "linux_amd64_cpu": 4096,
         "linux_arm64_cpu": 4096,
-        "linux_amd64_gpu_nvidia_cuda": 32768,
+        "linux_amd64_gpu_nvidia_cuda": 0,
         "linux_amd64_gpu_nvidia_cuda_helper": 8192,
         "windows_amd64_cpu": 4096,
         "windows_arm64_cpu": 4096,
-        "windows_amd64_gpu_nvidia_cuda": 32768,
+        "windows_amd64_gpu_nvidia_cuda": 0,
         "windows_arm64_npu_qualcomm_base": 8192,
         "windows_arm64_gpu_qualcomm_adreno_opencl": 4096,
         "windows_arm64_npu_qualcomm_qnn": 4096,

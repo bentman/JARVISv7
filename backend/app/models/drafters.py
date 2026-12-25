@@ -9,13 +9,9 @@ from pathlib import Path, PurePath
 from typing import Any
 
 from backend.app.models.catalog import load_catalog
-from backend.app.models.gguf import GgufDetails
-from backend.app.models.library import (
-    LocalModel,
-    cached_file,
-    is_drafter_name,
-    repository_files,
-)
+from backend.app.models.gguf import GgufDetails, read_gguf_details
+from backend.app.models.library import LocalModel, is_drafter_name
+from backend.app.models.shared_stores import repository_copies
 
 BUILT_IN = "built-in"
 NO_DRAFTER = "none"
@@ -60,6 +56,8 @@ class Drafter:
     source: str
     target: str = ""
     path: Path | None = None
+    # The app whose folder holds the file. JARVIS deletes only its own downloads.
+    store: str = ""
 
     @property
     def installed(self) -> bool:
@@ -82,6 +80,7 @@ def make_drafter(repository: str, file: str, size_bytes: int, source: str, targe
     method = next((item for item in _METHODS if item.name.search(PurePath(file).stem)), None)
     if method is None:
         return None
+    store, path = _on_this_computer(repository, file)
     return Drafter(
         drafter_id=f"{repository}/{file}",
         repository=repository,
@@ -92,8 +91,19 @@ def make_drafter(repository: str, file: str, size_bytes: int, source: str, targe
         size_bytes=size_bytes,
         source=source,
         target=target,
-        path=cached_file(repository, file),
+        path=path,
+        store=store,
     )
+
+
+def _on_this_computer(repository: str, file: str) -> tuple[str, Path | None]:
+    """The first readable copy in any app's folder; it is served from there, never copied."""
+    for store, folder in repository_copies(repository):
+        # LM Studio and GenieX can drop the folder a file has in its repository.
+        for path in (folder / file, folder / PurePath(file).name):
+            if read_gguf_details(path) is not None:
+                return store, path
+    return "", None
 
 
 def original_model(model: LocalModel) -> tuple[str, bool]:
@@ -109,9 +119,12 @@ def original_model(model: LocalModel) -> tuple[str, bool]:
 def known_drafters(model: LocalModel) -> list[Drafter]:
     """The drafters this computer knows of without asking Hugging Face, best first."""
     found = [
-        make_drafter(model.repository, file, path.stat().st_size, "model")
-        for file, path in repository_files(model.repository).items()
+        make_drafter(model.repository, path.relative_to(folder).as_posix(), path.stat().st_size, "model")
+        for _store, folder in repository_copies(model.repository)
+        for path in folder.rglob("*.gguf")
     ]
+    if model.store == "jarvis" and model.files:
+        found.extend(_beside(model, model.files[0].parent))
     target, exact = original_model(model)
     for name, entry in load_catalog("llm").get("drafters", {}).items():
         if name.casefold() == target.casefold():
@@ -156,7 +169,7 @@ def selected_drafter(model: LocalModel, choice: str | None) -> Drafter | None:
 def installed_drafter(drafter_id: str) -> Drafter | None:
     owner, _, rest = drafter_id.partition("/")
     name, _, file = rest.partition("/")
-    path = cached_file(f"{owner}/{name}", file) if file else None
+    path = _on_this_computer(f"{owner}/{name}", file)[1] if file else None
     return make_drafter(f"{owner}/{name}", file, path.stat().st_size, "declared") if path else None
 
 
@@ -166,6 +179,13 @@ def drafter_options(drafter: Drafter) -> dict[str, Any]:
     if drafter.path is not None:
         options |= {"spec-draft-model": drafter.path.as_posix(), "spec-draft-ngl": "all"}
     return options
+
+
+def _beside(model: LocalModel, folder: Path) -> Iterable[Drafter | None]:
+    """Drafters placed in the model's own folder."""
+    for path in folder.glob("*.gguf"):
+        drafter = make_drafter(model.repository, path.name, path.stat().st_size, "model")
+        yield replace(drafter, path=path, store="jarvis") if drafter else None
 
 
 def _reviewed(target: str, entry: dict[str, Any], exact: bool) -> Drafter | None:

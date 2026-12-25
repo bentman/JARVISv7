@@ -122,6 +122,7 @@ def test_settings_come_from_the_operator_then_the_file_then_the_template(cache: 
     assert launch_settings(model, settings, launch)["ctx_size"] == 4096
     # Without a choice, the serve profile's context is held to what the model supports.
     assert launch_settings(model, resolve_settings(model), launch)["ctx_size"] == 8192
+    assert launch_settings(model, resolve_settings(model), {"ctx_size": 0})["ctx_size"] == 8192
 
 
 @pytest.mark.parametrize(
