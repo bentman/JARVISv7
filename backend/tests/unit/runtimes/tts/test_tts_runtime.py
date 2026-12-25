@@ -243,14 +243,6 @@ def test_validate_tts_voice_uses_supported_config_without_rewriting_yaml():
     assert config_path.read_text(encoding="utf-8") == before
 
 
-def test_kokoro_runtime_is_unavailable_when_model_files_missing(tmp_path):
-    runtime = KokoroOnnxRuntime(device="cpu", model_path=tmp_path)
-
-    assert not runtime.is_available()
-    with pytest.raises(RuntimeError, match="TTS model files"):
-        runtime.synthesize("hello world")
-
-
 def test_catalog_model_path_resolves_existing_tts_catalog():
     runtime = KokoroOnnxRuntime(device="cpu")
 

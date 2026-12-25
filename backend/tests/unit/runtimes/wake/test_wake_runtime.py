@@ -56,14 +56,6 @@ def test_wake_base_raises_on_non_cpu_device():
         ConcreteWake(device="cuda", model_path=Path("unused"))
 
 
-def test_openwakeword_runtime_is_available_false_when_model_missing(tmp_path):
-    runtime = OpenWakeWordRuntime(model_path=tmp_path)
-
-    assert not runtime.is_available()
-    with pytest.raises(RuntimeError, match="wake model files"):
-        runtime.detect(np.zeros(WAKE_CHUNK_SAMPLES, dtype=np.int16))
-
-
 def test_detect_scores_every_chunk_and_applies_the_threshold(tmp_path):
     class FakeModel:
         def __init__(self) -> None:

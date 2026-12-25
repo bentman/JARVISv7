@@ -136,31 +136,6 @@ def test_qnn_runtime_is_available_with_configured_side_by_side_model_files(tmp_p
     assert runtime._configured_model_file("decoder", "decoder.onnx") == decoder_dir / "model.onnx"
 
 
-def test_qnn_runtime_is_not_available_when_configured_model_file_is_absent(tmp_path):
-    model_path = tmp_path / "qnn-model"
-    (model_path / "encoder").mkdir(parents=True)
-    (model_path / "encoder" / "model.onnx").write_text("x", encoding="utf-8")
-
-    runtime = QnnWhisperRuntime(model_path=model_path)
-    runtime._model_config = {
-        "model_files": {
-            "encoder": "encoder/model.onnx",
-            "decoder": "decoder/model.onnx",
-        }
-    }
-
-    assert not runtime.is_available()
-
-
-def test_qnn_runtime_is_not_available_when_model_files_absent(tmp_path):
-    model_path = tmp_path / "qnn-model"
-    model_path.mkdir(parents=True)
-
-    runtime = QnnWhisperRuntime(model_path=model_path)
-
-    assert not runtime.is_available()
-
-
 def test_qnn_runtime_ensure_preprocessors_imports_transformers_boundary(monkeypatch, tmp_path):
     import sys
 

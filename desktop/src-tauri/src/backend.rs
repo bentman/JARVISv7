@@ -1647,7 +1647,8 @@ mod tests {
 
     #[test]
     fn spawned_backend_exits_through_daemon_shutdown_before_kill() {
-        let source = include_str!("backend.rs");
+        // Git may check this file out with Windows line endings.
+        let source = include_str!("backend.rs").replace("\r\n", "\n");
         assert!(source.contains(
             "self.request_graceful_exit(client);
             self.kill_backend();"

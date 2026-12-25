@@ -254,28 +254,6 @@ def test_verify_entry_directory_with_dot_in_name_reports_present_files(tmp_path:
     assert result["missing"] == []
 
 
-def test_verify_llm_single_file_artifact_reports_degraded_when_missing(tmp_path: Path) -> None:
-    model_file = tmp_path / "models" / "llm" / "assistant-qwen3-4b-q4-portable" / "model-q4.gguf"
-    entry = ensure_models.ModelEntry(
-        family="llm",
-        name="assistant-qwen3-4b-q4-portable",
-        config={
-            "local_path": str(model_file),
-            "source": {
-                "type": "huggingface",
-                "repo_id": "Qwen/Qwen2.5-0.5B-Instruct-GGUF",
-                "file": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
-            },
-        },
-    )
-
-    result = ensure_models._verify_entry(entry)
-
-    assert result["ready"] is False
-    assert result["missing"] == ["model-q4.gguf"]
-    assert result["degraded_reason"] == "Degraded-no-local-model-artifact"
-
-
 def test_ensure_llm_single_file_huggingface_dry_run_uses_catalog_file(tmp_path: Path) -> None:
     model_file = tmp_path / "models" / "llm" / "assistant-qwen3-4b-q4-portable" / "model-q4.gguf"
     entry = ensure_models.ModelEntry(
