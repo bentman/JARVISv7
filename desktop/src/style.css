@@ -1843,7 +1843,8 @@ legend {
   margin-top: var(--space-3);
 }
 
-.model-versions {
+.model-versions,
+.model-drafters ul {
   display: grid;
   grid-template-columns: minmax(0, 1fr) repeat(4, max-content);
   margin: 0;
@@ -1851,7 +1852,8 @@ legend {
   list-style: none;
 }
 
-.model-versions li {
+.model-versions li,
+.model-drafters li {
   display: grid;
   grid-column: 1 / -1;
   grid-template-columns: subgrid;
@@ -1862,8 +1864,23 @@ legend {
   font-variant-numeric: tabular-nums;
 }
 
-.model-versions strong {
+.model-versions strong,
+.model-drafters strong {
   overflow-wrap: anywhere;
+}
+
+.model-drafters li p {
+  margin: 0;
+}
+
+.model-drafter-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.model-drafters li {
+  padding-block: var(--space-2);
 }
 
 .model-path {

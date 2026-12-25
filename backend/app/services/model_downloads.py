@@ -17,10 +17,12 @@ from backend.app.hardware.llama_runtime import (
     host_servers,
     require_installed_geniex,
 )
+from backend.app.models.drafters import Drafter, installed_drafter
 from backend.app.models.geniex_store import geniex_store, served_name
 from backend.app.models.library import (
     LocalModel,
     ModelSettingsError,
+    cached_file,
     hugging_face_cache,
     list_local_models,
     repository_folder,
@@ -71,7 +73,16 @@ class ModelDownloads:
             raise ModelHubError(f"{name} has no {quantization} version.")
         if version.installed_model_id:
             raise ModelHubError(f"{name} {quantization} is already on this computer.")
-        geniex = _geniex_binary(profile)
+        return self._start(name, version, token, _geniex_binary(profile))
+
+    def start_drafter(self, hub: ModelHub, drafter_id: str) -> DownloadStatus:
+        drafter = hub.drafter(drafter_id)
+        if drafter.installed:
+            raise ModelHubError(f"{drafter.file} is already on this computer.")
+        version = HubVersion("drafter", (drafter.file,), drafter.size_bytes, fit="gpu")
+        return self._start(drafter.repository, version, hub.token(), None)
+
+    def _start(self, name: str, version: HubVersion, token: str | None, geniex: Path | None) -> DownloadStatus:
         root = geniex_store() if geniex else hugging_face_cache()
         folder = geniex_store() / "models" / name if geniex else repository_folder(name)
         with self._lock:
@@ -98,7 +109,7 @@ class ModelDownloads:
             except OSError as exc:
                 raise ModelHubError(f"The download could not start: {exc}") from exc
             self._process = process
-            self._status = DownloadStatus(name, quantization, "running", version.size_bytes)
+            self._status = DownloadStatus(name, version.quantization, "running", version.size_bytes)
             started = self._status
         threading.Thread(
             target=self._finish, args=(process, name, version, partial), name="model-download", daemon=True
@@ -152,6 +163,9 @@ class ModelDownloads:
 def delete_local_model(
     library: ModelLibrary, model_id: str, profile: HardwareProfile, loaded_model_id: str | None
 ) -> None:
+    if drafter := installed_drafter(model_id):
+        _delete_drafter(library, drafter, {loaded_model_id, library.selected_id(profile)})
+        return
     model = library.model(model_id)
     if not model.installed:
         raise ModelSettingsError(f"model is not downloaded: {model_id}")
@@ -160,6 +174,18 @@ def delete_local_model(
     if model_id == library.selected_id(profile):
         raise ModelSettingsError("this model answers after a restart; choose another one before deleting it")
     _delete_files(model, profile)
+
+
+def _delete_drafter(library: ModelLibrary, drafter: Drafter, in_use: set[str | None]) -> None:
+    for model in library.models():
+        used = library.drafter(model) if model.model_id in in_use else None
+        if used and used.drafter_id == drafter.drafter_id:
+            raise ModelSettingsError(f"{model.title} uses this drafter; choose another one before deleting it")
+    assert drafter.path is not None
+    try:
+        _delete_cached(drafter.repository, (drafter.path,))
+    except OSError as exc:
+        raise ModelHubError(f"The drafter could not be deleted; restart JARVIS and try again: {exc}") from exc
 
 
 def _delete_files(model: LocalModel, profile: HardwareProfile) -> None:
@@ -181,7 +207,7 @@ def _delete_files(model: LocalModel, profile: HardwareProfile) -> None:
         return
     try:
         if model.store == "huggingface":
-            _delete_cached(model)
+            _delete_cached(model.repository, model.files)
         else:
             for path in model.files:
                 path.unlink(missing_ok=True)
@@ -189,11 +215,11 @@ def _delete_files(model: LocalModel, profile: HardwareProfile) -> None:
         raise ModelHubError(f"The model could not be deleted; another program may be using it: {exc}") from exc
 
 
-def _delete_cached(model: LocalModel) -> None:
-    folder = repository_folder(model.repository)
+def _delete_cached(repository: str, files: tuple[Path, ...]) -> None:
+    folder = repository_folder(repository)
     snapshots = folder / "snapshots"
     blobs: set[Path] = set()
-    for file in model.files:
+    for file in files:
         relative = Path(*file.relative_to(snapshots).parts[1:])
         # An older snapshot holding the same file would bring the model back into the list.
         for snapshot in snapshots.iterdir():
@@ -229,6 +255,8 @@ def _download_argv(name: str, version: HubVersion, geniex: Path | None, cache: P
 
 
 def _installed(name: str, version: HubVersion) -> bool:
+    if version.quantization == "drafter":
+        return cached_file(name, version.files[0]) is not None
     file = Path(version.files[0]).name
     return any(
         model.installed and model.repository.casefold() == name.casefold() and model.entry.source.get("file") == file

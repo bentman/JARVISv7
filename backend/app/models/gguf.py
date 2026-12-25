@@ -33,6 +33,9 @@ class GgufDetails:
     layer_count: int | None = None
     expert_count: int | None = None
     base_models: tuple[str, ...] = ()
+    base_repositories: tuple[str, ...] = ()
+    # Layers that guess ahead, when the model has its own drafter inside.
+    draft_layers: int | None = None
     sampling: dict[str, float | int] = field(default_factory=dict)
     has_chat_template: bool = False
 
@@ -87,17 +90,27 @@ def _details(values: dict[str, Any]) -> GgufDetails:
         context_length=_positive_int(values.get(f"{architecture}.context_length")),
         layer_count=_positive_int(values.get(f"{architecture}.block_count")),
         expert_count=_positive_int(values.get(f"{architecture}.expert_count")),
-        base_models=tuple(
-            str(values[key])
-            for index in range(_positive_int(values.get("general.base_model.count")) or 0)
-            if (key := f"general.base_model.{index}.name") in values
+        base_models=_base_models(values, "name"),
+        base_repositories=tuple(
+            url.removeprefix("https://huggingface.co/").strip("/")
+            for url in _base_models(values, "repo_url")
+            if url.startswith("https://huggingface.co/")
         ),
+        draft_layers=_positive_int(values.get(f"{architecture}.nextn_predict_layers")),
         sampling={
             name: round(values[key], 4)
             for key, name in _SAMPLING_KEYS.items()
             if isinstance(values.get(key), int | float)
         },
         has_chat_template=bool(values.get("tokenizer.chat_template")),
+    )
+
+
+def _base_models(values: dict[str, Any], field_name: str) -> tuple[str, ...]:
+    return tuple(
+        str(values[key])
+        for index in range(_positive_int(values.get("general.base_model.count")) or 0)
+        if (key := f"general.base_model.{index}.{field_name}") in values
     )
 
 

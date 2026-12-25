@@ -162,6 +162,30 @@ templates:
     match: ["*lfm3-vl-*"]
     settings: {temperature: 0.1, top_p: 1.0, top_k: 50, min_p: 0.0, repeat_penalty: 1.1}
 
+# Drafters checked against their publisher's instructions, by the model each was made for. A drafter
+# in a model's own repository comes before these. `draft_max` is how many tokens it guesses at once.
+drafters:
+  Qwen/Qwen3-4B:
+    repo_id: oneiron-dev/Qwen3-4B-DFlash2-GGUF
+    file: qwen3-4b-dflash2-v2-swa-Q4_0-mix-d2t98k-Q4_0.gguf
+    size_mb: 552
+    draft_max: 11
+  Qwen/Qwen3-8B:
+    repo_id: oneiron-dev/Qwen3-8B-DFlash2-GGUF
+    file: qwen3-8b-dflash2-Q4_K_M.gguf
+    size_mb: 693
+    draft_max: 15
+  Qwen/Qwen3.5-4B:
+    repo_id: magnitudedev/Qwen3.5-4B-DFlash-GGUF
+    file: Qwen3.5-4B-DFlash-Q8_0.gguf
+    size_mb: 685
+    draft_max: 15
+  Qwen/Qwen3.5-9B:
+    repo_id: oneiron-dev/Qwen3.5-9B-DFlash-GGUF
+    file: qwen3.5-9b-zlab-dflash-Q4_0-raw-d2t98k-Q4_0.gguf
+    size_mb: 965
+    draft_max: 7
+
 models:
   assistant-qwen3-4b-q4-portable:
     family: llm

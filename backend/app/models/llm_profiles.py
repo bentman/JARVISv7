@@ -15,6 +15,7 @@ from backend.app.hardware.llama_runtime import (
 )
 from backend.app.hardware.preflight import PreflightResult
 from backend.app.models.catalog import ModelCatalogError, ModelEntry, get_model_entry
+from backend.app.models.drafters import Drafter
 from backend.app.models.geniex_store import served_name, stored_model
 from backend.app.models.library import cached_weights
 
@@ -45,6 +46,7 @@ class LLMServeProfileResolution:
     served_model: str | None = None
     # Launch options the operator set, which fitting the model to memory must not change.
     fixed_launch: frozenset[str] = frozenset()
+    drafter: Drafter | None = None
     degraded_reasons: list[str] = field(default_factory=list)
 
     @property

@@ -18,6 +18,7 @@ import httpx
 from backend.app.actions.process import _close_job, _open_job, _stop_process_tree
 from backend.app.core.paths import REPO_ROOT
 from backend.app.hardware.llama_runtime import fitted_context
+from backend.app.models.drafters import drafter_options
 from backend.app.models.llm_profiles import (
     LLMServeProfileResolution,
     openai_api_base,
@@ -63,6 +64,9 @@ class LocalLLMSidecarStatus:
     route: str | None = None
     accelerator: str | None = None
     base_url: str | None = None
+    # The drafter in use, and the one asked for: they differ when it did not fit.
+    drafter_id: str | None = None
+    requested_drafter_id: str | None = None
     last_command: list[str] = field(default_factory=list)
     degraded_reason: str | None = None
     last_error: str | None = None
@@ -110,6 +114,9 @@ _FIT_KEYS = {
     "device",
 }
 
+# A drafter is not worth a conversation shorter than this.
+DRAFTER_MIN_CONTEXT = 8192
+
 
 class LocalLLMSidecarService:
     def __init__(
@@ -127,6 +134,7 @@ class LocalLLMSidecarService:
         self._last_command: LocalLLMSidecarCommand | None = None
         self._last_error: str | None = None
         self._restart_required = False
+        self._requested_drafter_id: str | None = None
         self._adopted_endpoint_base_url: str | None = None
         self._startup_phase_durations_ms = _empty_startup_phase_durations()
 
@@ -190,6 +198,7 @@ class LocalLLMSidecarService:
         if listening:
             return self._degraded(resolution, f"Degraded-endpoint-in-use: {endpoint_reason}")
 
+        self._requested_drafter_id = resolution.drafter.drafter_id if resolution.drafter else None
         if resolution.server == "llama":
             resolution = _fit_installed_launch(resolution)
         command = build_server_command(resolution)
@@ -304,6 +313,8 @@ class LocalLLMSidecarService:
             route=resolution.route if resolution else None,
             accelerator=resolution.accelerator if resolution else None,
             base_url=resolution.base_url if resolution else None,
+            drafter_id=resolution.drafter.drafter_id if resolution and resolution.drafter else None,
+            requested_drafter_id=self._requested_drafter_id,
             last_command=list(command.argv) if command else [],
             degraded_reason=self._last_error,
             last_error=self._last_error,
@@ -412,6 +423,7 @@ def build_server_command(resolution: LLMServeProfileResolution) -> LocalLLMSidec
         return LocalLLMSidecarCommand(server_argv(resolution.binary_path, host, port, resolution.launch))
     options = {
         **{_LAUNCH_OPTIONS[key]: value for key, value in resolution.launch.items()},
+        **(drafter_options(resolution.drafter) if resolution.drafter else {}),
         **_TURN_ISOLATION,
     }
     endpoint = ["--host", host, "--port", str(port)]
@@ -453,13 +465,15 @@ def _fit_installed_launch(resolution: LLMServeProfileResolution) -> LLMServeProf
     """
     launch = dict(resolution.launch)
     fixed = resolution.fixed_launch
+    if resolution.drafter is not None:
+        with_drafter = _fitted_with_drafter(resolution, resolution.drafter.memory_bytes)
+        if with_drafter is not None:
+            return with_drafter
+        resolution = replace(resolution, drafter=None)
     if resolution.accelerator == "cpu" or "ctx_size" not in launch or "gpu_layers" in fixed:
         return resolution
     probe_launch = {key: value for key, value in launch.items() if key not in {"ctx_size", "gpu_layers"}}
-    options = _option_flags(
-        {_LAUNCH_OPTIONS[key]: value for key, value in probe_launch.items() if key in _FIT_KEYS}
-    )
-    fitted = fitted_context(resolution.binary_path, resolution.local_model_path, options)
+    fitted = fitted_context(resolution.binary_path, resolution.local_model_path, fit_flags(launch))
     if "ctx_size" in fixed:
         if fitted is None or fitted < int(launch["ctx_size"]):
             # Without a layer count llama.cpp moves layers to system memory until the context fits.
@@ -469,6 +483,32 @@ def _fit_installed_launch(resolution: LLMServeProfileResolution) -> LLMServeProf
         return replace(resolution, launch=probe_launch)
     launch["ctx_size"] = min(int(launch["ctx_size"]), fitted)
     return replace(resolution, launch=launch)
+
+
+def _fitted_with_drafter(
+    resolution: LLMServeProfileResolution, drafter_bytes: int
+) -> LLMServeProfileResolution | None:
+    """The launch that holds the model and its drafter on the GPU, or None when they do not fit.
+
+    llama.cpp cannot measure a drafter when it fits a model, so its memory is set aside here. A
+    drafter that would push its model or itself into system memory makes replies slower.
+    """
+    context = int(resolution.launch["ctx_size"])
+    fitted = fitted_context(
+        resolution.binary_path,
+        resolution.local_model_path,
+        fit_flags(resolution.launch),
+        extra_gpu_bytes=drafter_bytes,
+    )
+    if fitted is None or fitted < min(context, DRAFTER_MIN_CONTEXT):
+        return None
+    if resolution.fixed_launch & {"ctx_size", "gpu_layers"}:
+        return resolution if fitted >= context else None
+    return replace(resolution, launch={**resolution.launch, "ctx_size": min(context, fitted)})
+
+
+def fit_flags(launch: dict[str, Any]) -> list[str]:
+    return _option_flags({_LAUNCH_OPTIONS[key]: value for key, value in launch.items() if key in _FIT_KEYS})
 
 
 class OwnedProcess(subprocess.Popen[bytes]):

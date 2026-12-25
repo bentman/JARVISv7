@@ -34,9 +34,37 @@ class LocalModelsResponse(BaseModel):
     loaded_model_id: str | None
     loaded_context: int | None
     loaded_accelerator: str | None
+    loaded_with_drafter: bool
     fixed_by_environment: bool
     note: str | None
     os_name: str
+
+
+class MemoryEstimateResponse(BaseModel):
+    gpu_bytes: int
+    gpu_total_bytes: int
+    ram_bytes: int
+    context: int
+    fits: bool
+
+
+class DrafterChoiceResponse(BaseModel):
+    drafter_id: str
+    repository: str
+    method: str
+    source: str
+    target: str
+    size_bytes: int
+    installed: bool
+    recommended: bool
+    active: bool
+    memory: MemoryEstimateResponse | None
+
+
+class DrafterChoicesResponse(BaseModel):
+    choices: list[DrafterChoiceResponse]
+    restart_required: bool
+    note: str | None
 
 
 class HubModelResponse(BaseModel):
@@ -72,8 +100,16 @@ class HubRepositoryResponse(BaseModel):
 
 
 class ModelDownloadRequest(BaseModel):
-    repository: str
-    quantization: str
+    repository: str | None = None
+    quantization: str | None = None
+    drafter_id: str | None = None
+
+    @model_validator(mode="after")
+    def validate_target(self) -> ModelDownloadRequest:
+        version = bool(self.repository and self.quantization)
+        if version == bool(self.drafter_id):
+            raise ValueError("name either a model version or a drafter")
+        return self
 
 
 class ModelDownloadResponse(BaseModel):

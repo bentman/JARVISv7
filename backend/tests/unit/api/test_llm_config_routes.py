@@ -17,6 +17,7 @@ from backend.app.runtimes.llm.local_runtime import LlamaCppLLM
 from backend.app.services import model_library
 from backend.app.services.capability_service import CapabilityService, build_capability_handlers
 from backend.app.services.llm_provider_profiles import LLMProviderProfileStore
+from backend.app.services.model_library import ModelLibrary
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -319,7 +320,9 @@ def test_operator_chooses_a_local_model_and_its_settings(tmp_path, monkeypatch):
     profile = HardwareProfile(os_name="windows", arch="amd64", memory_total_gb=32.0)
     monkeypatch.setattr("backend.app.hardware.profiler.run_profiler", lambda: SimpleNamespace(profile=profile))
     runtime = LlamaCppLLM(context_size=8192)
-    loaded = SimpleNamespace(running=True, model_id="org/Cached:Q4_K_M")
+    loaded = SimpleNamespace(
+        running=True, model_id="org/Cached:Q4_K_M", drafter_id=None, requested_drafter_id="org/D/d-dflash.gguf"
+    )
     client.app.state.jarvis_state = SimpleNamespace(  # type: ignore[attr-defined]
         capability_service=CapabilityService(
             observe=lambda: CapabilityObservation(provider_store_present=True),
@@ -359,6 +362,17 @@ def test_operator_chooses_a_local_model_and_its_settings(tmp_path, monkeypatch):
     assert shown["settings"]["temperature"] == 0.3
     assert shown["setting_sources"] == {"max_tokens": "default", "temperature": "file", "context_size": "you"}
     assert shown["overrides"] == {"context_size": 4096}
+
+    # Without a GPU to hold it, no drafter is offered.
+    drafters = f"{path.removesuffix('settings')}drafters?model_id=org/Cached:Q4_K_M"
+    assert client.get(drafters).json()["choices"] == []
+    monkeypatch.setattr(ModelLibrary, "uses_drafters", staticmethod(lambda _profile: True))
+    monkeypatch.setattr(ModelLibrary, "_memory", lambda *_args: None)
+    monkeypatch.setattr(llm_config, "ModelHub", lambda _store: SimpleNamespace(drafters=lambda _model: []))
+    offered = client.get(drafters).json()
+    assert [(choice["drafter_id"], choice["active"]) for choice in offered["choices"]] == [("none", True)]
+    # The server was started for a drafter that is no longer the choice.
+    assert offered["restart_required"] is True
 
     monkeypatch.setattr(model_library, "load_settings", lambda: Settings(llm_model_id="assistant"))
     fixed = client.put("/config/llm/models/choice", json={"model_id": "org/Cached:Q4_K_M"})

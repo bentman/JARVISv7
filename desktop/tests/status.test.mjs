@@ -97,6 +97,8 @@ test("provider api calls must use their Tauri commands", async () => {
   await providerApi.deleteHubToken();
   await providerApi.getModelDownload();
   await providerApi.startModelDownload("org/m", "Q4_0");
+  await providerApi.getModelDrafters("org/m:Q4_0");
+  await providerApi.startDrafterDownload("org/d/d-dflash.gguf");
   await providerApi.cancelModelDownload();
   await providerApi.updateLlmProfile("profile-1", { name: "Lab" });
   await providerApi.updateLlmSelection({ primary_profile_id: "profile-1" });
@@ -113,6 +115,8 @@ test("provider api calls must use their Tauri commands", async () => {
     { command: "delete_hub_token", args: {} },
     { command: "get_model_download", args: {} },
     { command: "start_model_download", args: { repository: "org/m", quantization: "Q4_0" } },
+    { command: "get_model_drafters", args: { modelId: "org/m:Q4_0" } },
+    { command: "start_drafter_download", args: { drafterId: "org/d/d-dflash.gguf" } },
     { command: "cancel_model_download", args: {} },
     { command: "update_llm_profile", args: { profileId: "profile-1", profile: { name: "Lab" } } },
     { command: "update_llm_selection", args: { selection: { primary_profile_id: "profile-1" } } },

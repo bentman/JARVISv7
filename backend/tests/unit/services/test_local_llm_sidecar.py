@@ -8,6 +8,7 @@ from pathlib import Path
 
 import psutil
 import pytest
+from backend.app.models.drafters import make_drafter
 from backend.app.models.llm_profiles import LLMServeProfileResolution
 from backend.app.services import local_llm_sidecar
 from backend.app.services.local_llm_sidecar import (
@@ -447,6 +448,46 @@ def test_installed_llama_serves_a_preset_fitted_to_the_gpu(
     for line in [*expected, "cache-type-k = q8_0", "cache-ram = 0", "parallel = 1", "cont-batching = false"]:
         assert line in lines
     assert not [line for line in lines if line.startswith(tuple(absent))] or not absent
+
+
+@pytest.mark.parametrize(
+    ("fitted", "fixed", "context", "with_drafter"),
+    [
+        (20480, frozenset(), "20480", True),
+        (4096, frozenset(), "32768", False),
+        (None, frozenset(), "32768", False),
+        (20480, frozenset({"ctx_size"}), "32768", False),
+    ],
+)
+def test_a_drafter_is_served_only_when_it_fits_on_the_gpu_with_its_model(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fitted: int | None, fixed: frozenset[str], context: str,
+    with_drafter: bool,
+) -> None:
+    drafter = make_drafter("org/D", "m-dflash2-Q4_0.gguf", 700 * 1024**2, "reviewed")
+    assert drafter is not None
+    drafter = replace(drafter, path=tmp_path / "m-dflash2-Q4_0.gguf")
+    monkeypatch.setattr(
+        local_llm_sidecar,
+        "fitted_context",
+        lambda _binary, _model, _options, extra_gpu_bytes=0: fitted if extra_gpu_bytes > 700 * 1024**2 else 32768,
+    )
+    service = LocalLLMSidecarService(process_factory=lambda _argv: _FakeProcess())
+
+    started = service.start(
+        replace(
+            _resolution(tmp_path, accelerator="gpu.cuda", launch={"ctx_size": 32768, "gpu_layers": "all"}),
+            drafter=drafter,
+            fixed_launch=fixed,
+        )
+    )
+
+    preset = (tmp_path / "preset.ini").read_text(encoding="utf-8").splitlines()
+    assert f"ctx-size = {context}" in preset
+    expected = {"spec-type = draft-dflash2", "spec-draft-ngl = all", f"spec-draft-model = {drafter.path.as_posix()}"}
+    assert expected <= set(preset) if with_drafter else not [line for line in preset if line.startswith("spec")]
+    assert (started.drafter_id, started.requested_drafter_id) == (
+        drafter.drafter_id if with_drafter else None, drafter.drafter_id,
+    )
 
 
 def _geniex_resolution(tmp_path: Path) -> LLMServeProfileResolution:

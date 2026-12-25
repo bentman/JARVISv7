@@ -599,6 +599,55 @@ test("Your models must save a changed setting, bring back the model's value, and
   }
 });
 
+test("a drafter must show its memory, download, and be used once the operator picks it", async () => {
+  const model = {
+    model_id: "org/Small-GGUF:Q4_K_M", title: "Small", repository: "org/Small-GGUF", quantization: "Q4_K_M",
+    size_bytes: 4e8, store: "huggingface", shipped: false, installed: true, fit: "gpu", base_models: [],
+    settings: {}, setting_sources: {}, overrides: { top_k: 5 },
+  };
+  const gibibyte = 1024 ** 3;
+  const memory = (gpu, fits = true) => ({ gpu_bytes: gpu * gibibyte, gpu_total_bytes: 12 * gibibyte, ram_bytes: gibibyte / 2, context: 32768, fits });
+  const drafter = (id, extra) => ({ drafter_id: id, repository: id.split("/").slice(0, 2).join("/"), method: "DFlash2", source: "reviewed", target: "", size_bytes: 7e8, installed: false, recommended: false, active: false, ...extra });
+  let installed = false;
+  let chosen = null;
+  const app = await started({ responses: {
+    get_local_models: () => ({ models: [{ ...model, overrides: { ...model.overrides, ...(chosen && { drafter: chosen }) } }], selected_model_id: model.model_id, loaded_model_id: model.model_id, fixed_by_environment: false, note: null }),
+    get_model_drafters: () => ({
+      note: null,
+      restart_required: installed && chosen !== "none",
+      choices: [
+        { ...drafter("none"), repository: "", method: "", source: "", size_bytes: 0, installed: true, active: !installed || chosen === "none", memory: memory(7.8) },
+        drafter("a/D/d-dflash2.gguf", { recommended: true, installed, active: installed && chosen !== "none", memory: memory(9.4) }),
+        drafter("b/Big/big-dflash2.gguf", { source: "declared", memory: memory(10.5, false) }),
+      ],
+    }),
+    start_drafter_download: () => {
+      installed = true;
+      return { download: { repository: "a/D", quantization: "drafter", state: "running", total_bytes: 7e8, downloaded_bytes: 0, error: null } };
+    },
+    get_model_download: () => ({ download: installed ? { repository: "a/D", quantization: "drafter", state: "completed", total_bytes: 7e8, downloaded_bytes: 7e8, error: null } : null }),
+    save_local_model_settings: ({ settings }) => {
+      chosen = settings.drafter;
+      return { restart_required: true };
+    },
+  } });
+  try {
+    app.$("#advanced-controls-trigger").click();
+    await app.until(() => app.$(".model-drafters li"), "the drafter choices");
+    assert.match(app.$(".model-drafters").textContent, /9\.4 GB GPU, 0\.5 GB RAM/);
+    assert.match(app.$(".model-drafters").textContent, /Too big for the GPU, so it is not used/);
+    assert.match(app.$(".model-library").textContent, /About 7\.8 of 12\.0 GB GPU memory/);
+    app.$('[data-focus-key="model:drafter-download:a/D/d-dflash2.gguf"]').click();
+    await app.until(() => app.$(".model-library").textContent.includes("About 9.4 of 12.0 GB GPU memory"), "the new estimate");
+    await app.until(() => app.$(".advanced-restart") && !app.$(".advanced-restart").hidden, "the restart notice");
+    app.$('[data-focus-key="model:drafter-use:none"]').click();
+    await app.until(() => app.$(".model-library").textContent.includes("About 7.8 of 12.0 GB GPU memory"), "the estimate without a drafter");
+    assert.deepEqual(app.calls.find((call) => call.command === "save_local_model_settings").args.settings, { top_k: 5, drafter: "none" });
+  } finally {
+    app.close();
+  }
+});
+
 test("Explore must search, download the chosen version, and show the model once it is on this computer", async () => {
   const hubModel = { repository: "org/Small-GGUF", downloads: 1200, likes: 3, updated_at: null, gated: false, architecture: "qwen3", parameters: 6e8, context_length: 4096 };
   const installed = {

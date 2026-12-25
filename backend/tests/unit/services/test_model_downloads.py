@@ -10,7 +10,7 @@ from backend.app.core.capabilities import HardwareProfile
 from backend.app.models import library
 from backend.app.models.gguf import GgufDetails
 from backend.app.models.library import list_local_models
-from backend.app.services import model_downloads, model_hub
+from backend.app.services import model_downloads, model_hub, model_library
 from backend.app.services.llm_provider_profiles import LLMProviderProfileStore
 from backend.app.services.model_downloads import ModelDownloads, delete_local_model
 from backend.app.services.model_hub import ModelHub, ModelHubError
@@ -210,6 +210,67 @@ def test_deleting_one_version_keeps_the_others_and_never_the_model_in_use(
     assert listed() == {"org/M-GGUF:Q8_0"}
     delete_local_model(models, "org/M-GGUF:Q8_0", _GPU, None)
     assert not folder.exists()
+
+
+def test_declared_drafters_are_offered_downloaded_and_kept_while_in_use(
+    cache: Path, tmp_path: Path, monkeypatch
+) -> None:
+    def repository(name: str, files: dict[str, int]) -> SimpleNamespace:
+        return SimpleNamespace(
+            id=name, tags=["superseded"] if "Old" in name else [],
+            siblings=[SimpleNamespace(rfilename=file, size=size) for file, size in files.items()],
+        )
+
+    found = {
+        "org/M-GGUF": repository("org/M-GGUF", {"M-Q4_K_M.gguf": 9000}),
+        "org/M": repository("org/M", {}),
+        "org/D": repository("org/D", {"m-dflash-Q8_0.gguf": 900, "m-dflash-Q4_0.gguf": 500}),
+        "org/Old": repository("org/Old", {"m-dflash2-Q4_0.gguf": 500}),
+    }
+    asked: list[object] = []
+
+    def declared(**search):
+        asked.append(search["filter"])
+        return [found["org/Old"], found["org/D"]]
+
+    monkeypatch.setattr(model_hub, "_drafter_lists", {})
+    monkeypatch.setattr(
+        model_hub, "HfApi",
+        lambda token: SimpleNamespace(model_info=lambda name, **_k: found[name], list_models=declared),
+    )
+    monkeypatch.setattr(model_library, "draft_methods", lambda: frozenset({"draft-dflash"}))
+    monkeypatch.setattr(model_library, "memory_estimate", lambda *_a, **_k: None)
+    write_gguf(cache / "models--org--M-GGUF" / "snapshots" / "abc" / "M-Q4_K_M.gguf")
+    store = LLMProviderProfileStore(tmp_path / "operator.sqlite", tmp_path / ".env")
+    hub, models = ModelHub(store), ModelLibrary(store)
+    model_id, drafter_id = "org/M-GGUF:Q4_K_M", "org/D/m-dflash-Q4_0.gguf"
+    model = models.model(model_id)
+
+    choices = models.drafter_choices(model, _GPU, hub.drafters(model))
+    assert asked == [["base_model:drafter:org/M", "gguf"]]
+    assert [(item.drafter.drafter_id if item.drafter else None, item.active) for item in choices] == [
+        (None, True), (drafter_id, False),
+    ]
+    with pytest.raises(ValueError, match="not downloaded"):
+        models.save_settings(model_id, {"drafter": drafter_id})
+
+    target = cache / "models--org--D" / "snapshots" / "abc" / "m-dflash-Q4_0.gguf"
+    _downloader(monkeypatch, f"import pathlib; p=pathlib.Path({str(target)!r}); p.parent.mkdir(parents=True); p.write_text('x')")
+    downloads = ModelDownloads()
+    monkeypatch.setattr(model_downloads, "_require_space", lambda *_args: None)
+    with pytest.raises(ModelHubError, match="no drafter named"):
+        downloads.start_drafter(hub, "org/M-GGUF/M-Q4_K_M.gguf")
+    downloads.start_drafter(hub, drafter_id)
+    _wait(downloads, "completed")
+
+    # A publisher's own claim is offered, never chosen for the operator.
+    assert models.drafter(model) is None
+    assert models.save_settings(model_id, {"drafter": drafter_id}) == ({"drafter": drafter_id}, True)
+    with pytest.raises(ValueError, match="uses this drafter"):
+        delete_local_model(models, drafter_id, _GPU, model_id)
+    models.save_settings(model_id, {"drafter": "none"})
+    delete_local_model(models, drafter_id, _GPU, model_id)
+    assert not target.exists()
 
 
 def test_a_refused_token_is_not_stored(cache: Path, tmp_path: Path, monkeypatch) -> None:

@@ -25,6 +25,31 @@ _SNAPDRAGON = replace(
 )
 
 
+def test_a_memory_estimate_shortens_the_context_before_spilling_out_of_the_gpu(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    binary = tmp_path / "llama.exe"
+    binary.write_bytes(b"x")
+    monkeypatch.setattr(llama_runtime, "find_installed_llama", lambda: binary)
+    monkeypatch.setattr(llama_runtime, "_run", lambda *_args: "printing...\nCUDA0 5000 3200 300\nHost 400 0 50\n")
+    mebibyte = 1024**2
+
+    def estimate(gpu_mib: int, *, extra: int = 0, fixed: bool = False) -> tuple[int, int, int, bool]:
+        found = llama_runtime.memory_estimate(
+            tmp_path / "model.gguf", [], 32768, fixed_context=fixed, extra_gpu_bytes=extra * mebibyte,
+            gpu_total_bytes=gpu_mib * mebibyte,
+        )
+        assert found is not None
+        return found.gpu_bytes // mebibyte, found.ram_bytes // mebibyte, found.context, found.fits
+
+    # The server leaves 1 GiB free and other programs hold about half that.
+    assert estimate(12288) == (8500, 450, 32768, True)
+    assert estimate(12288, extra=1700) == (10200, 450, 32768, True)
+    assert estimate(10240, extra=1700) == (8700, 450, 17408, True)
+    assert estimate(10240, extra=1700, fixed=True) == (8704, 1946, 32768, False)
+    assert estimate(6144) == (4608, 1542, 4096, False)
+
+
 class _Host:
     """The shipped catalog on a host whose installed commands and helper builds the test chooses."""
 

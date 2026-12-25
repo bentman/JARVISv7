@@ -36,7 +36,7 @@ _NUMBER_BOUNDS: dict[str, tuple[type, float, float]] = {
     "gpu_layers": (int, 0, 999),
 }
 _CACHE_TYPES = ("f16", "q8_0")
-SETTING_FIELDS = (*_NUMBER_BOUNDS, "cache_type")
+SETTING_FIELDS = (*_NUMBER_BOUNDS, "cache_type", "drafter")
 
 
 class ModelSettingsError(ValueError):
@@ -92,11 +92,24 @@ def cached_weights(entry: ModelEntry) -> Path | None:
     source = entry.source
     if source.get("type") != "huggingface" or not source.get("repo_id") or not source.get("file"):
         return None
-    for snapshot in _snapshots(repository_folder(str(source["repo_id"]))):
-        path = snapshot / str(source["file"])
+    return cached_file(str(source["repo_id"]), str(source["file"]))
+
+
+def cached_file(repository: str, file: str) -> Path | None:
+    for snapshot in _snapshots(repository_folder(repository)):
+        path = snapshot / file
         if path.is_file() and path.stat().st_size > 0:
             return path
     return None
+
+
+def repository_files(repository: str) -> dict[str, Path]:
+    """The repository's GGUF files on this computer, by their path inside it."""
+    files: dict[str, Path] = {}
+    for snapshot in _snapshots(repository_folder(repository)):
+        for path in snapshot.rglob("*.gguf"):
+            files.setdefault(path.relative_to(snapshot).as_posix(), path)
+    return files
 
 
 # A drafter guesses ahead for one particular model and cannot answer on its own. "MTP" counts only
@@ -108,10 +121,14 @@ _DRAFTER_ARCHITECTURE = re.compile(r"^(?:dflash.*|eagle3|.*-assistant)$")
 _PLAIN_SIZE = re.compile(r"^(\d+(?:\.\d+)?)([BM])$", re.IGNORECASE)
 
 
+def is_drafter_name(path: PurePath) -> bool:
+    return _DRAFTER_NAME.search(path.stem) is not None
+
+
 def is_weights(path: PurePath) -> bool:
     """Whether a file's name fits a model, not a vision part, drafter, or calibration data."""
     name = path.name.casefold()
-    if "mmproj" in name or _DRAFTER_NAME.search(path.stem):
+    if "mmproj" in name or is_drafter_name(path):
         return False
     # Calibration data has no quantization; a model's name can mention the data it was made with.
     return "imatrix" not in name or _QUANT.search(path.stem) is not None
@@ -187,6 +204,9 @@ def validate_overrides(model: LocalModel, raw: dict[str, Any]) -> dict[str, Any]
             if value not in _CACHE_TYPES:
                 raise ModelSettingsError(f"cache_type must be one of: {', '.join(_CACHE_TYPES)}")
             cleaned[key] = value
+            continue
+        if key == "drafter":
+            cleaned[key] = str(value)
             continue
         kind, low, high = _NUMBER_BOUNDS[key]
         if key == "context_size" and model.details and model.details.context_length:

@@ -44,6 +44,7 @@ def prepare_managed_local_llm(
     route: str = "voice_chat",
     readiness_probe: ReadinessProbe | None = None,
     geniex_unavailable: str | None = None,
+    drafter_unavailable: str | None = None,
     library: ModelLibrary | None = None,
 ) -> ManagedLocalLLMStartup:
     resolved_settings = settings or load_settings()
@@ -84,6 +85,12 @@ def prepare_managed_local_llm(
                 resolution = cpu_resolution
         if library:
             resolution = library.configure(resolution)
+        if drafter_unavailable and resolution.drafter:
+            resolution = replace(
+                resolution,
+                drafter=None,
+                selected_reason=f"{resolution.selected_reason}; without its drafter: {drafter_unavailable}",
+            )
         if choice.note:
             resolution = replace(resolution, selected_reason=f"{resolution.selected_reason}; {choice.note}")
     except ModelCatalogError as exc:
@@ -102,7 +109,7 @@ def prepare_managed_local_llm(
     context_size = int(resolution.launch.get("ctx_size", 2048))
     geniex = resolution.server == "geniex"
 
-    def fall_back_from_geniex(reason: str) -> ManagedLocalLLMStartup:
+    def fall_back(*, geniex_reason: str | None = None, drafter_reason: str | None = None) -> ManagedLocalLLMStartup:
         sidecar.stop()
         return prepare_managed_local_llm(
             profile,
@@ -111,7 +118,8 @@ def prepare_managed_local_llm(
             settings=resolved_settings,
             route=route,
             readiness_probe=readiness_probe,
-            geniex_unavailable=reason,
+            geniex_unavailable=geniex_reason or geniex_unavailable,
+            drafter_unavailable=drafter_reason or drafter_unavailable,
             library=library,
         )
 
@@ -119,7 +127,7 @@ def prepare_managed_local_llm(
     if not status.running:
         # A held endpoint blocks llama.cpp too, so only GenieX's own failures fall back.
         if geniex and (status.last_error or "").startswith("Degraded-sidecar-start-failed"):
-            return fall_back_from_geniex(str(status.last_error))
+            return fall_back(geniex_reason=str(status.last_error))
         return ManagedLocalLLMStartup(
             runtime=None,
             sidecar=sidecar,
@@ -139,7 +147,9 @@ def prepare_managed_local_llm(
         context_size = served_context or context_size
     if not ready:
         if geniex:
-            return fall_back_from_geniex(reason)
+            return fall_back(geniex_reason=reason)
+        if status.drafter_id:
+            return fall_back(drafter_reason=reason)
         sidecar.stop()
         return ManagedLocalLLMStartup(
             runtime=None,
@@ -151,6 +161,10 @@ def prepare_managed_local_llm(
         resolution = replace(
             resolution, selected_reason=f"{resolution.selected_reason}, {context_size}-token context"
         )
+
+    if resolution.drafter:
+        used = f"with drafter {status.drafter_id}" if status.drafter_id else "its drafter does not fit on the GPU"
+        resolution = replace(resolution, selected_reason=f"{resolution.selected_reason}, {used}")
 
     def recover_sidecar() -> LocalLLMSidecarStatus:
         status = sidecar.restart(resolution)

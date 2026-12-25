@@ -755,6 +755,7 @@ function renderProviderPanel(containerEl, payload, models) {
       confirm: providerOptions.confirm,
       downloading: download.running,
       onDownload: (model) => download.start(model.repository, model.quantization),
+      onDownloadDrafter: download.startDrafter,
       onDeleted: () => explorer.refresh(),
       shownModelId,
       firstAnswer: firstAnswerName(payload),

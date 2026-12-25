@@ -1169,9 +1169,12 @@ def build_capability_handlers(
 
             if model_downloads is None:
                 raise CapabilityServiceError(503, "unavailable", "model downloads are unavailable")
+            hub = ModelHub(provider_store_factory())
+            if drafter_id := arguments.get("drafter_id"):
+                return asdict(model_downloads.start_drafter(hub, drafter_id))
             return asdict(
                 model_downloads.start(
-                    ModelHub(provider_store_factory()),
+                    hub,
                     arguments["repository"],
                     arguments["quantization"],
                     run_profiler().profile,

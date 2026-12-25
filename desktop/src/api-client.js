@@ -108,6 +108,7 @@ export function createApiClient(invoke) {
     chooseLocalModel: (modelId) => invokeMemory(invoke, "choose_local_model", { modelId }),
     saveLocalModelSettings: (modelId, settings) =>
       invokeMemory(invoke, "save_local_model_settings", { modelId, settings }),
+    getModelDrafters: (modelId) => invokeMemory(invoke, "get_model_drafters", { modelId }),
     openModelFolder: (modelId) => invoke("open_model_folder", { modelId }),
     deleteLocalModel: (modelId) => invokeMemory(invoke, "delete_local_model", { modelId }),
     searchModelHub: (query, order) => invokeMemory(invoke, "search_model_hub", { query, order }),
@@ -118,6 +119,7 @@ export function createApiClient(invoke) {
     getModelDownload: () => invokeMemory(invoke, "get_model_download"),
     startModelDownload: (repository, quantization) =>
       invokeMemory(invoke, "start_model_download", { repository, quantization }),
+    startDrafterDownload: (drafterId) => invokeMemory(invoke, "start_drafter_download", { drafterId }),
     cancelModelDownload: () => invokeMemory(invoke, "cancel_model_download"),
     createLlmProfile: (profile) => invokeMemory(invoke, "create_llm_profile", { profile }),
     updateLlmProfile: (profileId, profile) =>

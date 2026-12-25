@@ -7,6 +7,8 @@ from backend.app.actions import catalog
 from backend.app.api.app import ApiState, loaded_model_id
 from backend.app.api.dependencies import get_api_state, get_optional_capability_service
 from backend.app.api.schemas.llm_config import (
+    DrafterChoiceResponse,
+    DrafterChoicesResponse,
     HubModelResponse,
     HubRepositoryResponse,
     HubSearchResponse,
@@ -26,12 +28,14 @@ from backend.app.api.schemas.llm_config import (
     LocalModelResponse,
     LocalModelSettingsWrite,
     LocalModelsResponse,
+    MemoryEstimateResponse,
     ModelDownloadRequest,
     ModelDownloadResponse,
     ModelDownloadStatusResponse,
     SecretRotationResponse,
 )
 from backend.app.core.paths import REPO_ROOT
+from backend.app.models.drafters import NO_DRAFTER
 from backend.app.models.library import (
     LocalModel,
     ModelSettingsError,
@@ -55,7 +59,7 @@ from backend.app.services.llm_provider_service import (
 from backend.app.services.model_downloads import DownloadStatus
 from backend.app.services.model_downloads import delete_local_model as delete_model_files
 from backend.app.services.model_hub import ModelHub, ModelHubError, SearchOrder
-from backend.app.services.model_library import ModelLibrary
+from backend.app.services.model_library import DrafterChoice, ModelLibrary
 from fastapi import APIRouter, Depends, HTTPException
 
 router = APIRouter()
@@ -167,15 +171,61 @@ def get_local_models(state: ApiState = Depends(get_api_state)) -> LocalModelsRes
     library = ModelLibrary(_store())
     loaded = loaded_model_id(state)
     runtime = _managed_runtime(state) if loaded else None
+    status = state.local_llm_sidecar.status() if state.local_llm_sidecar else None
     return LocalModelsResponse(
         models=[_local_model_response(model, library, state) for model in library.models()],
         selected_model_id=library.selected_id(state.profile),
         loaded_model_id=loaded,
         loaded_context=runtime.context_size if runtime else None,
         loaded_accelerator=runtime.accelerator if runtime else None,
+        loaded_with_drafter=bool(loaded and status and status.drafter_id),
         fixed_by_environment=library.fixed_by_environment,
         note=library.choice().note,
         os_name=state.profile.os_name,
+    )
+
+
+def _drafter_response(choice: DrafterChoice, gpu_total_bytes: int) -> DrafterChoiceResponse:
+    drafter, memory = choice.drafter, choice.memory
+    return DrafterChoiceResponse(
+        drafter_id=drafter.drafter_id if drafter else NO_DRAFTER,
+        repository=drafter.repository if drafter else "",
+        method=drafter.method if drafter else "",
+        source=drafter.source if drafter else "",
+        target=drafter.target if drafter else "",
+        size_bytes=drafter.size_bytes if drafter else 0,
+        installed=drafter.installed if drafter else True,
+        recommended=choice.recommended,
+        active=choice.active,
+        memory=MemoryEstimateResponse(**asdict(memory), gpu_total_bytes=gpu_total_bytes) if memory else None,
+    )
+
+
+@router.get("/config/llm/models/drafters", response_model=DrafterChoicesResponse)
+def get_model_drafters(model_id: str, state: ApiState = Depends(get_api_state)) -> DrafterChoicesResponse:
+    library = ModelLibrary(_store())
+    try:
+        model = library.model(model_id)
+    except ModelSettingsError as exc:
+        raise _model_error(exc) from exc
+    if not library.uses_drafters(state.profile):
+        return DrafterChoicesResponse(choices=[], restart_required=False, note=None)
+    note = None
+    try:
+        published = ModelHub(_store()).drafters(model)
+    except (ModelHubError, SecretStoreLockedError) as exc:
+        published, note = [], f"Only the drafters JARVIS already knows are listed. {exc}"
+    choices = library.drafter_choices(model, state.profile, published)
+    status = state.local_llm_sidecar.status() if state.local_llm_sidecar else None
+    active = next((choice for choice in choices if choice.active), None)
+    active_id = active.drafter.drafter_id if active and active.drafter else None
+    total = int((state.profile.gpu_vram_gb or 0) * 1024**3)
+    return DrafterChoicesResponse(
+        choices=[_drafter_response(choice, total) for choice in choices],
+        restart_required=bool(
+            status and status.running and status.model_id == model_id and status.requested_drafter_id != active_id
+        ),
+        note=note,
     )
 
 
@@ -295,6 +345,13 @@ def get_model_download(state: ApiState = Depends(get_api_state)) -> ModelDownloa
     return _download_response(state.model_downloads.status())
 
 
+def _start_download(request: ModelDownloadRequest, state: ApiState) -> DownloadStatus:
+    hub = ModelHub(_store())
+    if request.drafter_id:
+        return state.model_downloads.start_drafter(hub, request.drafter_id)
+    return state.model_downloads.start(hub, str(request.repository), str(request.quantization), state.profile)
+
+
 @router.post("/config/llm/download", response_model=ModelDownloadStatusResponse)
 def start_model_download(
     request: ModelDownloadRequest,
@@ -305,10 +362,8 @@ def start_model_download(
         started = execute_operator_action(
             actions,
             catalog.LOCAL_MODEL_DOWNLOAD,
-            request.model_dump(),
-            lambda: state.model_downloads.start(
-                ModelHub(_store()), request.repository, request.quantization, state.profile
-            ),
+            request.model_dump(exclude_none=True),
+            lambda: _start_download(request, state),
         )
     except (ModelHubError, SecretStoreLockedError) as exc:
         raise _model_error(exc) from exc

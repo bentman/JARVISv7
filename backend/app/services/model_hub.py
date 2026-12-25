@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -12,6 +13,7 @@ from typing import Any, Literal
 import httpx
 from backend.app.core.capabilities import HardwareProfile
 from backend.app.hardware.llama_runtime import host_servers, memory_fit
+from backend.app.models.drafters import Drafter, make_drafter, original_model
 from backend.app.models.gguf import GgufDetails, parse_gguf_header
 from backend.app.models.library import LocalModel, gguf_versions, is_drafter, is_weights
 from backend.app.services.llm_provider_profiles import LLMProviderProfileStore
@@ -38,6 +40,10 @@ _UNCOMPRESSED = frozenset({"F32", "F16", "BF16"})
 _LOW_BITS = re.compile(r"Q[1-3]_")
 # Room for the conversation beside the model on the GPU.
 _CONTEXT_BYTES = 2 * 1024**3
+# A drafter list is read again each time a setting changes, but publishers rarely change it.
+_DRAFTER_LIST_SECONDS = 600.0
+_DRAFTER_REPOSITORIES = 6
+_drafter_lists: dict[str, tuple[float, list[tuple[str, str, int, str, str]]]] = {}
 
 
 class ModelHubError(RuntimeError):
@@ -157,9 +163,60 @@ class ModelHub:
             versions=_with_recommendation(versions, profile),
         )
 
+    def drafters(self, model: LocalModel) -> list[Drafter]:
+        """Drafters published with this model, or whose publisher declares them made for it."""
+        read_at, found = _drafter_lists.get(model.repository, (0.0, []))
+        if not read_at or time.monotonic() - read_at > _DRAFTER_LIST_SECONDS:
+            with _hub_errors(model.repository):
+                found = self._published_drafters(model)
+            _drafter_lists[model.repository] = (time.monotonic(), found)
+        return [drafter for item in found if (drafter := make_drafter(*item))]
+
+    def drafter(self, drafter_id: str) -> Drafter:
+        repository, file = "/".join(drafter_id.split("/")[:2]), "/".join(drafter_id.split("/")[2:])
+        with _hub_errors(repository):
+            info = HfApi(token=self._api_token()).model_info(
+                repository, files_metadata=True, timeout=_TIMEOUT_SECONDS
+            )
+        size = _gguf_sizes(info).get(file)
+        drafter = make_drafter(info.id, file, size, "declared") if size else None
+        if drafter is None:
+            raise ModelHubError(f"{repository} has no drafter named {file or 'that'}.")
+        return drafter
+
+    def _published_drafters(self, model: LocalModel) -> list[tuple[str, str, int, str, str]]:
+        api = HfApi(token=self._api_token())
+        own = api.model_info(model.repository, files_metadata=True, timeout=_TIMEOUT_SECONDS)
+        found = [(model.repository, file, size, "model", "") for file, size in _gguf_sizes(own).items()]
+        target, exact = original_model(model)
+        try:
+            # Declarations are matched exactly, and a model file can spell the name differently.
+            target = api.model_info(target, timeout=_TIMEOUT_SECONDS).id
+        except RepositoryNotFoundError:
+            return found
+        declared = api.list_models(
+            filter=[f"base_model:drafter:{target}", "gguf"], sort="downloads", expand=["tags"],
+            limit=_DRAFTER_REPOSITORIES,
+        )
+        for item in declared:
+            if "superseded" in (item.tags or []):
+                continue
+            info = api.model_info(item.id, files_metadata=True, timeout=_TIMEOUT_SECONDS)
+            source = "declared" if exact else "base"
+            found.extend((info.id, file, size, source, target) for file, size in _gguf_sizes(info).items())
+        return found
+
     def _api_token(self) -> str | bool:
         # False keeps the library from looking for a token again after none was found.
         return self.token() or False
+
+
+def _gguf_sizes(info: Any) -> dict[str, int]:
+    return {
+        sibling.rfilename: int(sibling.size or 0)
+        for sibling in info.siblings or []
+        if sibling.rfilename.endswith(".gguf")
+    }
 
 
 def download_fit(profile: HardwareProfile, size_bytes: int) -> str:

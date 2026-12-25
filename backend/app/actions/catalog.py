@@ -402,8 +402,9 @@ def _provider(observation: CapabilityObservation) -> tuple[CapabilityDescriptor,
                 **common,
                 "input_schema": {
                     "type": "object",
-                    "properties": {"repository": _MODEL_ID, "quantization": _MODEL_ID},
-                    "required": ["repository", "quantization"],
+                    "properties": {"repository": _MODEL_ID, "quantization": _MODEL_ID, "drafter_id": _MODEL_ID},
+                    # A version of a model, or the drafter that speeds one up.
+                    "oneOf": [{"required": ["repository", "quantization"]}, {"required": ["drafter_id"]}],
                     "additionalProperties": False,
                 },
             },

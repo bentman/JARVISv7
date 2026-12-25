@@ -12,8 +12,17 @@ from pathlib import Path
 from backend.app.core.capabilities import HardwareProfile
 
 _PROBE_TIMEOUT_SECONDS = 15.0
+# The shortest context `fit-params` settles for.
+_SHORTEST_CONTEXT = 4096
 _BUILD = re.compile(r"build (\d+)")
 _FITTED = re.compile(r"-c (\d+) -ngl (-?\d+)")
+# Each line of `--fit-print` is a device, then its MiB for the model, its context, and its work space.
+_MEMORY_USE = re.compile(r"^(\S+) (\d+) (\d+) (\d+)\s*$", re.MULTILINE)
+_DRAFT_METHOD = re.compile(r"\bdraft-[a-z0-9]+")
+# GPU memory `fit-params` leaves free by default.
+_FIT_MARGIN_BYTES = 1024**3
+# GPU memory other programs and the desktop usually hold.
+_SHARED_GPU_BYTES = 512 * 1024**2
 _GENIEX_VERSION = re.compile(r"GenieX CLI Version:\s*(v?[\d.]+[\w.-]*)")
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # GenieX has no device listing; each compute unit is a backend library shipped beside it.
@@ -30,6 +39,14 @@ class InstalledLlama:
     path: Path
     build: str
     devices: str
+
+
+@dataclass(frozen=True, slots=True)
+class MemoryEstimate:
+    gpu_bytes: int
+    ram_bytes: int
+    context: int
+    fits: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,8 +160,50 @@ def memory_fit(profile: HardwareProfile, model_bytes: int) -> str:
     return "too_large"
 
 
-def fitted_context(binary: Path, model: Path, options: list[str]) -> int | None:
+def draft_methods() -> frozenset[str]:
+    """The kinds of drafter the installed llama.cpp can run."""
+    installed = find_installed_llama()
+    if installed is None:
+        return frozenset()
+    stat = installed.stat()
+    return _probe_draft_methods(installed, stat.st_mtime_ns, stat.st_size)
+
+
+def memory_estimate(
+    model: Path,
+    options: list[str],
+    context: int,
+    *,
+    fixed_context: bool,
+    extra_gpu_bytes: int,
+    gpu_total_bytes: int,
+) -> MemoryEstimate | None:
+    """What the model needs here, with the context shortened to fit the GPU when it may be.
+
+    An estimate from total memory, for display only. The server fits the model to free memory.
+    """
+    installed = find_installed_llama()
+    if installed is None:
+        return None
+    used = _memory_use(installed, model, tuple(options), context)
+    if used is None:
+        return None
+    gpu_fixed, gpu_context, ram_bytes = used
+    usable = gpu_total_bytes - _FIT_MARGIN_BYTES - _SHARED_GPU_BYTES
+    room = usable - gpu_fixed - extra_gpu_bytes
+    served = context
+    if not fixed_context and gpu_context > room:
+        served = max(_SHORTEST_CONTEXT, int(context * room / gpu_context) // 256 * 256)
+    needed = gpu_fixed + gpu_context * served // context + extra_gpu_bytes
+    # What the GPU cannot hold stays in system memory.
+    spilled = max(0, needed - usable)
+    return MemoryEstimate(needed - spilled, ram_bytes + spilled, served, not spilled)
+
+
+def fitted_context(binary: Path, model: Path, options: list[str], *, extra_gpu_bytes: int = 0) -> int | None:
     """Largest context that keeps the whole model on the GPU now, or None when it does not fit."""
+    if extra_gpu_bytes:
+        options = [*options, "--fit-target", str((_FIT_MARGIN_BYTES + extra_gpu_bytes) // 1024**2)]
     try:
         output = _run(binary, "fit-params", "--model", str(model), *options)
     except LlamaRuntimeError:
@@ -165,6 +224,34 @@ def _probe(path: Path, _modified_ns: int, _size: int) -> InstalledLlama:
         build=match.group(1),
         devices=_run(path, "serve", "--list-devices"),
     )
+
+
+@lru_cache(maxsize=4)
+def _probe_draft_methods(path: Path, _modified_ns: int, _size: int) -> frozenset[str]:
+    try:
+        return frozenset(_DRAFT_METHOD.findall(_run(path, "serve", "--help")))
+    except LlamaRuntimeError:
+        return frozenset()
+
+
+@lru_cache(maxsize=64)
+def _memory_use(binary: Path, model: Path, options: tuple[str, ...], context: int) -> tuple[int, int, int] | None:
+    """GPU bytes that stay the same, GPU bytes that grow with the context, and system memory bytes."""
+    try:
+        output = _run(
+            binary, "fit-params", "--model", str(model), "--fit-print", "on",
+            "--ctx-size", str(context), *options,
+        )
+    except LlamaRuntimeError:
+        return None
+    fixed = growing = ram = 0
+    for device, *amounts in _MEMORY_USE.findall(output):
+        weights, kept, work = (int(amount) * 1024**2 for amount in amounts)
+        if device == "Host":
+            ram += weights + kept + work
+        else:
+            fixed, growing = fixed + weights + work, growing + kept
+    return (fixed, growing, ram) if fixed else None
 
 
 @lru_cache(maxsize=4)

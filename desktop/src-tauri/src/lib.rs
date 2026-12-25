@@ -47,6 +47,8 @@ use backend::{
     delete_local_model as backend_delete_local_model,
     search_model_hub as backend_search_model_hub,
     get_hub_repository as backend_get_hub_repository,
+    get_model_drafters as backend_get_model_drafters,
+    start_drafter_download as backend_start_drafter_download,
     get_hub_token as backend_get_hub_token,
     save_hub_token as backend_save_hub_token,
     delete_hub_token as backend_delete_hub_token,
@@ -415,6 +417,34 @@ async fn delete_local_model(
     let client = state.http_client.clone();
     tauri::async_runtime::spawn_blocking(move || {
         backend_delete_local_model(&client, &base_url, &model_id)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn get_model_drafters(
+    model_id: String,
+    state: State<'_, DesktopState>,
+) -> Result<String, String> {
+    let base_url = backend_base_url(&state)?;
+    let client = state.http_client.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        backend_get_model_drafters(&client, &base_url, &model_id)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn start_drafter_download(
+    drafter_id: String,
+    state: State<'_, DesktopState>,
+) -> Result<String, String> {
+    let base_url = backend_base_url(&state)?;
+    let client = state.http_client.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        backend_start_drafter_download(&client, &base_url, &drafter_id)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -1221,6 +1251,8 @@ pub fn run() {
             delete_local_model,
             search_model_hub,
             get_hub_repository,
+            get_model_drafters,
+            start_drafter_download,
             get_hub_token,
             save_hub_token,
             delete_hub_token,

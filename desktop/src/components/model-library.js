@@ -1,4 +1,5 @@
 // The models on this computer: what each one is, which one answers, and how it is served.
+import { createDrafterChoices, memoryText } from "./model-drafters.js";
 import { button, buttonRow, facts, field, listRow, option, statusBadge } from "./ui/dom.js";
 import { confirmDestructive } from "./ui/confirm.js";
 import { errorMessage } from "./ui/format.js";
@@ -71,13 +72,13 @@ function pathButton(model, payload, openFolder) {
   return node;
 }
 
-function modelFacts(model, payload, openFolder) {
+function modelFacts(model, payload, openFolder, memory) {
   const loaded = model.model_id === payload.loaded_model_id;
   const accelerator = String(payload.loaded_accelerator || "").split(".")[0].toUpperCase();
   const entries = [
-    ["Running now", loaded && payload.loaded_context && `${accelerator}, ${payload.loaded_context.toLocaleString()}-token context`],
+    ["Running now", loaded && payload.loaded_context && `${accelerator}, ${payload.loaded_context.toLocaleString()}-token context${payload.loaded_with_drafter ? ", with its drafter" : ""}`],
     ["File", `${model.quantization}, ${formatSize(model.size_bytes)}`],
-    ["On this computer", FIT_TEXT[model.fit] || model.fit],
+    ["On this computer", memory],
     ["Longest context", model.context_length && `${model.context_length.toLocaleString()} tokens`],
     ["Type", [model.architecture, model.size_label, model.expert_count && `${model.expert_count} experts`].filter(Boolean).join(", ")],
     ["Made from", (model.base_models || []).join(", ")],
@@ -209,6 +210,7 @@ function settingsForm(initial, handlers, callbacks) {
 export function createModelLibrary(initial, handlers, callbacks = {}) {
   let payload = initial;
   let shownId = callbacks.shownModelId;
+  let drafters = null;
   const root = element("div", "", "model-library");
   const status = element("p", "", "panel-notice");
   status.setAttribute("aria-live", "polite");
@@ -248,7 +250,27 @@ export function createModelLibrary(initial, handlers, callbacks = {}) {
     }
   };
 
+  const drafterChoices = (model, memory) => createDrafterChoices(model, handlers, {
+    confirm: callbacks.confirm,
+    downloading: callbacks.downloading,
+    onDownload: callbacks.onDownloadDrafter,
+    onRestartRequired: callbacks.onRestartRequired,
+    onMemory: (estimate) => { memory.textContent = memoryText(estimate); },
+    save: async (drafter) => {
+      const { overrides } = payload.models.find((item) => item.model_id === model.model_id) || model;
+      await handlers.saveLocalModelSettings(model.model_id, { ...overrides, drafter });
+      payload = await handlers.getLocalModels();
+      const pane = () => root.querySelector('[data-scroll-key="library-detail"]');
+      const scroll = pane()?.scrollTop || 0;
+      render();
+      if (pane()) pane().scrollTop = scroll;
+    },
+  });
+
   const detail = (model) => {
+    const memory = element("span", FIT_TEXT[model.fit] || model.fit);
+    drafters = model.installed ? drafterChoices(model, memory) : null;
+    drafters?.load();
     const chosen = model.model_id === payload.selected_model_id;
     const inUse = chosen || model.model_id === payload.loaded_model_id;
     const use = !model.installed ? button("Download", {
@@ -277,10 +299,14 @@ export function createModelLibrary(initial, handlers, callbacks = {}) {
           status.className = "panel-error";
           status.textContent = `The folder could not be opened: ${errorMessage(error)}`;
         }
-      }),
+      }, memory),
+      drafters?.node,
       model.installed && settingsForm(model, handlers, {
         onRestartRequired: callbacks.onRestartRequired,
-        onSaved: (updated) => { payload = updated; },
+        onSaved: (updated) => {
+          payload = updated;
+          drafters?.load();
+        },
       }),
       model.installed && buttonRow(button("Delete from this computer", {
         variant: "danger",

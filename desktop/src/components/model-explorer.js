@@ -96,18 +96,22 @@ export function createModelDownload(handlers, { onChange = () => {}, onInstalled
     if (running) setTimeout(poll, POLL_MS);
   };
 
+  const begin = async (name, request) => {
+    say(`Checking ${name}…`);
+    progress.hidden = true;
+    try {
+      apply((await request()).download);
+    } catch (error) {
+      say(`The download could not start: ${errorMessage(error)}`, true);
+    }
+  };
+
   return {
     node,
     running: () => running,
-    start: async (repository, quantization) => {
-      say(`Checking ${shortName(repository)} ${quantization}…`);
-      progress.hidden = true;
-      try {
-        apply((await handlers.startModelDownload(repository, quantization)).download);
-      } catch (error) {
-        say(`The download could not start: ${errorMessage(error)}`, true);
-      }
-    },
+    start: (repository, quantization) =>
+      begin(`${shortName(repository)} ${quantization}`, () => handlers.startModelDownload(repository, quantization)),
+    startDrafter: (drafterId) => begin("the drafter", () => handlers.startDrafterDownload(drafterId)),
     resume: async () => {
       try {
         apply((await handlers.getModelDownload()).download);

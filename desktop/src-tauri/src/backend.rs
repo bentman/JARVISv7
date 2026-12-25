@@ -712,6 +712,34 @@ pub fn delete_local_model(
     memory_response(operation, response)
 }
 
+pub fn get_model_drafters(
+    client: &Client,
+    base_url: &str,
+    model_id: &str,
+) -> Result<String, String> {
+    let operation = "GET /config/llm/models/drafters";
+    let response = client
+        .get(format!("{base_url}/config/llm/models/drafters"))
+        .query(&[("model_id", model_id)])
+        .send()
+        .map_err(|error| memory_transport_error(operation, error))?;
+    memory_response(operation, response)
+}
+
+pub fn start_drafter_download(
+    client: &Client,
+    base_url: &str,
+    drafter_id: &str,
+) -> Result<String, String> {
+    let operation = "POST /config/llm/download";
+    let response = client
+        .post(format!("{base_url}/config/llm/download"))
+        .json(&json!({ "drafter_id": drafter_id }))
+        .send()
+        .map_err(|error| memory_transport_error(operation, error))?;
+    memory_response(operation, response)
+}
+
 pub fn search_model_hub(
     client: &Client,
     base_url: &str,

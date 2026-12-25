@@ -9,6 +9,7 @@ from backend.app.core.capabilities import CapabilityFlags, HardwareProfile
 from backend.app.core.settings import Settings
 from backend.app.hardware.preflight import PreflightResult
 from backend.app.models.catalog import ModelCatalogError
+from backend.app.models.drafters import make_drafter
 from backend.app.models.llm_profiles import LLMServeProfileResolution
 from backend.app.services import geniex_server, local_llm_startup
 from backend.app.services.llm_provider_profiles import LLMProviderProfileStore
@@ -408,6 +409,45 @@ def test_prepare_managed_local_llm_falls_back_to_llama_when_geniex_fails(
         assert set(unavailable[1:]) == {fallback_reason}
         assert startup.runtime is not None
         assert startup.runtime.context_window() == 4096
+
+
+def test_a_drafter_the_server_cannot_load_leaves_the_model_answering_alone(monkeypatch, tmp_path: Path) -> None:
+    resolution = LLMServeProfileResolution(
+        model_id="m", route="voice_chat", serve_profile_id="windows_amd64_gpu_nvidia_cuda",
+        local_model_path=tmp_path / "model.gguf", binary_path=tmp_path / "llama.exe",
+        base_url="http://127.0.0.1:8080", accelerator="gpu.cuda", launch={"ctx_size": 8192},
+        generation_defaults={}, selected_reason="selected",
+        drafter=make_drafter("org/D", "m-dflash-Q4_0.gguf", 1, "reviewed"),
+    )
+    started: list[str | None] = []
+
+    class FakeSidecar:
+        def start(self, resolution):
+            started.append(resolution.drafter and resolution.drafter.drafter_id)
+            return SimpleNamespace(running=True, degraded_reason=None, last_error=None, drafter_id=started[-1])
+
+        def stop(self):
+            return None
+
+        def status(self):
+            return None
+
+    monkeypatch.setattr(local_llm_startup, "resolve_llm_serve_profile", lambda *_args, **_kwargs: resolution)
+    monkeypatch.setattr(local_llm_startup, "LocalLLMSidecarService", FakeSidecar)
+    monkeypatch.setattr(
+        local_llm_startup, "load_llama_model", lambda *_args: (None, "bad head") if started[-1] else (8192, "loaded")
+    )
+
+    startup = prepare_managed_local_llm(
+        HardwareProfile(os_name="windows", arch="amd64"), _preflight(), settings=_settings(),
+        library=SimpleNamespace(choice=lambda: SimpleNamespace(model=None, note=None), configure=lambda item: item),
+        readiness_probe=lambda *_args: (True, "ready"),
+    )
+
+    assert started == ["org/D/m-dflash-Q4_0.gguf", None]
+    assert startup.runtime is not None
+    assert startup.resolution is not None
+    assert "without its drafter: bad head" in startup.resolution.selected_reason
 
 
 def test_a_chosen_model_that_was_removed_gives_way_to_the_standard_one(monkeypatch, tmp_path: Path) -> None:
