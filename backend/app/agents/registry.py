@@ -10,7 +10,7 @@ import yaml
 from backend.app.actions.catalog import AgentCapabilityRecord
 from backend.app.actions.contracts import AuthorizationRule, EffectClass
 from backend.app.agents.loader import load_agent_profile
-from backend.app.agents.schema import AgentProfile
+from backend.app.agents.schema import AgentProfile, validate_profile_id
 from backend.app.artifacts.storage import write_text_atomic
 
 # An internal agent runs in-process through TurnEngine, so its approval class decides the
@@ -112,9 +112,13 @@ class AgentRegistry:
                         errors.append((capability_id, str(exc)[:256]))
                         continue
                     if profile.profile_id in profiles:
-                        errors.append(
-                            (capability_id, "an application agent profile owns this id")
-                        )
+                        owner, source = sources[profile.profile_id]
+                        errors.append((
+                            capability_id,
+                            "an application agent profile owns this id"
+                            if owner == "application"
+                            else f"{source} already uses the id '{profile.profile_id}'",
+                        ))
                         continue
                     profiles[profile.profile_id] = profile
                     sources[profile.profile_id] = (trust, f"{prefix}/agents/{path.name}")
@@ -255,6 +259,11 @@ class AgentRegistry:
     def delete_profile(
         self, profile_id: str, *, expected_fingerprint: str | None = None
     ) -> dict[str, Any]:
+        # The id names the file to remove, so it must not be able to name one elsewhere.
+        try:
+            validate_profile_id(profile_id)
+        except ValueError as exc:
+            raise AgentProfileError(422, "invalid", str(exc)) from exc
         self._require_operator_owned(profile_id)
         path = self._operator_path(profile_id)
         with self._lock:

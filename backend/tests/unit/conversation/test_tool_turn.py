@@ -300,7 +300,7 @@ def _agent_engine(tmp_path, model, agents_by_id=None, states=None, fields=None, 
             "purpose": "Helps with notes", "instructions": "Answer briefly.",
             "invocation_modes": modes, "capability_ids": [], "memory_scope": "none",
             "approval_class": approval, "timeout_ms": 5000, "cancellable": True,
-            "output_contract": {"type": "object"}, "provider_model_policy": {},
+            "output_contract": {"type": "object"},
             **(fields or {}).get(profile_id, {}),
         }), encoding="utf-8")
     overlay_states = states if states is not None else {}

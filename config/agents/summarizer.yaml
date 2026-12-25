@@ -22,4 +22,3 @@ output_contract:
       type: array
       items:
         type: string
-provider_model_policy: {}

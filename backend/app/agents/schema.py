@@ -4,6 +4,8 @@ import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from backend.app.actions.boundaries import MAX_TIMEOUT_MS
+
 INVOCATION_MODES = {"direct", "router_selected", "as_tool", "handoff"}
 MEMORY_SCOPES = {"none", "working", "episodic", "semantic", "full"}
 APPROVAL_CLASSES = {"none", "standard", "strict"}
@@ -36,7 +38,6 @@ _REQUIRED_KEYS = {
     "timeout_ms",
     "cancellable",
     "output_contract",
-    "provider_model_policy",
 }
 
 
@@ -45,7 +46,7 @@ def _validate_non_empty_string(field_name: str, value: str) -> None:
         raise ValueError(f"{field_name} must be a non-empty string")
 
 
-def _validate_profile_id(value: str) -> None:
+def validate_profile_id(value: str) -> None:
     _validate_non_empty_string("profile_id", value)
     if len(value) > _PROFILE_ID_MAX_LEN:
         raise ValueError(f"profile_id must be at most {_PROFILE_ID_MAX_LEN} characters")
@@ -109,11 +110,10 @@ class AgentProfile:
     timeout_ms: int
     cancellable: bool
     output_contract: dict[str, Any]
-    provider_model_policy: dict[str, Any]
     runtime: dict[str, Any] = field(default_factory=lambda: dict(INTERNAL_RUNTIME))
 
     def __post_init__(self) -> None:
-        _validate_profile_id(self.profile_id)
+        validate_profile_id(self.profile_id)
         _validate_non_empty_string("display_name", self.display_name)
         _validate_non_empty_string("purpose", self.purpose)
         _validate_non_empty_string("instructions", self.instructions)
@@ -138,11 +138,13 @@ class AgentProfile:
         if not isinstance(self.cancellable, bool):
             raise ValueError("cancellable must be a boolean")
         _validate_output_contract(self.output_contract)
-        if not isinstance(self.provider_model_policy, dict):
-            raise ValueError("provider_model_policy must be a mapping")
         _validate_runtime(self.runtime)
         if self.runtime["kind"] == "acp" and not self.cancellable:
             raise ValueError("an acp runtime runs an external process and must be cancellable")
+        if self.runtime["kind"] == "acp" and self.timeout_ms > MAX_TIMEOUT_MS:
+            raise ValueError(
+                f"an acp runtime runs an external process; timeout_ms must be at most {MAX_TIMEOUT_MS}"
+            )
 
     @property
     def runtime_kind(self) -> str:
@@ -167,7 +169,6 @@ class AgentProfile:
             timeout_ms=data["timeout_ms"],
             cancellable=data["cancellable"],
             output_contract=data["output_contract"],
-            provider_model_policy=data.get("provider_model_policy", {}),
             runtime=data.get("runtime", dict(INTERNAL_RUNTIME)),
         )
 

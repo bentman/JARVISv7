@@ -13,14 +13,3 @@ def load_agent_profile(path: Path) -> AgentProfile:
     if not isinstance(data, dict):
         raise ValueError(f"agent profile must be a mapping: {path}")
     return AgentProfile.from_dict(data)
-
-
-def load_agent_profiles(config_dir: Path) -> list[AgentProfile]:
-    directory = config_dir / "agents"
-    if not directory.exists():
-        return []
-    profiles: list[AgentProfile] = []
-    for path in sorted(directory.glob("*.yaml")):
-        profile = load_agent_profile(path)
-        profiles.append(profile)
-    return sorted(profiles, key=lambda p: p.profile_id)

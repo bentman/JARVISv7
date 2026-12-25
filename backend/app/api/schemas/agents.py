@@ -21,7 +21,6 @@ class AgentProfileResponse(StrictAgentModel):
     timeout_ms: int
     cancellable: bool
     output_contract: dict[str, Any]
-    provider_model_policy: dict[str, Any]
     runtime: dict[str, Any]
     source: str
     editable: bool

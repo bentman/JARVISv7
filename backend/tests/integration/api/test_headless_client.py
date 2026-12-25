@@ -86,7 +86,7 @@ def test_headless_client_manages_an_agent_profile_and_records_its_delegated_run(
         "profile_id": "notes", "display_name": "Notes", "purpose": "Tidy notes",
         "instructions": "Answer briefly.", "invocation_modes": ["direct"], "capability_ids": [],
         "memory_scope": "none", "approval_class": "none", "timeout_ms": 5000,
-        "cancellable": True, "output_contract": {"type": "object"}, "provider_model_policy": {},
+        "cancellable": True, "output_contract": {"type": "object"},
     }
 
     created = client.post("/agents", json={"profile": profile})
@@ -180,7 +180,7 @@ def test_headless_client_hands_a_session_to_an_agent_and_ends_the_handoff(
         "profile_id": "notes", "display_name": "Notes", "purpose": "Tidy notes",
         "instructions": "Answer briefly.", "invocation_modes": ["handoff"], "capability_ids": [],
         "memory_scope": "none", "approval_class": "none", "timeout_ms": 5000,
-        "cancellable": True, "output_contract": {"type": "object"}, "provider_model_policy": {},
+        "cancellable": True, "output_contract": {"type": "object"},
     }), encoding="utf-8")
     registry = AgentRegistry(tmp_path / "config")
     capabilities = CapabilityService(

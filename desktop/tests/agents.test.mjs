@@ -229,7 +229,7 @@ test("the agent form must produce exactly the backend AgentProfile fields", asyn
 });
 
 test("editing an agent must round-trip its profile and drop response-only fields", async () => {
-  const listed = { ...agentProfile, timeout_ms: 45000, output_contract: { type: "object" }, provider_model_policy: {},
+  const listed = { ...agentProfile, timeout_ms: 45000, output_contract: { type: "object" },
     runtime: { kind: "internal" }, source: "data/agents/researcher.yaml", editable: true, enabled: true, fingerprint: "abc" };
   const form = agentFormFromProfile(listed);
   assert.equal(form.timeout_seconds, 45);
@@ -255,6 +255,7 @@ test("the agent form must refuse incomplete input with the field to fix", async 
     assert.equal(agentFormErrors({ ...valid, timeout_seconds: seconds }), "The time limit must be a whole number of seconds from 1 to 600.");
   }
   assert.equal(agentFormErrors({ ...valid, runtime_kind: "acp" }), "Choose the external agent definition it runs in.");
+  assert.equal(agentFormErrors({ ...valid, runtime_kind: "acp", adapter_id: "agent", timeout_seconds: 61 }), "The time limit must be a whole number of seconds from 1 to 60.");
 
   const acp = agentProfileFromForm({ ...valid, runtime_kind: "acp", adapter_id: " agent ", cancellable: false });
   assert.deepEqual(acp.runtime, { kind: "acp", adapter_id: "agent" });

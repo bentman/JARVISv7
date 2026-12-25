@@ -1241,13 +1241,12 @@ def build_agent_handlers(
     already-authorized prompt operation.
     """
     from backend.app.actions import catalog
-    from backend.app.agents.invocation import AgentInvoker
+    from backend.app.agents.invocation import invoke_agent
     from backend.app.services.extension_runtime_service import operation_id
 
     registry = agent_registry_provider()
     if registry is None:
         return {}
-    invoker = AgentInvoker(registry)
 
     def invoke_acp(profile: Any, prompt: str, operation: ActionOperation) -> dict[str, Any]:
         if "direct" not in profile.invocation_modes:
@@ -1275,8 +1274,8 @@ def build_agent_handlers(
             if profile.runtime_kind == "acp":
                 return invoke_acp(profile, arguments["prompt"], operation)
             mode = engine_provider().in_turn_mode(operation.turn_id)
-            result = invoker.invoke(
-                profile_id, arguments["prompt"], mode or "direct", engine_provider, operation
+            result = invoke_agent(
+                profile, arguments["prompt"], mode or "direct", engine_provider, operation
             )
             # Inside a turn a failed delegation is a failed action, so the turn explains it
             # instead of answering from an empty result. An agent paused for approval is not

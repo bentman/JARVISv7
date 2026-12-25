@@ -127,7 +127,6 @@ export const MEMORY_SCOPE_LABELS = {
 
 const PROFILE_DEFAULTS = {
   output_contract: { type: "object" },
-  provider_model_policy: {},
 };
 
 export function agentProfileDocument(agent) {
@@ -184,6 +183,11 @@ export function duplicateAgentForm(agent) {
   });
 }
 
+// The backend stops any external process after 60 seconds.
+function timeLimitMax(form) {
+  return form.runtime_kind === "acp" ? 60 : 600;
+}
+
 export function agentFormErrors(form) {
   if (!form.display_name.trim()) return "Give the agent a name.";
   if (!(form.profile_id.trim() || profileIdFromName(form.display_name))) {
@@ -192,9 +196,10 @@ export function agentFormErrors(form) {
   if (!form.purpose.trim()) return "Say what the agent is for.";
   if (!form.instructions.trim()) return "Tell the agent how to work.";
   if (!form.modes.length) return "Choose at least one way to reach the agent.";
+  const maxSeconds = timeLimitMax(form);
   const seconds = Number(form.timeout_seconds);
-  if (!Number.isInteger(seconds) || seconds < 1 || seconds > 600) {
-    return "The time limit must be a whole number of seconds from 1 to 600.";
+  if (!Number.isInteger(seconds) || seconds < 1 || seconds > maxSeconds) {
+    return `The time limit must be a whole number of seconds from 1 to ${maxSeconds}.`;
   }
   if (form.runtime_kind === "acp" && !form.adapter_id.trim()) {
     return "Choose the external agent definition it runs in.";
@@ -1144,7 +1149,7 @@ function renderEditor(state) {
   timeout.type = "number";
   timeout.name = "timeout_seconds";
   timeout.min = "1";
-  timeout.max = "600";
+  timeout.max = String(timeLimitMax(form));
   timeout.value = String(form.timeout_seconds);
   timeout.dataset.focusKey = "agent-form:timeout_seconds";
   timeout.dataset.draftKey = "agent-form:timeout_seconds";
