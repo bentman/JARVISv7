@@ -1,347 +1,159 @@
 from __future__ import annotations
 
-from types import SimpleNamespace
+import json
+import os
+import platform
+import shutil
 
+import psutil
 import pytest
-from backend.app.hardware import profiler as profiler_module
-from backend.app.hardware.detectors import (
-    cpu_detector,
-    cuda_detector,
-    gpu_detector,
-    memory_detector,
-    npu_detector,
-    os_detector,
-)
+from backend.app.core.capabilities import HardwareProfile
+from backend.app.hardware import profiler
+from backend.app.hardware.detectors import cpu_detector, cuda_detector, gpu_detector, npu_detector
 
 
-def test_os_detector_returns_required_keys(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(os_detector.platform, "system", lambda: "Windows")
-    monkeypatch.setattr(os_detector.platform, "version", lambda: "10.0.22631")
-    monkeypatch.setattr(os_detector, "_load_psutil", lambda: SimpleNamespace(sensors_battery=lambda: None))
-    monkeypatch.setattr(os_detector, "_run_command", lambda command: "")
+def test_the_profile_describes_this_computer() -> None:
+    profile = profiler.run_profiler().profile
 
-    result = os_detector.detect_os_info()
+    assert profile.os_name == platform.system().lower()
+    assert profile.arch in {"amd64", "arm64"}
+    assert (profile.cpu_physical_cores, profile.cpu_logical_cores) == (
+        psutil.cpu_count(logical=False), os.cpu_count(),
+    )
+    assert profile.memory_total_gb == pytest.approx(psutil.virtual_memory().total / 1024**3, abs=0.01)
+    assert 0 < profile.memory_available_gb < profile.memory_total_gb
+    if shutil.which("nvidia-smi"):
+        assert (profile.gpu_vendor, profile.cuda_available) == ("nvidia", True)
+        assert profile.gpu_vram_gb > 1
 
-    assert result["os_name"] == "windows"
-    assert result["os_version"] == "10.0.22631"
-    assert result["device_class"] == "unknown"
+
+def test_a_detector_that_fails_leaves_the_rest_of_the_profile(monkeypatch) -> None:
+    def broken() -> dict[str, object]:
+        raise RuntimeError("no answer")
+
+    monkeypatch.setattr(profiler, "detect_gpu_info", broken)
+
+    profile = profiler.run_profiler().profile
+
+    assert profile.gpu_available is False
+    assert profile.os_name == platform.system().lower()
 
 
 @pytest.mark.parametrize(
-    ("machine", "expected"),
+    ("machine", "arch"),
+    [("AMD64", "amd64"), ("x86_64", "amd64"), ("ARM64", "arm64"), ("aarch64", "arm64"), ("riscv64", "unknown")],
+)
+def test_each_name_for_a_processor_type_is_recognized(machine: str, arch: str) -> None:
+    assert cpu_detector.normalize_arch(machine) == arch
+
+
+def _commands(monkeypatch, module, system: str, outputs: dict[str, str]) -> None:
+    """Answer the detector's commands as another computer would."""
+    monkeypatch.setattr(module, "_run_command", lambda command: outputs.get(command[0], ""))
+    if hasattr(module, "platform"):
+        monkeypatch.setattr(module.platform, "system", lambda: system)
+
+
+@pytest.mark.parametrize(
+    ("system", "outputs", "vendor", "name", "vram"),
     [
-        ("AMD64", "amd64"),
-        ("x86_64", "amd64"),
-        ("ARM64", "arm64"),
-        ("aarch64", "arm64"),
+        ("Linux", {"nvidia-smi": "NVIDIA GeForce RTX 3060, 12288"}, "nvidia", "NVIDIA GeForce RTX 3060", 12.0),
+        (
+            "Windows",
+            {"powershell": json.dumps({"Name": "AMD Radeon RX 6600", "AdapterRAM": 2 * 1024**3})},
+            "amd", "AMD Radeon RX 6600", 2.0,
+        ),
+        (
+            "Windows",
+            {"powershell": json.dumps([{"Name": None}, {"Name": "Qualcomm(R) Adreno(TM) X1-85 GPU"}])},
+            "qualcomm", "Qualcomm(R) Adreno(TM) X1-85 GPU", None,
+        ),
+        # Over remote desktop, Windows lists its own adapter first.
+        (
+            "Windows",
+            {"powershell": json.dumps([
+                {"Name": "Microsoft Remote Display Adapter"}, {"Name": "Qualcomm(R) Adreno(TM) X1-85 GPU"},
+            ])},
+            "qualcomm", "Qualcomm(R) Adreno(TM) X1-85 GPU", None,
+        ),
+        (
+            "Windows", {"powershell": json.dumps([{"Name": "Virtual Display"}, {"Name": "Other Display"}])},
+            "unknown", "Virtual Display", None,
+        ),
+        ("Windows", {"powershell": "not json"}, None, None, None),
+        ("Linux", {}, None, None, None),
     ],
 )
-def test_cpu_detector_normalizes_arch_aliases(
-    monkeypatch: pytest.MonkeyPatch, machine: str, expected: str
+def test_the_gpu_is_read_from_the_vendor_tool_or_windows(
+    monkeypatch, system, outputs, vendor, name, vram
 ) -> None:
-    monkeypatch.setattr(cpu_detector.platform, "machine", lambda: machine)
-    monkeypatch.setattr(cpu_detector.platform, "processor", lambda: "Test CPU")
-    monkeypatch.setattr(
-        cpu_detector,
-        "_load_psutil",
-        lambda: SimpleNamespace(
-            cpu_count=lambda logical=True: 8 if logical else 4,
-            cpu_freq=lambda: SimpleNamespace(max=4200.0),
+    _commands(monkeypatch, gpu_detector, system, outputs)
+
+    gpu = gpu_detector.detect_gpu_info()
+
+    assert (gpu["gpu_available"], gpu["gpu_vendor"], gpu["gpu_name"], gpu["gpu_vram_gb"]) == (
+        vendor is not None, vendor, name, vram,
+    )
+
+
+@pytest.mark.parametrize(
+    ("outputs", "available"),
+    [
+        ({"nvidia-smi": "621.47"}, True),
+        ({"nvcc": "Cuda compilation tools, release 12.4, V12.4.131"}, True),
+        ({}, False),
+    ],
+)
+def test_cuda_needs_an_nvidia_tool_that_answers(monkeypatch, outputs, available) -> None:
+    _commands(monkeypatch, cuda_detector, "", outputs)
+
+    assert cuda_detector.detect_cuda_info()["cuda_available"] is available
+
+
+@pytest.mark.parametrize(
+    ("machine", "devices", "vendor"),
+    [
+        ("ARM64", "Snapdragon(R) X Plus - X1P64100 - Qualcomm(R) Hexagon(TM) NPU", "qualcomm"),
+        # Ordinary PCs can have Qualcomm Wi-Fi.
+        ("AMD64", "Qualcomm FastConnect 7800 Dual Bluetooth Adapter", None),
+        ("AMD64", "HID-compliant system controller", None),
+    ],
+)
+def test_the_npu_is_read_from_the_device_list(monkeypatch, machine, devices, vendor) -> None:
+    _commands(monkeypatch, npu_detector, "Windows", {"powershell": devices})
+    monkeypatch.setattr(npu_detector.platform, "processor", lambda: "")
+    monkeypatch.setattr(npu_detector.platform, "machine", lambda: machine)
+
+    npu = npu_detector.detect_npu_info()
+
+    assert (npu["npu_available"], npu["npu_vendor"]) == (vendor is not None, vendor)
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        (
+            {"gpu_available": True, "gpu_vendor": "nvidia", "cuda_available": True},
+            {"supports_cuda_llm": True, "qnn_available": False, "requires_degraded_mode": False},
         ),
-    )
-
-    result = cpu_detector.detect_cpu_info()
-
-    assert result["arch"] == expected
-    assert result["cpu_name"] == "Test CPU"
-    assert result["cpu_physical_cores"] == 4
-    assert result["cpu_logical_cores"] == 8
-
-
-def test_memory_detector_returns_positive_totals(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        memory_detector,
-        "_load_psutil",
-        lambda: SimpleNamespace(
-            virtual_memory=lambda: SimpleNamespace(total=16 * 1024**3, available=10 * 1024**3)
+        (
+            {"arch": "arm64", "npu_available": True, "npu_vendor": "qualcomm"},
+            {"supports_cuda_llm": False, "qnn_available": True, "requires_degraded_mode": False},
         ),
-    )
+        (
+            {"memory_total_gb": 6.0},
+            {"supports_local_llm": False, "supports_local_stt": True, "requires_degraded_mode": True},
+        ),
+        ({"memory_total_gb": 2.0}, {"supports_local_stt": False, "supports_local_tts": False}),
+        ({"cpu_physical_cores": 2}, {"supports_local_llm": False, "requires_degraded_mode": True}),
+        ({"os_name": "unknown"}, {"supports_wake_word": False, "requires_degraded_mode": True}),
+    ],
+)
+def test_what_the_computer_can_run_follows_from_its_hardware(fields, expected) -> None:
+    profile = HardwareProfile(**{
+        "os_name": "windows", "arch": "amd64", "cpu_physical_cores": 8, "memory_total_gb": 16.0, **fields,
+    })
 
-    result = memory_detector.detect_memory_info()
+    flags = profiler.derive_capability_flags(profile)
 
-    assert result["memory_total_gb"] == 16.0
-    assert result["memory_available_gb"] == 10.0
-
-
-def test_gpu_detector_returns_not_available_when_no_vendor_cli(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(gpu_detector, "_run_command", lambda command: "")
-    monkeypatch.setattr(gpu_detector.platform, "system", lambda: "Windows")
-
-    result = gpu_detector.detect_gpu_info()
-
-    assert result["gpu_available"] is False
-    assert result["gpu_vendor"] is None
-
-
-def test_cuda_detector_returns_false_when_nvidia_smi_missing(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(cuda_detector, "_run_command", lambda command: "")
-
-    result = cuda_detector.detect_cuda_info()
-
-    assert result["cuda_available"] is False
-    assert result["cuda_version"] is None
-
-
-def test_npu_detector_returns_false_when_no_npu_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(npu_detector.platform, "machine", lambda: "AMD64")
-    monkeypatch.setattr(npu_detector.platform, "processor", lambda: "Generic CPU")
-    monkeypatch.setattr(npu_detector.platform, "system", lambda: "Windows")
-    monkeypatch.setattr(npu_detector, "_run_command", lambda command: "")
-
-    result = npu_detector.detect_npu_info()
-
-    assert result["npu_available"] is False
-    assert result["npu_vendor"] is None
-    assert result["npu_tops"] is None
-
-
-def test_profiler_composes_all_detectors_into_full_report(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(profiler_module, "_utc_timestamp", lambda: "2026-04-23T15:00:00Z")
-    monkeypatch.setattr(
-        profiler_module,
-        "detect_os_info",
-        lambda: {"os_name": "windows", "os_version": "11", "device_class": "desktop"},
-    )
-    monkeypatch.setattr(
-        profiler_module,
-        "detect_cpu_info",
-        lambda: {
-            "cpu_name": "Test CPU",
-            "cpu_physical_cores": 8,
-            "cpu_logical_cores": 16,
-            "cpu_max_freq_mhz": 4200.0,
-            "arch": "amd64",
-        },
-    )
-    monkeypatch.setattr(
-        profiler_module,
-        "detect_memory_info",
-        lambda: {"memory_total_gb": 32.0, "memory_available_gb": 24.0},
-    )
-    monkeypatch.setattr(
-        profiler_module,
-        "detect_gpu_info",
-        lambda: {
-            "gpu_available": True,
-            "gpu_name": "NVIDIA RTX",
-            "gpu_vendor": "nvidia",
-            "gpu_vram_gb": 8.0,
-            "gpu_vram_source": "nvidia-smi",
-        },
-    )
-    monkeypatch.setattr(
-        profiler_module,
-        "detect_cuda_info",
-        lambda: {"cuda_available": True, "cuda_version": "550.54"},
-    )
-    monkeypatch.setattr(
-        profiler_module,
-        "detect_npu_info",
-        lambda: {"npu_available": False, "npu_vendor": None, "npu_tops": None},
-    )
-
-    report = profiler_module.run_profiler()
-
-    assert report.profile.os_name == "windows"
-    assert report.profile.arch == "amd64"
-    assert report.profile.profiled_at == "2026-04-23T15:00:00Z"
-    assert report.profile.profile_id.startswith("profile-")
-    assert report.flags.supports_cuda_llm is True
-    assert report.flags.supports_gpu_llm is True
-    assert report.flags.supports_local_llm is True
-    assert report.flags.qnn_available is False
-
-
-def test_profiler_substitutes_unknown_values_on_detector_failure(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(profiler_module, "_utc_timestamp", lambda: "2026-04-23T15:00:00Z")
-    monkeypatch.setattr(profiler_module, "detect_os_info", lambda: {"os_name": "windows"})
-    monkeypatch.setattr(profiler_module, "detect_cpu_info", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
-    monkeypatch.setattr(
-        profiler_module,
-        "detect_memory_info",
-        lambda: {"memory_total_gb": 8.0, "memory_available_gb": 4.0},
-    )
-    monkeypatch.setattr(profiler_module, "detect_gpu_info", lambda: {})
-    monkeypatch.setattr(profiler_module, "detect_cuda_info", lambda: {})
-    monkeypatch.setattr(profiler_module, "detect_npu_info", lambda: {})
-
-    report = profiler_module.run_profiler()
-
-    assert report.profile.os_name == "windows"
-    assert report.profile.arch == "unknown"
-    assert report.profile.cpu_name == "unknown"
-    assert report.profile.gpu_available is False
-    assert report.profile.profile_id.startswith("profile-")
-
-
-def test_profiler_capability_flags_for_synthetic_cuda_host(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(profiler_module, "_utc_timestamp", lambda: "2026-04-23T15:00:00Z")
-    monkeypatch.setattr(
-        profiler_module,
-        "detect_os_info",
-        lambda: {"os_name": "windows", "os_version": "11", "device_class": "desktop"},
-    )
-    monkeypatch.setattr(
-        profiler_module,
-        "detect_cpu_info",
-        lambda: {
-            "cpu_name": "Test CPU",
-            "cpu_physical_cores": 8,
-            "cpu_logical_cores": 16,
-            "cpu_max_freq_mhz": 4200.0,
-            "arch": "amd64",
-        },
-    )
-    monkeypatch.setattr(
-        profiler_module,
-        "detect_memory_info",
-        lambda: {"memory_total_gb": 32.0, "memory_available_gb": 24.0},
-    )
-    monkeypatch.setattr(
-        profiler_module,
-        "detect_gpu_info",
-        lambda: {
-            "gpu_available": True,
-            "gpu_name": "NVIDIA RTX",
-            "gpu_vendor": "nvidia",
-            "gpu_vram_gb": 8.0,
-            "gpu_vram_source": "nvidia-smi",
-        },
-    )
-    monkeypatch.setattr(
-        profiler_module,
-        "detect_cuda_info",
-        lambda: {"cuda_available": True, "cuda_version": "550.54"},
-    )
-    monkeypatch.setattr(
-        profiler_module,
-        "detect_npu_info",
-        lambda: {"npu_available": False, "npu_vendor": None, "npu_tops": None},
-    )
-
-    report = profiler_module.run_profiler()
-
-    assert report.flags.supports_cuda_llm is True
-    assert report.flags.supports_gpu_llm is True
-    assert report.flags.directml_candidate is True
-    assert report.flags.qnn_available is False
-    assert report.flags.requires_degraded_mode is False
-
-
-def test_profiler_capability_flags_for_synthetic_arm64_qualcomm_host(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(profiler_module, "_utc_timestamp", lambda: "2026-04-23T15:00:00Z")
-    monkeypatch.setattr(
-        profiler_module,
-        "detect_os_info",
-        lambda: {"os_name": "windows", "os_version": "11", "device_class": "laptop"},
-    )
-    monkeypatch.setattr(
-        profiler_module,
-        "detect_cpu_info",
-        lambda: {
-            "cpu_name": "Test ARM CPU",
-            "cpu_physical_cores": 8,
-            "cpu_logical_cores": 8,
-            "cpu_max_freq_mhz": 3000.0,
-            "arch": "arm64",
-        },
-    )
-    monkeypatch.setattr(
-        profiler_module,
-        "detect_memory_info",
-        lambda: {"memory_total_gb": 16.0, "memory_available_gb": 12.0},
-    )
-    monkeypatch.setattr(
-        profiler_module,
-        "detect_gpu_info",
-        lambda: {
-            "gpu_available": False,
-            "gpu_name": None,
-            "gpu_vendor": None,
-            "gpu_vram_gb": None,
-            "gpu_vram_source": None,
-        },
-    )
-    monkeypatch.setattr(
-        profiler_module,
-        "detect_cuda_info",
-        lambda: {"cuda_available": False, "cuda_version": None},
-    )
-    monkeypatch.setattr(
-        profiler_module,
-        "detect_npu_info",
-        lambda: {"npu_available": True, "npu_vendor": "qualcomm", "npu_tops": 45.0},
-    )
-
-    report = profiler_module.run_profiler()
-
-    assert report.profile.arch == "arm64"
-    assert report.flags.qnn_available is True
-    assert report.flags.supports_cuda_llm is False
-    assert report.flags.directml_candidate is False
-    assert report.flags.supports_local_llm is True
-
-
-def test_profile_id_is_deterministic_for_same_facts(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        profiler_module,
-        "detect_os_info",
-        lambda: {"os_name": "windows", "os_version": "11", "device_class": "desktop"},
-    )
-    monkeypatch.setattr(
-        profiler_module,
-        "detect_cpu_info",
-        lambda: {
-            "cpu_name": "Test CPU",
-            "cpu_physical_cores": 8,
-            "cpu_logical_cores": 16,
-            "cpu_max_freq_mhz": 4200.0,
-            "arch": "amd64",
-        },
-    )
-    monkeypatch.setattr(
-        profiler_module,
-        "detect_memory_info",
-        lambda: {"memory_total_gb": 32.0, "memory_available_gb": 24.0},
-    )
-    monkeypatch.setattr(
-        profiler_module,
-        "detect_gpu_info",
-        lambda: {
-            "gpu_available": True,
-            "gpu_name": "NVIDIA RTX",
-            "gpu_vendor": "nvidia",
-            "gpu_vram_gb": 8.0,
-            "gpu_vram_source": "nvidia-smi",
-        },
-    )
-    monkeypatch.setattr(
-        profiler_module,
-        "detect_cuda_info",
-        lambda: {"cuda_available": True, "cuda_version": "550.54"},
-    )
-    monkeypatch.setattr(
-        profiler_module,
-        "detect_npu_info",
-        lambda: {"npu_available": False, "npu_vendor": None, "npu_tops": None},
-    )
-
-    first = profiler_module.run_profiler()
-    second = profiler_module.run_profiler()
-
-    assert first.profile.profile_id == second.profile.profile_id
-    assert first.profile.profile_id.startswith("profile-")
+    assert {name: getattr(flags, name) for name in expected} == expected

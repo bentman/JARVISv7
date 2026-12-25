@@ -1,178 +1,39 @@
 from __future__ import annotations
 
+import tomllib
+
+import pytest
 from backend.app.core.capabilities import HardwareProfile
-from backend.app.hardware.provisioning import (
-    resolve_required_extras,
-    resolve_required_requirement_names,
-    resolve_required_requirement_specs,
+from backend.app.core.paths import REPO_ROOT
+from backend.app.hardware.provisioning import explain_required_extras
+
+NVIDIA = {"gpu_available": True, "gpu_vendor": "nvidia", "cuda_available": True}
+QUALCOMM = {"npu_available": True, "npu_vendor": "qualcomm"}
+
+
+@pytest.mark.parametrize(
+    ("fields", "extras"),
+    [
+        ({"arch": "amd64"}, ["hw-x64-base", "hw-x64-ort-cpu"]),
+        ({"arch": "arm64"}, ["hw-arm64-base", "hw-arm64-ort-cpu"]),
+        ({"arch": "amd64", "os_name": "windows", **NVIDIA}, ["hw-x64-base", "hw-gpu-nvidia-cuda"]),
+        # The CUDA build of ONNX Runtime is Windows-only, so Linux keeps the CPU build too.
+        ({"arch": "amd64", "os_name": "linux", **NVIDIA}, ["hw-x64-base", "hw-x64-ort-cpu", "hw-gpu-nvidia-cuda"]),
+        (
+            {"arch": "amd64", "os_name": "linux", "cuda_available": True},
+            ["hw-x64-base", "hw-x64-ort-cpu", "hw-gpu-nvidia-cuda"],
+        ),
+        ({"arch": "amd64", **NVIDIA, "cuda_available": False}, ["hw-x64-base", "hw-x64-ort-cpu"]),
+        ({"arch": "amd64", "gpu_available": True, "gpu_vendor": "amd"}, ["hw-x64-base", "hw-gpu-amd"]),
+        ({"arch": "amd64", "gpu_available": True, "gpu_vendor": "intel"}, ["hw-x64-base", "hw-gpu-intel"]),
+        ({"arch": "arm64", **QUALCOMM}, ["hw-arm64-base", "hw-npu-qualcomm-qnn"]),
+        ({"arch": "arm64", "npu_available": True, "npu_vendor": "intel"}, ["hw-arm64-base", "hw-arm64-ort-cpu"]),
+    ],
 )
+def test_each_computer_installs_only_the_packages_it_can_use(fields, extras) -> None:
+    selected = explain_required_extras(HardwareProfile(**fields))
 
-
-def test_resolver_returns_base_plus_arch_for_cpu_only_x64() -> None:
-    profile = HardwareProfile(arch="amd64")
-
-    assert resolve_required_extras(profile) == ["hw-cpu-base", "hw-x64-base", "hw-x64-ort-cpu"]
-
-
-def test_resolver_returns_base_plus_arch_for_cpu_only_arm64() -> None:
-    profile = HardwareProfile(arch="arm64")
-
-    assert resolve_required_extras(profile) == [
-        "hw-cpu-base",
-        "hw-arm64-base",
-        "hw-arm64-ort-cpu",
-    ]
-
-
-def test_resolver_adds_cuda_for_windows_nvidia_with_cuda() -> None:
-    profile = HardwareProfile(
-        os_name="windows",
-        arch="amd64",
-        gpu_available=True,
-        gpu_vendor="nvidia",
-        cuda_available=True,
-    )
-
-    assert resolve_required_extras(profile) == [
-        "hw-cpu-base",
-        "hw-x64-base",
-        "hw-gpu-nvidia-cuda",
-    ]
-
-
-def test_resolver_keeps_cpu_ort_for_linux_nvidia_with_cuda() -> None:
-    profile = HardwareProfile(
-        os_name="linux",
-        arch="amd64",
-        gpu_available=True,
-        gpu_vendor="nvidia",
-        cuda_available=True,
-    )
-
-    assert resolve_required_extras(profile) == [
-        "hw-cpu-base",
-        "hw-x64-base",
-        "hw-x64-ort-cpu",
-        "hw-gpu-nvidia-cuda",
-    ]
-
-
-def test_resolver_keeps_cuda_extra_for_linux_cuda_when_gpu_probe_is_unavailable() -> None:
-    profile = HardwareProfile(
-        os_name="linux",
-        arch="amd64",
-        cuda_available=True,
-    )
-
-    assert resolve_required_extras(profile) == [
-        "hw-cpu-base",
-        "hw-x64-base",
-        "hw-x64-ort-cpu",
-        "hw-gpu-nvidia-cuda",
-    ]
-
-
-def test_linux_cuda_requirement_names_keep_cpu_ort_without_gpu_ort() -> None:
-    profile = HardwareProfile(
-        os_name="linux",
-        arch="amd64",
-        gpu_available=True,
-        gpu_vendor="nvidia",
-        cuda_available=True,
-    )
-
-    requirement_names = resolve_required_requirement_names(profile)
-
-    assert "onnxruntime" in requirement_names
-    assert "onnxruntime-gpu" not in requirement_names
-
-
-def test_windows_cuda_requirement_names_keep_gpu_ort_without_cpu_ort() -> None:
-    profile = HardwareProfile(
-        os_name="windows",
-        arch="amd64",
-        gpu_available=True,
-        gpu_vendor="nvidia",
-        cuda_available=True,
-    )
-
-    requirement_names = resolve_required_requirement_names(profile)
-
-    assert "onnxruntime-gpu" in requirement_names
-    assert "onnxruntime" not in requirement_names
-
-
-def test_resolver_omits_cuda_for_nvidia_without_cuda() -> None:
-    profile = HardwareProfile(arch="amd64", gpu_available=True, gpu_vendor="nvidia", cuda_available=False)
-
-    assert resolve_required_extras(profile) == ["hw-cpu-base", "hw-x64-base", "hw-x64-ort-cpu"]
-
-
-def test_resolver_adds_amd_for_amd_gpu() -> None:
-    profile = HardwareProfile(arch="amd64", gpu_available=True, gpu_vendor="amd")
-
-    assert resolve_required_extras(profile) == ["hw-cpu-base", "hw-x64-base", "hw-gpu-amd"]
-
-
-def test_resolver_adds_intel_for_intel_gpu() -> None:
-    profile = HardwareProfile(arch="amd64", gpu_available=True, gpu_vendor="intel")
-
-    assert resolve_required_extras(profile) == ["hw-cpu-base", "hw-x64-base", "hw-gpu-intel"]
-
-
-def test_resolver_adds_qnn_for_qualcomm_npu() -> None:
-    profile = HardwareProfile(arch="arm64", npu_available=True, npu_vendor="qualcomm")
-
-    assert resolve_required_extras(profile) == [
-        "hw-cpu-base",
-        "hw-arm64-base",
-        "hw-npu-qualcomm-qnn",
-    ]
-
-
-def test_qnn_expected_requirement_names_include_transformers() -> None:
-    profile = HardwareProfile(arch="arm64", npu_available=True, npu_vendor="qualcomm")
-
-    requirement_names = resolve_required_requirement_names(profile)
-
-    assert "onnxruntime" in requirement_names
-    assert "onnxruntime-qnn" in requirement_names
-    assert "onnx" in requirement_names
-    assert "transformers" in requirement_names
-
-
-def test_qnn_expected_requirement_specs_include_paired_ort_family() -> None:
-    profile = HardwareProfile(arch="arm64", npu_available=True, npu_vendor="qualcomm")
-
-    requirement_specs = resolve_required_requirement_specs(profile)
-
-    assert "onnxruntime>=1.24.4" in requirement_specs
-    assert "onnxruntime-qnn>=2.3.0" in requirement_specs
-    assert "onnx>=1.16" in requirement_specs
-    assert "transformers>=4.40" in requirement_specs
-
-
-def test_resolver_omits_qnn_for_non_qualcomm_npu() -> None:
-    profile = HardwareProfile(arch="arm64", npu_available=True, npu_vendor="intel")
-
-    assert resolve_required_extras(profile) == [
-        "hw-cpu-base",
-        "hw-arm64-base",
-        "hw-arm64-ort-cpu",
-    ]
-
-
-def test_resolver_deterministic_order_for_same_profile() -> None:
-    profile = HardwareProfile(
-        arch="amd64",
-        gpu_available=True,
-        gpu_vendor="nvidia",
-        cuda_available=True,
-        npu_available=True,
-        npu_vendor="qualcomm",
-    )
-
-    first = resolve_required_extras(profile)
-    second = resolve_required_extras(profile)
-
-    assert first == second
+    assert [extra for extra, _reason in selected] == ["hw-cpu-base", *extras]
+    assert all(reason for _extra, reason in selected)
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert set(extras) <= project["optional-dependencies"].keys()

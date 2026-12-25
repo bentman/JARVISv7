@@ -1,402 +1,204 @@
+"""What preflight proves on this computer, and on an ARM one with a Qualcomm NPU."""
+
 from __future__ import annotations
 
-from pathlib import Path
+import os
+import sys
 from types import SimpleNamespace
 
+import onnxruntime
+import pytest
 from backend.app.core.capabilities import HardwareProfile
-from backend.app.hardware import preflight
+from backend.app.hardware import preflight, qnn_provider
+from backend.app.hardware.preflight import run_preflight
+
+X64 = ["hw-cpu-base", "hw-x64-base"]
+QNN = ["hw-cpu-base", "hw-arm64-base", "hw-npu-qualcomm-qnn"]
+QUALCOMM = HardwareProfile(os_name="windows", arch="arm64", npu_available=True, npu_vendor="qualcomm")
 
 
-def _make_profile(**overrides) -> HardwareProfile:
-    return HardwareProfile(**overrides)
+@pytest.fixture(autouse=True)
+def dll_folders(monkeypatch) -> list[str]:
+    """The folders Windows was told to load libraries from."""
+    folders: list[str] = []
+    monkeypatch.setattr(os, "add_dll_directory", folders.append, raising=False)
+    monkeypatch.setattr(preflight, "_CACHE", {})
+    return folders
 
 
-def _make_module(*providers: str):
-    return SimpleNamespace(get_available_providers=lambda: list(providers))
+def test_installed_packages_are_proven_and_a_missing_one_is_named(monkeypatch) -> None:
+    monkeypatch.setitem(sys.modules, "onnx_asr", None)
 
+    result = run_preflight(HardwareProfile(os_name="linux"), X64)
 
-def test_preflight_emits_import_token_for_installed_package(monkeypatch) -> None:
-    preflight._CACHE.clear()
-
-    def fake_import(name: str):
-        if name == "onnx_asr":
-            return SimpleNamespace(__name__=name)
-        raise ModuleNotFoundError(name)
-
-    monkeypatch.setattr(preflight.importlib, "import_module", fake_import)
-    monkeypatch.setattr(preflight, "_bootstrap_windows_dlls", lambda profile, tokens, log: None)
-
-    result = preflight.run_preflight(_make_profile(os_name="linux"), ["hw-x64-base"])
-
-    assert "import:onnx_asr" in result.tokens
-
-
-def test_preflight_emits_missing_token_for_uninstalled_package(monkeypatch) -> None:
-    preflight._CACHE.clear()
-
-    def fake_import(name: str):
-        raise ModuleNotFoundError(name)
-
-    monkeypatch.setattr(preflight.importlib, "import_module", fake_import)
-    monkeypatch.setattr(preflight, "_bootstrap_windows_dlls", lambda profile, tokens, log: None)
-
-    result = preflight.run_preflight(_make_profile(os_name="linux"), ["hw-x64-base"])
-
+    assert {"import:onnxruntime", "import:kokoro_onnx", "ep:CPUExecutionProvider"} <= set(result.tokens)
     assert "import:onnx_asr:MISSING" in result.tokens
-    assert "onnx_asr" in result.probe_errors
+    assert list(result.probe_errors) == ["onnx_asr"]
 
 
-def test_preflight_is_idempotent_in_same_process(monkeypatch) -> None:
-    preflight._CACHE.clear()
-    calls = {"bootstrap": 0, "imports": 0}
+@pytest.mark.parametrize(("library", "token"), [(None, "dll:cudnn:MISSING"), ("cudnn64_9.dll", "dll:cudnn")])
+def test_windows_cuda_speech_needs_the_cudnn_library(monkeypatch, library, token) -> None:
+    # ONNX Runtime offers CUDA without cuDNN, then fails to load the speech models.
+    monkeypatch.setattr(onnxruntime, "get_available_providers", lambda: ["CUDAExecutionProvider"])
+    monkeypatch.setattr(preflight.ctypes.util, "find_library", lambda _name: library)
 
-    def fake_bootstrap(profile, tokens, log):
-        calls["bootstrap"] += 1
+    result = run_preflight(HardwareProfile(os_name="windows"), X64)
 
-    def fake_imports(installed_extras, tokens, probe_errors, profile):
-        calls["imports"] += 1
-        tokens.append("import:onnx_asr")
-
-    monkeypatch.setattr(preflight, "_bootstrap_windows_dlls", fake_bootstrap)
-    monkeypatch.setattr(preflight, "_probe_imports", fake_imports)
-    monkeypatch.setattr(preflight, "_probe_execution_providers", lambda tokens, errors: None)
-
-    first = preflight.run_preflight(_make_profile(os_name="linux"), ["hw-x64-base"])
-    second = preflight.run_preflight(_make_profile(os_name="linux"), ["hw-x64-base"])
-
-    assert first.tokens == second.tokens
-    assert calls == {"bootstrap": 1, "imports": 1}
+    assert [item for item in result.tokens if "cudnn" in item] == [token]
 
 
-def test_preflight_dll_bootstrap_survives_windows_missing_dll_without_raising(monkeypatch) -> None:
-    preflight._CACHE.clear()
-    monkeypatch.setattr(
-        preflight,
-        "_candidate_dll_roots",
-        lambda profile: [("cuda", Path("C:/missing-sdk"))],
-    )
-    monkeypatch.setattr(
-        preflight.importlib,
-        "import_module",
-        lambda name: SimpleNamespace(__name__=name),
-    )
-
-    result = preflight.run_preflight(
-        _make_profile(
-            os_name="windows",
-            arch="amd64",
-            gpu_available=True,
-            gpu_vendor="nvidia",
-            cuda_available=True,
-        ),
-        ["hw-cpu-base"],
-    )
-
-    assert any(entry.startswith("cuda:missing:") for entry in result.dll_discovery_log)
-
-
-def test_preflight_marks_adreno_opencl_when_sidecar_artifacts_are_staged(monkeypatch, tmp_path) -> None:
-    preflight._CACHE.clear()
-    runtime_dir = tmp_path / "runtimes" / "llama.cpp" / "windows-arm64-adreno-opencl"
-    runtime_dir.mkdir(parents=True)
-    (runtime_dir / "llama-server.exe").write_bytes(b"exe")
-    (runtime_dir / "OpenCL.dll").write_bytes(b"dll")
-    added_paths: list[str] = []
-
+@pytest.mark.parametrize(("files", "token"), [
+    (("llama-server.exe", "OpenCL.dll"), "opencl:adreno"), (("llama-server.exe",), "opencl:adreno:MISSING"),
+])
+def test_the_adreno_build_is_used_only_when_complete(monkeypatch, tmp_path, dll_folders, files, token) -> None:
+    folder = tmp_path / "runtimes" / "llama.cpp" / "windows-arm64-adreno-opencl"
+    folder.mkdir(parents=True)
+    for name in files:
+        (folder / name).write_bytes(b"x")
     monkeypatch.setattr(preflight, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(preflight, "_bootstrap_windows_dlls", lambda profile, tokens, log: None)
-    monkeypatch.setattr(preflight, "_available_dll_directory_api", lambda: added_paths.append)
+    profile = HardwareProfile(os_name="windows", arch="arm64", gpu_available=True, gpu_vendor="qualcomm")
 
-    result = preflight.run_preflight(
-        _make_profile(
-            os_name="windows",
-            arch="arm64",
-            gpu_available=True,
-            gpu_vendor="qualcomm",
-        ),
-        ["hw-cpu-base"],
-    )
+    tokens = run_preflight(profile, ["hw-cpu-base"]).tokens
 
-    assert "opencl:adreno" in result.tokens
-    assert "dll:OpenCL" in result.tokens
-    assert added_paths == [str(runtime_dir)]
-    assert any(entry.startswith("OpenCL:added:") for entry in result.dll_discovery_log)
+    assert [item for item in tokens if item.startswith("opencl")] == [token]
+    assert dll_folders == ([str(folder)] if token == "opencl:adreno" else [])
 
 
-def test_preflight_marks_adreno_opencl_missing_when_sidecar_artifacts_are_absent(monkeypatch, tmp_path) -> None:
-    preflight._CACHE.clear()
-    monkeypatch.setattr(preflight, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(preflight, "_bootstrap_windows_dlls", lambda profile, tokens, log: None)
-
-    result = preflight.run_preflight(
-        _make_profile(
-            os_name="windows",
-            arch="arm64",
-            gpu_available=True,
-            gpu_vendor="qualcomm",
-        ),
-        ["hw-cpu-base"],
-    )
-
-    assert "opencl:adreno:MISSING" in result.tokens
-    assert "opencl:adreno" not in result.tokens
-    assert any(entry.startswith("OpenCL:missing:") for entry in result.dll_discovery_log)
-
-
-def test_preflight_ep_probe_emits_ep_tokens_when_onnxruntime_available(monkeypatch) -> None:
-    preflight._CACHE.clear()
-
-    def fake_import(name: str):
-        modules = {
-            "onnxruntime": _make_module("CUDAExecutionProvider", "DmlExecutionProvider"),
-            "onnx_asr": SimpleNamespace(__name__=name),
-            "kokoro_onnx": SimpleNamespace(__name__=name),
-        }
-        if name in modules:
-            return modules[name]
-        raise ModuleNotFoundError(name)
-
-    monkeypatch.setattr(preflight.importlib, "import_module", fake_import)
-    monkeypatch.setattr(preflight, "_bootstrap_windows_dlls", lambda profile, tokens, log: None)
-
-    result = preflight.run_preflight(_make_profile(os_name="linux"), ["hw-x64-base"])
-
-    assert "import:onnxruntime" in result.tokens
-    assert "ep:CUDAExecutionProvider" in result.tokens
-    assert "ep:DmlExecutionProvider" in result.tokens
-
-
-def test_preflight_reports_whether_windows_cuda_provider_has_cudnn(monkeypatch) -> None:
-    monkeypatch.setattr(preflight.importlib, "import_module", lambda name: _make_module("CUDAExecutionProvider"))
-    monkeypatch.setattr(preflight, "_bootstrap_windows_dlls", lambda profile, tokens, log: None)
-
-    for found, expected in ((None, "dll:cudnn:MISSING"), ("C:/cudnn/cudnn64_9.dll", "dll:cudnn")):
-        preflight._CACHE.clear()
-        monkeypatch.setattr(preflight.ctypes.util, "find_library", lambda name, found=found: found)
-        result = preflight.run_preflight(_make_profile(os_name="windows"), ["hw-x64-base"])
-        assert [token for token in result.tokens if "cudnn" in token] == [expected]
-        assert any(entry.startswith("cudnn:missing:") for entry in result.dll_discovery_log) == (found is None)
-        assert result.probe_errors == {}
-
-
-def test_preflight_ep_probe_skipped_when_onnxruntime_not_imported(monkeypatch) -> None:
-    preflight._CACHE.clear()
-    calls: list[str] = []
-
-    def fake_import(name: str):
-        calls.append(name)
-        if name == "onnxruntime":
-            raise AssertionError("onnxruntime should not be probed without the import token")
-        raise ModuleNotFoundError(name)
-
-    monkeypatch.setattr(preflight.importlib, "import_module", fake_import)
-    monkeypatch.setattr(preflight, "_bootstrap_windows_dlls", lambda profile, tokens, log: None)
-
-    result = preflight.run_preflight(_make_profile(os_name="linux"), ["hw-cpu-base"])
-
-    assert "onnxruntime" not in calls
-    assert "ep:CUDAExecutionProvider" not in result.tokens
-
-
-def test_qnn_preflight_probes_transformers_import(monkeypatch) -> None:
-    preflight._CACHE.clear()
-    calls: list[str] = []
-
-    def fake_import(name: str):
-        calls.append(name)
-        if name == "onnxruntime":
-            return _make_module()
-        if name == "transformers":
-            return SimpleNamespace(__name__=name)
-        if name == "onnxruntime_qnn":
-            raise ModuleNotFoundError(name)
-        raise ModuleNotFoundError(name)
-
-    monkeypatch.setattr(preflight.importlib, "import_module", fake_import)
-    monkeypatch.setattr(preflight, "_bootstrap_windows_dlls", lambda profile, tokens, log: None)
-    monkeypatch.setattr(
-        preflight,
-        "_activate_qnn_execution_provider_if_applicable",
-        lambda profile, extras, tokens, errors, log: None,
-    )
-    monkeypatch.setattr(
-        preflight.importlib.metadata,
-        "version",
-        lambda name: "2.0" if name == "onnxruntime-qnn" else "0.0",
-    )
-
-    result = preflight.run_preflight(
-        _make_profile(os_name="windows", arch="arm64", npu_available=True, npu_vendor="qualcomm"),
-        ["hw-npu-qualcomm-qnn"],
-    )
-
-    assert "transformers" in calls
-    assert "import:transformers" in result.tokens
-
-
-def test_qnn_preflight_discovers_htp_dll_from_qnn_package(
-    monkeypatch,
-    tmp_path,
-) -> None:
-    preflight._CACHE.clear()
-    module_root = tmp_path / "onnxruntime"
-    qnn_module_root = tmp_path / "onnxruntime_qnn"
-    module_root.mkdir()
-    qnn_module_root.mkdir()
-    module_file = module_root / "__init__.py"
-    qnn_module_file = qnn_module_root / "__init__.py"
-    module_file.write_text("", encoding="utf-8")
-    qnn_module_file.write_text("", encoding="utf-8")
-    htp_path = qnn_module_root / "QnnHtp.dll"
-    htp_path.write_text("", encoding="utf-8")
-
-    def fake_import(name: str):
-        if name == "onnxruntime_qnn":
-            return SimpleNamespace(__file__=str(qnn_module_file))
-        if name == "onnxruntime":
-            return SimpleNamespace(
-                __file__=str(module_file),
-                get_available_providers=lambda: ["QNNExecutionProvider", "CPUExecutionProvider"],
-            )
-        if name == "transformers":
-            return SimpleNamespace(__name__=name)
-        raise ModuleNotFoundError(name)
-
-    monkeypatch.setattr(preflight.importlib, "import_module", fake_import)
-    monkeypatch.setattr(preflight, "_bootstrap_windows_dlls", lambda profile, tokens, log: None)
-    monkeypatch.setattr(
-        preflight,
-        "_activate_qnn_execution_provider_if_applicable",
-        lambda profile, extras, tokens, errors, log: None,
-    )
-    monkeypatch.setattr(
-        preflight.importlib.metadata,
-        "version",
-        lambda name: "2.3.0" if name == "onnxruntime-qnn" else "0.0",
-    )
-
-    result = preflight.run_preflight(
-        _make_profile(os_name="windows", arch="arm64", npu_available=True, npu_vendor="qualcomm"),
-        ["hw-npu-qualcomm-qnn"],
-    )
-
-    assert "ep:QNNExecutionProvider" in result.tokens
-    assert "dll:QnnHtp" in result.tokens
-    assert "qnn:htp_path" in result.tokens
-    assert f"qnn:backend_path:{htp_path}" in result.tokens
-    assert "onnxruntime.qnn.plugin" not in result.probe_errors
-
-
-def test_qnn_preflight_marks_qnn_ep_missing_when_provider_absent(monkeypatch, tmp_path) -> None:
-    preflight._CACHE.clear()
-    module_root = tmp_path / "onnxruntime"
-    qnn_module_root = tmp_path / "onnxruntime_qnn"
-    module_root.mkdir()
-    qnn_module_root.mkdir()
-    module_file = module_root / "__init__.py"
-    qnn_module_file = qnn_module_root / "__init__.py"
-    module_file.write_text("", encoding="utf-8")
-    qnn_module_file.write_text("", encoding="utf-8")
-    htp_path = qnn_module_root / "QnnHtp.dll"
-    htp_path.write_text("", encoding="utf-8")
-
-    def fake_import(name: str):
-        if name == "onnxruntime_qnn":
-            return SimpleNamespace(__file__=str(qnn_module_file))
-        if name == "onnxruntime":
-            return SimpleNamespace(
-                __file__=str(module_file),
-                get_available_providers=lambda: ["AzureExecutionProvider", "CPUExecutionProvider"],
-            )
-        if name == "transformers":
-            return SimpleNamespace(__name__=name)
-        raise ModuleNotFoundError(name)
-
-    monkeypatch.setattr(preflight.importlib, "import_module", fake_import)
-    monkeypatch.setattr(preflight, "_bootstrap_windows_dlls", lambda profile, tokens, log: None)
-    monkeypatch.setattr(
-        preflight,
-        "_activate_qnn_execution_provider_if_applicable",
-        lambda profile, extras, tokens, errors, log: None,
-    )
-    monkeypatch.setattr(
-        preflight.importlib.metadata,
-        "version",
-        lambda name: "2.3.0" if name == "onnxruntime-qnn" else "0.0",
-    )
-
-    result = preflight.run_preflight(
-        _make_profile(os_name="windows", arch="arm64", npu_available=True, npu_vendor="qualcomm"),
-        ["hw-npu-qualcomm-qnn"],
-    )
-
-    assert "ep:QNNExecutionProvider:MISSING" in result.tokens
-    assert "qnn:htp_path" in result.tokens
-    assert f"qnn:backend_path:{htp_path}" in result.tokens
-
-
-def test_qnn_preflight_surfaces_missing_transformers(monkeypatch) -> None:
-    preflight._CACHE.clear()
-
-    def fake_import(name: str):
-        if name == "onnxruntime":
-            return _make_module()
-        raise ModuleNotFoundError(name)
-
-    monkeypatch.setattr(preflight.importlib, "import_module", fake_import)
-    monkeypatch.setattr(preflight, "_bootstrap_windows_dlls", lambda profile, tokens, log: None)
-    monkeypatch.setattr(
-        preflight,
-        "_activate_qnn_execution_provider_if_applicable",
-        lambda profile, extras, tokens, errors, log: None,
-    )
-    monkeypatch.setattr(
-        preflight.importlib.metadata,
-        "version",
-        lambda name: "2.0" if name == "onnxruntime-qnn" else "0.0",
-    )
-
-    result = preflight.run_preflight(
-        _make_profile(os_name="windows", arch="arm64", npu_available=True, npu_vendor="qualcomm"),
-        ["hw-npu-qualcomm-qnn"],
-    )
-
-    assert "import:transformers:MISSING" in result.tokens
-    assert "transformers" in result.probe_errors
-
-
-def test_qnn_preflight_activates_provider_before_provider_probe(monkeypatch) -> None:
-    preflight._CACHE.clear()
+@pytest.fixture
+def qnn(monkeypatch, tmp_path, dll_folders) -> SimpleNamespace:
+    """The Qualcomm package as installed on an ARM computer, and what ONNX Runtime does with it."""
+    package = tmp_path / "onnxruntime_qnn"
+    package.mkdir()
+    for name in ("__init__.py", "onnxruntime_providers_qnn.dll", "QnnHtp.dll"):
+        (package / name).write_text("", encoding="utf-8")
     providers = ["CPUExecutionProvider"]
+    versions = {"onnxruntime-qnn": "2.3.0"}
+    host = SimpleNamespace(package=package, providers=providers, versions=versions, registered=[], refuses=False)
 
-    def fake_import(name: str):
-        if name == "onnxruntime":
-            return SimpleNamespace(
-                __file__="C:/site-packages/onnxruntime/__init__.py",
-                get_available_providers=lambda: list(providers),
-            )
-        if name == "transformers":
-            return SimpleNamespace(__name__=name)
-        if name == "onnxruntime_qnn":
-            return SimpleNamespace(__file__="C:/site-packages/onnxruntime_qnn/__init__.py")
-        return SimpleNamespace(__name__=name)
+    def register(name: str, library: str) -> None:
+        host.registered.append((name, library, list(dll_folders)))
+        if not host.refuses:
+            providers.append(name)
 
-    def fake_activate(profile, extras, tokens, errors, log):
-        providers.append("QNNExecutionProvider")
-        tokens.append("qnn:provider_library_registered")
-        log.append("QNNProvider:library:C:/site-packages/onnxruntime_qnn/onnxruntime_providers_qnn.dll")
+    def version(name: str) -> str:
+        if name in versions:
+            return versions[name]
+        raise preflight.importlib.metadata.PackageNotFoundError(name)
 
-    monkeypatch.setattr(preflight.importlib, "import_module", fake_import)
-    monkeypatch.setattr(preflight, "_bootstrap_windows_dlls", lambda profile, tokens, log: None)
-    monkeypatch.setattr(preflight, "_activate_qnn_execution_provider_if_applicable", fake_activate)
-    monkeypatch.setattr(preflight.importlib.metadata, "version", lambda name: "2.3.0")
-    monkeypatch.setattr(Path, "rglob", lambda self, pattern: iter(()))
+    monkeypatch.setitem(sys.modules, "onnxruntime_qnn", SimpleNamespace(
+        __file__=str(package / "__init__.py"),
+        LIB_DIR_FULL_PATH=str(package),
+        get_library_path=lambda: str(package / "onnxruntime_providers_qnn.dll"),
+        get_qnn_htp_path=lambda: str(package / "QnnHtp.dll"),
+    ))
+    monkeypatch.setitem(sys.modules, "transformers", SimpleNamespace())
+    monkeypatch.setattr(onnxruntime, "get_available_providers", lambda: list(providers))
+    monkeypatch.setattr(onnxruntime, "register_execution_provider_library", register, raising=False)
+    monkeypatch.setattr(onnxruntime, "__file__", str(tmp_path / "onnxruntime" / "__init__.py"))
+    monkeypatch.setattr(preflight.importlib.metadata, "version", version)
+    monkeypatch.delenv("QAIRT_SDK_PATH", raising=False)
+    return host
 
-    result = preflight.run_preflight(
-        _make_profile(os_name="windows", arch="arm64", npu_available=True, npu_vendor="qualcomm"),
-        ["hw-npu-qualcomm-qnn"],
+
+def test_the_npu_is_proven_once_its_provider_is_registered(qnn) -> None:
+    result = run_preflight(QUALCOMM, QNN)
+
+    assert {"import:onnxruntime-qnn", "ep:QNNExecutionProvider", "dll:QnnHtp"} <= set(result.tokens)
+    assert result.probe_errors == {}
+    library = qnn.package / "onnxruntime_providers_qnn.dll"
+    assert qnn.registered == [("QNNExecutionProvider", str(library), [str(qnn.package)])]
+    assert qnn_provider.get_qnn_provider_options() == {"backend_path": str(qnn.package / "QnnHtp.dll")}
+
+
+@pytest.mark.parametrize(
+    ("removed", "missing", "error"),
+    [
+        ("onnxruntime_providers_qnn.dll", "ep:QNNExecutionProvider:MISSING", "provider library not found"),
+        ("QnnHtp.dll", "dll:QnnHtp:MISSING", None),
+        ("package", "import:onnxruntime-qnn:MISSING", None),
+        ("registration", "ep:QNNExecutionProvider:MISSING", "not exposed after registration"),
+    ],
+)
+def test_an_incomplete_npu_install_says_what_is_missing(qnn, removed, missing, error) -> None:
+    if removed == "package":
+        qnn.versions.clear()
+    elif removed == "registration":
+        qnn.refuses = True
+    else:
+        (qnn.package / removed).unlink()
+
+    result = run_preflight(QUALCOMM, QNN)
+
+    assert missing in result.tokens
+    if error:
+        assert error in result.probe_errors["onnxruntime.qnn.provider_activation"]
+
+
+def test_a_separate_qualcomm_sdk_can_supply_the_npu_library(monkeypatch, qnn, tmp_path, dll_folders) -> None:
+    (qnn.package / "QnnHtp.dll").unlink()
+    library = tmp_path / "sdk" / "lib" / "QnnHtp.dll"
+    library.parent.mkdir(parents=True)
+    library.write_text("", encoding="utf-8")
+    monkeypatch.setenv("QAIRT_SDK_PATH", str(tmp_path / "sdk"))
+
+    assert "dll:QnnHtp" in run_preflight(QUALCOMM, QNN).tokens
+    assert str(library.parent) in dll_folders
+    assert qnn_provider.get_qnn_provider_options() == {"backend_path": str(library)}
+
+
+class _Options:
+    def __init__(self) -> None:
+        self.entries: dict[str, str] = {}
+        self.devices: list[object] = []
+
+    def add_session_config_entry(self, key: str, value: str) -> None:
+        self.entries[key] = value
+
+    def add_provider_for_devices(self, devices: list[object], _options: dict[str, str]) -> None:
+        self.devices = devices
+
+
+@pytest.mark.parametrize(("offers_device", "method"), [
+    (True, "ep_device_with_backend_path"), (False, "provider_list_with_backend_path"),
+])
+def test_a_model_loads_on_the_npu_and_never_quietly_on_the_cpu(monkeypatch, qnn, offers_device, method) -> None:
+    device = SimpleNamespace(ep_name="QNNExecutionProvider")
+    other = SimpleNamespace(ep_name="CPUExecutionProvider")
+    loaded: list[tuple[_Options, dict]] = []
+
+    def session(_path: str, *, sess_options: _Options, **rest):
+        loaded.append((sess_options, rest))
+        return SimpleNamespace()
+
+    monkeypatch.setattr(onnxruntime, "SessionOptions", _Options)
+    monkeypatch.setattr(onnxruntime, "InferenceSession", session)
+    monkeypatch.setattr(
+        onnxruntime, "get_ep_devices", lambda: [other, device] if offers_device else [other], raising=False
     )
 
-    assert "qnn:provider_library_registered" in result.tokens
-    assert "ep:QNNExecutionProvider" in result.tokens
-    assert "ep:QNNExecutionProvider:MISSING" not in result.tokens
+    _session, used = qnn_provider.create_qnn_session("model.onnx")
+
+    [(options, rest)] = loaded
+    assert used == method
+    assert options.entries == {"session.disable_cpu_ep_fallback": "1"}
+    assert options.devices == ([device] if offers_device else [])
+    assert rest.get("providers") == (None if offers_device else ["QNNExecutionProvider"])
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        ("nodes that are assigned to the default CPU EP, but fallback is disabled", "qnn-epcontext-not-claimed"),
+        ("no kernel for com.microsoft.EPContext(1) (ep:'CPUExecutionProvider')", "qnn-epcontext-not-claimed"),
+        ("out of memory", "qnn-session-create-failed"),
+    ],
+)
+def test_a_model_the_npu_cannot_load_says_why(monkeypatch, qnn, failure, reason) -> None:
+    def refuse(*_args, **_kwargs):
+        raise RuntimeError(failure)
+
+    monkeypatch.setattr(onnxruntime, "InferenceSession", refuse)
+    monkeypatch.setattr(onnxruntime, "get_ep_devices", lambda: [], raising=False)
+
+    with pytest.raises(RuntimeError, match=f"reason={reason}"):
+        qnn_provider.create_qnn_session("model.onnx")

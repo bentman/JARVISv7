@@ -91,6 +91,7 @@ def _probe_windows_wmi() -> dict[str, object] | None:
     else:
         return None
 
+    unknown: dict[str, object] | None = None
     for item in items:
         if not isinstance(item, dict):
             continue
@@ -102,9 +103,13 @@ def _probe_windows_wmi() -> dict[str, object] | None:
         vram_gb = None
         if isinstance(adapter_ram, (int, float)):
             vram_gb = round(float(adapter_ram) / (1024**3), 2)
-        return _build_result(vendor, name, vram_gb, "windows-wmi")
+        result = _build_result(vendor, name, vram_gb, "windows-wmi")
+        if vendor != "unknown":
+            return result
+        # Remote desktop and virtual displays can be listed ahead of the real GPU.
+        unknown = unknown or result
 
-    return None
+    return unknown
 
 
 def detect_gpu_info() -> dict[str, object]:
