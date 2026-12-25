@@ -52,16 +52,25 @@ def test_speech_runs_on_the_best_ready_device(
     assert (runtime.device, runtime.providers) == (device, providers)
 
 
-@pytest.mark.parametrize(("has_model", "device"), [(True, "qnn"), (False, "cpu")])
-def test_the_npu_is_used_only_when_its_model_is_present(
-    monkeypatch: pytest.MonkeyPatch, has_model: bool, device: str
+@pytest.mark.parametrize(
+    ("present", "used"),
+    [
+        ({"whisper-qualcomm-qnn", "whisper-base-en-qnn-snapdragon-x-elite"}, ("qnn", "whisper-qualcomm-qnn")),
+        ({"whisper-base-en-qnn-snapdragon-x-elite"}, ("qnn", "whisper-base-en-qnn-snapdragon-x-elite")),
+        (set(), ("cpu", None)),
+    ],
+    ids=["hand-built", "downloaded", "neither"],
+)
+def test_the_npu_is_used_when_one_of_its_models_is_present(
+    monkeypatch: pytest.MonkeyPatch, present: set[str], used: tuple[str, str | None]
 ) -> None:
-    monkeypatch.setattr(QnnWhisperRuntime, "is_available", lambda _self: has_model)
+    monkeypatch.setattr(QnnWhisperRuntime, "is_available", lambda runtime: runtime.model_name in present)
     preflight = _preflight("import:onnxruntime-qnn", "ep:QNNExecutionProvider", "dll:QnnHtp")
 
     runtime = select_stt_runtime(preflight, HardwareProfile(npu_available=True, npu_vendor="qualcomm"))
 
-    assert runtime.device == device
+    assert isinstance(runtime, (OnnxWhisperRuntime, QnnWhisperRuntime))
+    assert (runtime.device, runtime.model_name) == used
 
 
 def test_speech_that_cannot_run_says_why() -> None:
@@ -157,21 +166,20 @@ def test_silence_is_not_sent_to_the_model() -> None:
     assert processor.transcribe(np.array([], dtype=np.float32), 16000) == ""
 
 
-if not SKIP_UNLESS_QNN:
+@pytest.mark.qnn
+@pytest.mark.stt
+@pytest.mark.skipif(SKIP_UNLESS_QNN, reason="requires QNN execution provider readiness")
+def test_qnn_runtime_real_transformers_preprocessor_path(tmp_path):
+    runtime = QnnWhisperRuntime(model_path=tmp_path)
 
-    @pytest.mark.qnn
-    @pytest.mark.stt
-    def test_qnn_runtime_real_transformers_preprocessor_path(tmp_path):
-        runtime = QnnWhisperRuntime(model_path=tmp_path)
+    runtime._ensure_preprocessors()
 
-        runtime._ensure_preprocessors()
-
-        assert runtime._feature_extractor is not None
-        assert runtime._tokenizer is not None
-        assert runtime._whisper_config is not None
-        assert runtime._whisper_config.return_dict is False
-        assert runtime._whisper_config.tie_word_embeddings is False
-        assert runtime._whisper_config.mask_neg == -100.0
+    assert runtime._feature_extractor is not None
+    assert runtime._tokenizer is not None
+    assert runtime._whisper_config is not None
+    assert runtime._whisper_config.return_dict is False
+    assert runtime._whisper_config.tie_word_embeddings is False
+    assert runtime._whisper_config.mask_neg == -100.0
 
 
 def test_whisper_loads_once_from_a_complete_download(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

@@ -160,6 +160,8 @@ def test_qnn_whisper_catalog_artifact_loads_with_qnn_primary() -> None:
     ]
     for model_name in model_names:
         entry = get_model_entry("stt", model_name)
+        if model_name == "whisper-qualcomm-qnn" and not entry.local_path.exists():
+            continue  # optional hand-built model
         for model_path in _qnn_model_paths(entry):
             session, _ = create_qnn_session(model_path, disable_cpu_fallback=True)
 

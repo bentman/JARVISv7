@@ -37,6 +37,7 @@ def _create(
     state: LifecycleState,
     kind: GovernedMemoryKind = GovernedMemoryKind.PERSONAL_FACT,
     text: str | None = None,
+    turn: int = 1,
 ):
     result = memory.create_governed_fact(
         GovernedFactInput(
@@ -47,7 +48,7 @@ def _create(
             state=state,
             confidence=0.8,
             importance=0.7,
-            evidence=(_evidence(),),
+            evidence=(_evidence(turn),),
             vector=(0.1, 0.2),
             vectorizer_id="internal-vectorizer",
             metadata={
@@ -182,8 +183,7 @@ def test_default_list_is_stable_bounded_attention_only_and_side_effect_free(
 def test_detail_is_bounded_signals_truncation_and_omits_internal_data(tmp_path: Path) -> None:
     service, memory = _service(tmp_path)
     fact = _create(memory, key="profile.detail", state=LifecycleState.PENDING_REVIEW)
-    appended = memory.append_evidence(fact.fact_id, _evidence(2))
-    assert appended.value is not None
+    _create(memory, key="profile.detail", state=LifecycleState.PENDING_REVIEW, turn=2)
 
     detail = service.read_record(fact.fact_id, evidence_limit=1, events_limit=1)
     payload = repr(detail)

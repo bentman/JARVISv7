@@ -109,17 +109,13 @@ def test_session_close_writes_session_artifact(tmp_path):
 
 def test_two_turn_session_retrieves_semantic_memory(tmp_path):
     from backend.app.memory.semantic import SemanticMemory
+    from backend.tests.unit.memory.facts import remember
 
     db_path = tmp_path / "semantic.sqlite"
     semantic = SemanticMemory(db_path)
 
     # Pre-populate a semantic fact
-    semantic.write_fact(
-        text="JARVIS is running on a high-end local system.",
-        source_session_id="prior-session",
-        source_turn_id="prior-turn",
-        source_field="response_text",
-    )
+    remember(semantic, "JARVIS is running on a high-end local system.")
 
     llm = SequencedLLM(["understood"])
     manager = SessionManager(session_id="session-2", turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions")
@@ -145,4 +141,4 @@ def test_two_turn_session_retrieves_semantic_memory(tmp_path):
     # Verify turn artifact records retrieved memory refs
     assert len(manager.turn_artifacts) == 1
     artifact = manager.turn_artifacts[0]
-    assert "prior-turn" in artifact.retrieved_memory_refs
+    assert "turn-1" in artifact.retrieved_memory_refs

@@ -13,6 +13,7 @@ from backend.app.core.capabilities import HardwareProfile
 from backend.app.core.paths import REPO_ROOT
 from backend.app.core.settings import load_settings
 from backend.app.hardware.preflight import PreflightResult
+from backend.app.models.catalog import get_model_path
 from backend.app.personality.loader import load_default_personality
 from backend.app.runtimes.llm.ollama_runtime import OllamaLLM
 from backend.app.runtimes.stt.onnx_whisper_runtime import OnnxWhisperRuntime, QnnWhisperRuntime
@@ -224,7 +225,7 @@ def _assert_successful_voice_turn(
                 expected_device="qnn",
                 allow_qnn_cpu_fallback=True,
             ),
-            marks=[pytest.mark.stt, pytest.mark.qnn, pytest.mark.arm64, pytest.mark.skipif(SKIP_UNLESS_ARM64, reason="requires ARM64 host")],
+            marks=[pytest.mark.stt, pytest.mark.qnn, pytest.mark.arm64, pytest.mark.skipif(SKIP_UNLESS_ARM64, reason="requires ARM64 host"), pytest.mark.skipif(SKIP_UNLESS_QNN, reason="requires QNN execution provider readiness")],
             id="arm64-qnn-with-cpu-fallback",
         ),
         pytest.param(
@@ -248,7 +249,8 @@ def test_voice_acceleration_matrix_live_smoke(
         stt = select_stt_runtime(preflight_fixture, profiler_fixture.profile)
     else:
         if case.device == "qnn":
-            stt = QnnWhisperRuntime(device="qnn", model_name="whisper-qualcomm-qnn")
+            from backend.app.runtimes.stt.stt_runtime import select_stt_runtime
+            stt = select_stt_runtime(preflight_fixture, profiler_fixture.profile)
         else:
             stt = OnnxWhisperRuntime(device=case.device)
     engine = _build_voice_engine(stt, case.tts_reason)
@@ -297,6 +299,10 @@ def test_voice_acceleration_matrix_live_smoke(
                 pytest.mark.arm64,
                 pytest.mark.skipif(SKIP_UNLESS_ARM64, reason="requires ARM64 host"),
                 pytest.mark.skipif(SKIP_UNLESS_QNN, reason="requires QNN execution provider readiness"),
+                pytest.mark.skipif(
+                    not get_model_path("stt", "whisper-qualcomm-qnn").exists(),
+                    reason="the optional hand-built whisper-qualcomm-qnn model is not installed",
+                ),
             ],
             id="stt-qnn-side-by-side",
         ),

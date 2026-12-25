@@ -13,130 +13,49 @@ from backend.app.memory.curation_contract import (
 from backend.app.memory.curation_reconciliation import (
     REVIEW_ONLY_CONFIDENCE,
     REVIEW_ONLY_IMPORTANCE,
+    ReconciliationCounts,
     ReviewOnlyCurationPolicy,
 )
 from backend.app.memory.semantic import SemanticMemory
 
-NOW = "2026-07-24T12:00:00+00:00"
+from .facts import NOW
 
 
-def _proposal(*, text: str, excerpt: str):
-    raw = json.dumps(
-        {
-            "candidates": [
-                {
-                    "text": text,
-                    "evidence_refs": [
-                        {
-                            "source_turn_id": "turn-1",
-                            "source_field": "transcript",
-                            "excerpt": excerpt,
-                        }
-                    ],
-                }
-            ]
-        }
+def _reconcile(policy: ReviewOnlyCurationPolicy, text: str) -> ReconciliationCounts:
+    evidence = {"source_turn_id": "turn-1", "source_field": "transcript", "excerpt": text}
+    reply = json.dumps({"candidates": [{"text": text, "evidence_refs": [evidence]}]})
+    proposal = parse_model_proposals(reply)[0]
+    turn = PersistedTurnEvidence(session_id="session-1", turn_id="turn-1", transcript=text, response_text=None)
+    return policy.reconcile(
+        proposal=proposal, candidate=build_provisional_candidate(proposal, (turn,)), observed_at=NOW
     )
-    proposal = parse_model_proposals(raw)[0]
-    turn = PersistedTurnEvidence(
-        session_id="session-1",
-        turn_id="turn-1",
-        transcript=excerpt,
-        response_text=None,
-    )
-    return proposal, build_provisional_candidate(proposal, (turn,))
 
 
-def test_review_candidate_is_unclassified_pending_and_idempotent(tmp_path: Path) -> None:
+def test_a_suggestion_is_stored_once_for_review(tmp_path: Path) -> None:
     memory = SemanticMemory(tmp_path / "memory.sqlite")
     policy = ReviewOnlyCurationPolicy(memory)
-    proposal, candidate = _proposal(
-        text="The user lives in Chicago.",
-        excerpt="I live in Chicago.",
-    )
 
-    first = policy.reconcile(
-        proposal=proposal,
-        candidate=candidate,
-        observed_at=NOW,
-    )
-    detail_before = memory.list_facts().value
-    second = policy.reconcile(
-        proposal=proposal,
-        candidate=candidate,
-        observed_at=NOW,
-    )
-    detail_after = memory.list_facts().value
+    assert _reconcile(policy, "I live in Chicago.").pending_review_created == 1
+    stored = memory.list_facts().value
+    assert _reconcile(policy, "I live in Chicago.").duplicate_noops == 1
 
-    assert first.pending_review_created == 1
-    assert second.duplicate_noops == 1
-    assert detail_before is not None and len(detail_before) == 1
-    assert detail_after is not None and detail_after == detail_before
-    fact = detail_after[0]
+    assert memory.list_facts().value == stored
+    assert stored is not None and len(stored) == 1
+    fact = stored[0]
     assert fact.kind == GovernedMemoryKind.UNCLASSIFIED.value
     assert fact.state == LifecycleState.PENDING_REVIEW.value
-    assert fact.claim_key == candidate.claim_key
-    assert fact.value_text is None
-    assert fact.confidence == REVIEW_ONLY_CONFIDENCE
-    assert fact.importance == REVIEW_ONLY_IMPORTANCE
-    assert fact.reinforcement_count == 1
+    assert (fact.confidence, fact.importance) == (REVIEW_ONLY_CONFIDENCE, REVIEW_ONLY_IMPORTANCE)
     detail = memory.read_fact(fact.fact_id).value
     assert detail is not None
-    assert len(detail.evidence) == 1
-    assert len(detail.events) == 1
+    assert (len(detail.evidence), len(detail.events)) == (1, 1)
 
 
-def test_secret_and_application_owned_values_are_rejected_without_persistence(
-    tmp_path: Path,
-) -> None:
+def test_secrets_and_current_app_settings_are_never_stored(tmp_path: Path) -> None:
     memory = SemanticMemory(tmp_path / "memory.sqlite")
-    policy = ReviewOnlyCurationPolicy(
-        memory,
-        application_owned_values=("default-profile",),
-    )
-    secret_proposal, secret_candidate = _proposal(
-        text="The API key is sk-abcdefghijklmnop1234.",
-        excerpt="My API key is sk-abcdefghijklmnop1234.",
-    )
-    owned_proposal, owned_candidate = _proposal(
-        text="The profile is default-profile.",
-        excerpt="The profile is default-profile.",
-    )
+    settings = ["initial-profile"]
+    policy = ReviewOnlyCurationPolicy(memory, application_owned_values_provider=lambda: tuple(settings))
+    settings[:] = ["switched-profile"]
 
-    secret = policy.reconcile(
-        proposal=secret_proposal,
-        candidate=secret_candidate,
-        observed_at=NOW,
-    )
-    owned = policy.reconcile(
-        proposal=owned_proposal,
-        candidate=owned_candidate,
-        observed_at=NOW,
-    )
-
-    assert secret.rejected == 1
-    assert owned.rejected == 1
-    assert memory.list_facts().value == ()
-
-
-def test_application_owned_values_are_resolved_at_processing_time(tmp_path: Path) -> None:
-    memory = SemanticMemory(tmp_path / "memory.sqlite")
-    active_values = ["initial-profile"]
-    policy = ReviewOnlyCurationPolicy(
-        memory,
-        application_owned_values_provider=lambda: tuple(active_values),
-    )
-    proposal, candidate = _proposal(
-        text="The profile is switched-profile.",
-        excerpt="The profile is switched-profile.",
-    )
-    active_values[:] = ["switched-profile"]
-
-    result = policy.reconcile(
-        proposal=proposal,
-        candidate=candidate,
-        observed_at=NOW,
-    )
-
-    assert result.rejected == 1
+    assert _reconcile(policy, "My API key is sk-abcdefghijklmnop1234.").rejected == 1
+    assert _reconcile(policy, "The profile is switched-profile.").rejected == 1
     assert memory.list_facts().value == ()

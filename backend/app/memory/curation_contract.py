@@ -1,8 +1,8 @@
 """Deterministic boundary for model-proposed semantic-memory candidates.
 
 The model may propose text and evidence locators, but its kind, claim key, and
-relation are advisory.  Only application-owned evidence verification and an
-explicit application identity decision can produce a governed claim identity.
+relation are advisory.  Only evidence the application verified can produce a
+candidate, and every candidate waits for the user's review.
 """
 
 from __future__ import annotations
@@ -26,7 +26,6 @@ MAX_CLAIM_KEY_CHARS = 80
 MAX_EVIDENCE_REFS = 3
 MAX_TURN_ID_CHARS = 64
 MAX_SESSION_ID_CHARS = 128
-MAX_EXCERPT_CHARS = 160
 PROVISIONAL_MEMORY_KIND = "unclassified"
 
 _CLAIM_KEY_PATTERN = re.compile(r"^[a-z0-9]+(?:[._-][a-z0-9]+)*$")
@@ -64,10 +63,6 @@ class EvidenceField(StrEnum):
 class EvidenceAuthority(StrEnum):
     DIRECT_USER_STATEMENT = "direct_user_statement"
     ASSISTANT_INFERENCE = "assistant_inference"
-
-
-class CandidateDisposition(StrEnum):
-    REVIEW_REQUIRED = "review_required"
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,22 +106,6 @@ class ProvisionalMemoryCandidate:
     kind: str
     claim_key: str
     evidence_refs: tuple[VerifiedEvidenceRef, ...]
-    disposition: CandidateDisposition
-    can_auto_activate: bool = False
-    can_auto_reinforce: bool = False
-    can_auto_supersede: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class ApplicationIdentityDecision:
-    """Trusted application/user decision; never construct this from model fields."""
-
-    kind: GovernedMemoryKind
-    related_claim_key: str | None = None
-
-    def __post_init__(self) -> None:
-        if self.related_claim_key is not None:
-            validate_claim_key(self.related_claim_key)
 
 
 @dataclass(frozen=True, slots=True)
@@ -345,7 +324,6 @@ def build_provisional_candidate(
         kind=PROVISIONAL_MEMORY_KIND,
         claim_key=derive_provisional_claim_key(evidence_refs),
         evidence_refs=evidence_refs,
-        disposition=CandidateDisposition.REVIEW_REQUIRED,
     )
 
 
@@ -363,13 +341,3 @@ def build_provisional_candidates(
             "multiple proposals share one evidence identity and require operator disambiguation"
         )
     return candidates
-
-
-def apply_identity_decision(
-    candidate: ProvisionalMemoryCandidate,
-    decision: ApplicationIdentityDecision,
-) -> GovernedClaimIdentity:
-    """Apply trusted application identity to a review-only candidate."""
-
-    claim_key = decision.related_claim_key or candidate.claim_key
-    return GovernedClaimIdentity(kind=decision.kind, claim_key=validate_claim_key(claim_key))

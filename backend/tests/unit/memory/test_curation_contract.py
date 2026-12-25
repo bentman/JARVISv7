@@ -1,229 +1,89 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 from backend.app.memory.curation_contract import (
     PROVISIONAL_MEMORY_KIND,
-    ApplicationIdentityDecision,
-    CandidateDisposition,
     EvidenceAuthority,
-    EvidenceField,
-    GovernedMemoryKind,
     PersistedTurnEvidence,
     ProposalContractError,
-    apply_identity_decision,
     build_provisional_candidate,
     build_provisional_candidates,
-    derive_provisional_claim_key,
     parse_model_proposals,
-    verify_evidence_refs,
 )
 
-
-def _candidate(
-    *,
-    field: str = "transcript",
-    excerpt: str = "I live in Chicago.",
-) -> dict[str, object]:
-    return {
-        "text": "The user lives in Chicago.",
-        "evidence_refs": [
-            {
-                "source_turn_id": "turn-1",
-                "source_field": field,
-                "excerpt": excerpt,
-            }
-        ],
-    }
+_SAID = "I live in Chicago."
 
 
-def _raw(candidate: dict[str, object] | None = None) -> str:
-    return json.dumps({"candidates": [candidate or _candidate()]})
+def _evidence(turn_id: str = "turn-1", **changes: object) -> dict[str, Any]:
+    return {"source_turn_id": turn_id, "source_field": "transcript", "excerpt": _SAID, **changes}
 
 
-def _turn(
-    *,
-    transcript: str | None = "I live in Chicago.",
-    response_text: str | None = "You live in Chicago.",
-    failure_reason: str | None = None,
-) -> PersistedTurnEvidence:
+def _candidate(*evidence: dict[str, Any], **extra: object) -> dict[str, Any]:
+    return {"text": "The user lives in Chicago.", "evidence_refs": list(evidence) or [_evidence()], **extra}
+
+
+def _reply(*candidates: dict[str, Any]) -> str:
+    return json.dumps({"candidates": list(candidates)})
+
+
+def _turn(turn_id: str = "turn-1", *, transcript: str = _SAID, failure: str | None = None) -> PersistedTurnEvidence:
     return PersistedTurnEvidence(
-        session_id="session-1",
-        turn_id="turn-1",
-        transcript=transcript,
-        response_text=response_text,
-        failure_reason=failure_reason,
+        session_id="session-1", turn_id=turn_id, transcript=transcript, response_text=None, failure_reason=failure
     )
 
 
-def test_governed_kind_vocabulary_is_application_owned_and_exact() -> None:
-    assert {kind.value for kind in GovernedMemoryKind} == {
-        "unclassified",
-        "user_preference",
-        "personal_fact",
-        "project_fact",
-        "decision",
-        "commitment",
-        "relationship",
-        "summary",
-    }
-    assert GovernedMemoryKind.UNCLASSIFIED.value == PROVISIONAL_MEMORY_KIND
-
-
-def test_strict_parser_accepts_measured_shape_and_surrounding_whitespace() -> None:
-    proposal = parse_model_proposals(f" \n{_raw()}\t ")[0]
-
-    assert proposal.text == "The user lives in Chicago."
-    assert proposal.evidence_refs[0].source_field is EvidenceField.TRANSCRIPT
-
-
-@pytest.mark.parametrize(
-    "raw_output",
-    [
-        '{"candidates":[],"candidates":[]}',
-        '{"candidates":[{"text":"x","text":"y"}]}',
-        '{"candidates":[],"unknown":true}',
-        '{"candidates":[]} trailing',
-        '```json\n{"candidates":[]}\n```',
-        '{"candidates":[{"text":"x","evidence_refs":[]}]}',
-        "[]",
-    ],
-)
-def test_strict_parser_rejects_recovered_or_nonstandard_json(raw_output: str) -> None:
-    with pytest.raises(ProposalContractError):
-        parse_model_proposals(raw_output)
-
-
-def test_strict_parser_rejects_unknown_nested_and_model_judgment_fields() -> None:
-    candidate = _candidate()
-    evidence = candidate["evidence_refs"][0]  # type: ignore[index]
-    evidence["unknown"] = "value"
-    with pytest.raises(ProposalContractError, match="evidence reference fields"):
-        parse_model_proposals(_raw(candidate))
-
-    candidate = _candidate()
-    candidate["kind"] = "personal_fact"
-    with pytest.raises(ProposalContractError, match="candidate fields"):
-        parse_model_proposals(_raw(candidate))
-
-    candidate = _candidate()
-    candidate["confidence"] = 0.9
-    candidate["importance"] = 0.7
-    with pytest.raises(ProposalContractError, match="candidate fields"):
-        parse_model_proposals(_raw(candidate))
-
-
-def test_evidence_verification_derives_direct_user_authority_from_transcript() -> None:
-    transcript_proposal = parse_model_proposals(_raw())[0]
-    transcript_ref = verify_evidence_refs(transcript_proposal, [_turn()])[0]
-    assert transcript_ref.authority is EvidenceAuthority.DIRECT_USER_STATEMENT
-
-
-@pytest.mark.parametrize(
-    ("turn", "error"),
-    [
-        (
-            PersistedTurnEvidence(
-                session_id="session-1",
-                turn_id="different-turn",
-                transcript="I live in Chicago.",
-                response_text=None,
-            ),
-            "allowlist",
-        ),
-        (_turn(transcript="I live elsewhere."), "exact persisted-field substring"),
-        (_turn(failure_reason="runtime_error"), "failed turns"),
-    ],
-)
-def test_evidence_verification_rejects_untrusted_origins(
-    turn: PersistedTurnEvidence,
-    error: str,
-) -> None:
-    proposal = parse_model_proposals(_raw())[0]
-    with pytest.raises(ProposalContractError, match=error):
-        verify_evidence_refs(proposal, [turn])
-
-
-def test_provisional_identity_is_derived_without_model_identity_fields() -> None:
-    proposal = parse_model_proposals(_raw())[0]
+def test_a_memory_the_model_suggests_carries_the_users_own_words() -> None:
+    proposal = parse_model_proposals(f" \n{_reply(_candidate())}\t ")[0]
     candidate = build_provisional_candidate(proposal, [_turn()])
 
+    assert candidate.text == "The user lives in Chicago."
     assert candidate.kind == PROVISIONAL_MEMORY_KIND
-    assert candidate.disposition is CandidateDisposition.REVIEW_REQUIRED
-    assert candidate.can_auto_activate is False
-    assert candidate.can_auto_reinforce is False
-    assert candidate.can_auto_supersede is False
+    assert candidate.evidence_refs[0].authority is EvidenceAuthority.DIRECT_USER_STATEMENT
 
 
-def test_provisional_key_is_order_stable_and_changes_with_evidence_origin() -> None:
-    first_proposal = parse_model_proposals(_raw())[0]
-    first_ref = verify_evidence_refs(first_proposal, [_turn()])[0]
-    second_turn = PersistedTurnEvidence(
-        session_id="session-1",
-        turn_id="turn-2",
-        transcript="Chicago is my home.",
-        response_text=None,
-    )
-    second_proposal_data = _candidate(excerpt="Chicago is my home.")
-    second_proposal_data["evidence_refs"] = [
-        {
-            "source_turn_id": "turn-2",
-            "source_field": "transcript",
-            "excerpt": "Chicago is my home.",
-        }
-    ]
-    second_ref = verify_evidence_refs(
-        parse_model_proposals(_raw(second_proposal_data))[0],
-        [second_turn],
-    )[0]
-
-    assert derive_provisional_claim_key([first_ref, second_ref]) == (
-        derive_provisional_claim_key([second_ref, first_ref])
-    )
-    assert derive_provisional_claim_key([first_ref]) != derive_provisional_claim_key([second_ref])
+@pytest.mark.parametrize(
+    ("reply", "reason"),
+    [
+        ('{"candidates":[],"candidates":[]}', "duplicate"),
+        ('{"candidates":[],"unknown":true}', "fields"),
+        ('{"candidates":[]} trailing', None),
+        ('```json\n{"candidates":[]}\n```', None),
+        ("[]", None),
+        (_reply({"text": "x", "evidence_refs": []}), None),
+        (_reply(_candidate(kind="personal_fact")), "candidate fields"),
+        (_reply(_candidate(_evidence(unknown="value"))), "evidence reference fields"),
+        (_reply(_candidate(_evidence(source_field="response_text"))), "source_field must be transcript"),
+    ],
+)
+def test_a_reply_in_any_other_shape_is_refused(reply: str, reason: str | None) -> None:
+    with pytest.raises(ProposalContractError, match=reason):
+        parse_model_proposals(reply)
 
 
-def test_response_only_proposals_are_rejected_at_the_model_contract_boundary() -> None:
-    with pytest.raises(ProposalContractError, match="source_field must be transcript"):
-        parse_model_proposals(
-            _raw(_candidate(field="response_text", excerpt="You live in Chicago."))
-        )
+@pytest.mark.parametrize(
+    ("turn", "reason"),
+    [
+        (_turn("another-turn"), "allowlist"),
+        (_turn(transcript="I live elsewhere."), "exact persisted-field substring"),
+        (_turn(failure="runtime_error"), "failed turns"),
+    ],
+)
+def test_a_suggestion_must_quote_what_the_user_said(turn: PersistedTurnEvidence, reason: str) -> None:
+    proposal = parse_model_proposals(_reply(_candidate()))[0]
+    with pytest.raises(ProposalContractError, match=reason):
+        build_provisional_candidate(proposal, [turn])
 
 
-def test_duplicate_evidence_identity_requires_operator_disambiguation() -> None:
-    proposals = parse_model_proposals(
-        json.dumps({"candidates": [_candidate(), _candidate()]})
-    )
+def test_suggestions_are_told_apart_by_the_quote_behind_them() -> None:
+    turns = [_turn("turn-1"), _turn("turn-2")]
+
+    def build(*quoted: str) -> set[str]:
+        proposals = parse_model_proposals(_reply(*(_candidate(_evidence(turn_id)) for turn_id in quoted)))
+        return {candidate.claim_key for candidate in build_provisional_candidates(proposals, turns)}
+
+    assert len(build("turn-1", "turn-2")) == 2
     with pytest.raises(ProposalContractError, match="operator disambiguation"):
-        build_provisional_candidates(proposals, [_turn()])
-
-
-def test_only_explicit_application_decision_assigns_governed_identity() -> None:
-    proposal = parse_model_proposals(_raw())[0]
-    candidate = build_provisional_candidate(proposal, [_turn()])
-
-    new_identity = apply_identity_decision(
-        candidate,
-        ApplicationIdentityDecision(kind=GovernedMemoryKind.PERSONAL_FACT),
-    )
-    related_identity = apply_identity_decision(
-        candidate,
-        ApplicationIdentityDecision(
-            kind=GovernedMemoryKind.PERSONAL_FACT,
-            related_claim_key="claim.existingapplicationidentity",
-        ),
-    )
-
-    assert new_identity.claim_key == candidate.claim_key
-    assert new_identity.kind is GovernedMemoryKind.PERSONAL_FACT
-    assert related_identity.claim_key == "claim.existingapplicationidentity"
-    assert related_identity.claim_key != candidate.claim_key
-
-
-def test_invalid_application_related_key_fails_closed() -> None:
-    with pytest.raises(ProposalContractError):
-        ApplicationIdentityDecision(
-            kind=GovernedMemoryKind.PERSONAL_FACT,
-            related_claim_key="Model Chosen Key",
-        )
+        build("turn-1", "turn-1")

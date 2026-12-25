@@ -27,8 +27,10 @@ def select_stt_runtime(preflight: PreflightResult, profile: HardwareProfile) -> 
     if not ready:
         return DegradedSTTRuntime(reason=reason, device=device)
     if device == "qnn":
-        qnn_runtime = QnnWhisperRuntime(device="qnn", model_name="whisper-qualcomm-qnn")
-        if qnn_runtime.is_available():
-            return qnn_runtime
+        # The first is an optional manual build; the second is downloaded during setup.
+        for model_name in ("whisper-qualcomm-qnn", "whisper-base-en-qnn-snapdragon-x-elite"):
+            qnn_runtime = QnnWhisperRuntime(device="qnn", model_name=model_name)
+            if qnn_runtime.is_available():
+                return qnn_runtime
         return OnnxWhisperRuntime(device="cpu")
     return OnnxWhisperRuntime(device=device)

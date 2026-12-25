@@ -473,14 +473,6 @@ class CurationJob:
             or self.cancel_reason
         )
 
-    @property
-    def lease_token(self) -> str | None:
-        return self.claim_token
-
-    @property
-    def lease_owner(self) -> str | None:
-        return self.boot_id
-
 
 @dataclass(frozen=True, slots=True)
 class CorrectionResult:
