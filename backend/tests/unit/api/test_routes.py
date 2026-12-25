@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -26,8 +27,12 @@ from backend.app.personality.schema import (
     PersonalityTraits,
 )
 from backend.app.routing.runtime_selector import SelectionTrace
+from backend.app.services.audio_stream import ResidentAudioStream
 from backend.app.services.capability_service import CapabilityService
-from backend.app.services.resident_voice_invocation import ResidentVoiceInvocationService
+from backend.app.services.resident_voice_invocation import (
+    ResidentVoiceInvocationService,
+    default_utterance_segmenter,
+)
 from backend.app.services.session_service import SessionService
 from backend.app.services.startup_context import StartupContext
 from backend.app.services.wake_monitor import WakeMonitorService
@@ -224,7 +229,7 @@ class _FakeEngine:
         )
 
 
-def _state() -> ApiState:
+def _state(wake_stream: ResidentAudioStream | None = None) -> ApiState:
     profile = HardwareProfile(
         os_name="windows",
         arch="amd64",
@@ -257,7 +262,8 @@ def _state() -> ApiState:
     wake_monitor = WakeMonitorService(
         session_service=session_service,
         runtime_factory=lambda: _FakeWakeRuntime(),  # type: ignore[arg-type, return-value]
-        chunk_source=_wake_source,
+        resident_stream=wake_stream or ResidentAudioStream(chunk_source_factory=_wake_source),
+        utterance_segmenter=default_utterance_segmenter(),
         invocation_callback=resident_voice.enqueue,
     )
     resident_voice.set_invocation_hooks(
@@ -298,6 +304,14 @@ def _state() -> ApiState:
         ),
     )
     return state
+
+
+@pytest.fixture
+def wake_stream() -> Iterator[ResidentAudioStream]:
+    stream = ResidentAudioStream(chunk_source_factory=_wake_source)
+    stream.start()
+    yield stream
+    stream.stop()
 
 
 def _client() -> TestClient:
@@ -410,8 +424,6 @@ def test_build_engine_injects_resident_interruption_chunks_when_stream_running()
     state = _state()
     assert state.resident_audio_stream is None
 
-    from backend.app.services.audio_stream import ResidentAudioStream
-
     def blocking_source(stop_event):
         while not stop_event.is_set():
             time.sleep(0.01)
@@ -444,8 +456,6 @@ def test_app_shutdown_stops_managed_local_llm_sidecar() -> None:
 
 def test_app_shutdown_stops_resident_audio_stream() -> None:
     state = _state()
-    from backend.app.services.audio_stream import ResidentAudioStream
-
     state.resident_audio_stream = ResidentAudioStream(chunk_source_factory=_wake_source)
 
     with TestClient(create_app(state)) as client:
@@ -935,8 +945,8 @@ def test_session_ptt_works_when_wake_is_unavailable() -> None:
     assert payload["invocation_source"] == "ptt"
 
 
-def test_session_ptt_works_while_wake_monitoring_is_enabled() -> None:
-    client = _client()
+def test_session_ptt_works_while_wake_monitoring_is_enabled(wake_stream: ResidentAudioStream) -> None:
+    client = TestClient(create_app(_state(wake_stream)))
     wake_started = client.post("/status/wake/start")
     assert wake_started.status_code == 200
     assert wake_started.json()["active"] is True
@@ -1092,8 +1102,10 @@ def test_wake_status_uses_readiness_without_starting_monitor() -> None:
     }
 
 
-def test_desktop_status_snapshot_builds_each_underlying_status_once(monkeypatch) -> None:
-    state = _state()
+def test_desktop_status_snapshot_builds_each_underlying_status_once(
+    monkeypatch, wake_stream: ResidentAudioStream
+) -> None:
+    state = _state(wake_stream)
     state.resident_voice.set_mode("ptt-only")  # type: ignore[union-attr]
     assert state.wake_monitor.start().active is True
     calls = {"session": 0, "configure_wake": 0, "read_wake": 0, "tts": 0}
@@ -1139,8 +1151,8 @@ def test_desktop_status_snapshot_builds_each_underlying_status_once(monkeypatch)
     assert calls == {"session": 1, "configure_wake": 1, "read_wake": 0, "tts": 1}
 
 
-def test_wake_monitor_start_stop_and_toggle_endpoints() -> None:
-    client = _client()
+def test_wake_monitor_start_stop_and_toggle_endpoints(wake_stream: ResidentAudioStream) -> None:
+    client = TestClient(create_app(_state(wake_stream)))
 
     started = client.post("/status/wake/start")
     assert started.status_code == 200
@@ -1163,39 +1175,27 @@ def test_wake_monitor_start_stop_and_toggle_endpoints() -> None:
     assert toggled_off.json()["active"] is False
 
 
-def test_wake_status_reflects_deterministic_detection_state() -> None:
+def test_wake_status_shows_the_latest_detection() -> None:
     client = _client()
-
-    class WakeRuntime:
-        last_score = 0.0
-        threshold = 0.5
-
-        def is_available(self) -> bool:
-            return True
-
-        def detect(self, audio_chunk: np.ndarray) -> bool:
-            _ = audio_chunk
-            self.last_score = 0.7
-            return True
 
     client.app.state.jarvis_state.session_service.configure_wake_status(  # type: ignore[attr-defined]
         provider="onnx-wakeword",
         available=True,
         reason="wake ready",
     )
-    client.app.state.jarvis_state.session_service.process_wake_chunk(WakeRuntime(), np.zeros(4))  # type: ignore[attr-defined]
+    client.app.state.jarvis_state.session_service.record_wake_detection(last_score=0.7, threshold=0.5)  # type: ignore[attr-defined]
     response = client.get("/status/wake")
     assert response.status_code == 200
     payload = response.json()
     assert payload["provider"] == "onnx-wakeword"
     assert payload["available"] is True
+    assert payload["last_detected"] is not None
+    assert payload["detection_count"] == 1
+    assert payload["last_score"] == 0.7
 
 
 def test_resident_voice_status_reports_configured_stream_and_vad() -> None:
     state = _state()
-
-    from backend.app.services.audio_stream import ResidentAudioStream
-    from backend.app.services.resident_voice_invocation import default_utterance_segmenter
 
     state.resident_audio_stream = ResidentAudioStream()
     state.utterance_segmenter = default_utterance_segmenter()
@@ -1246,9 +1246,6 @@ def test_resident_voice_tts_voice_endpoint_applies_runtime_voice_without_rewriti
 
 def test_resident_voice_stream_start_stop_endpoints_report_lifecycle_truth() -> None:
     state = _state()
-
-    from backend.app.services.audio_stream import ResidentAudioStream
-    from backend.app.services.resident_voice_invocation import default_utterance_segmenter
 
     state.resident_audio_stream = ResidentAudioStream(chunk_source_factory=_wake_source)
     state.utterance_segmenter = default_utterance_segmenter()
@@ -1342,9 +1339,6 @@ def test_resident_voice_stream_start_stop_endpoints_report_lifecycle_truth() -> 
 def test_resident_voice_hands_free_and_continuous_report_barge_in_supported_when_wired() -> None:
     state = _state()
 
-    from backend.app.services.audio_stream import ResidentAudioStream
-    from backend.app.services.resident_voice_invocation import default_utterance_segmenter
-
     state.resident_audio_stream = ResidentAudioStream(chunk_source_factory=_wake_source)
     state.utterance_segmenter = default_utterance_segmenter()
     client = TestClient(create_app(state))
@@ -1376,8 +1370,8 @@ def test_resident_voice_stream_start_endpoint_rejects_missing_stream() -> None:
     assert response.json()["detail"] == "resident audio stream is not configured"
 
 
-def test_resident_voice_mode_endpoint_sets_visible_mode_and_stops_wake_for_ptt_only() -> None:
-    client = _client()
+def test_resident_voice_mode_endpoint_sets_visible_mode_and_stops_wake_for_ptt_only(wake_stream: ResidentAudioStream) -> None:
+    client = TestClient(create_app(_state(wake_stream)))
     wake_started = client.post("/status/wake/start")
     assert wake_started.status_code == 200
     assert wake_started.json()["active"] is True
@@ -1406,8 +1400,8 @@ def test_resident_voice_wake_mode_keeps_wake_plus_ptt_available() -> None:
     assert payload["barge_in_supported"] is False
 
 
-def test_resident_voice_status_reports_ptt_only_wake_inconsistency_without_mutation() -> None:
-    client = _client()
+def test_resident_voice_status_reports_ptt_only_wake_inconsistency_without_mutation(wake_stream: ResidentAudioStream) -> None:
+    client = TestClient(create_app(_state(wake_stream)))
     state = client.app.state.jarvis_state  # type: ignore[attr-defined]
     state.resident_voice.set_mode("ptt-only")
     wake_started = client.post("/status/wake/start")
@@ -1486,9 +1480,6 @@ def test_resident_voice_status_reports_degraded_missing_stream_and_vad() -> None
 def test_readiness_embeds_resident_voice_diagnostics() -> None:
     state = _state()
 
-    from backend.app.services.audio_stream import ResidentAudioStream
-    from backend.app.services.resident_voice_invocation import default_utterance_segmenter
-
     state.resident_audio_stream = ResidentAudioStream()
     state.utterance_segmenter = default_utterance_segmenter()
     response = TestClient(create_app(state)).get("/readiness")
@@ -1504,24 +1495,14 @@ def test_readiness_embeds_resident_voice_diagnostics() -> None:
 def test_wake_status_reflects_error_state() -> None:
     client = _client()
 
-    class WakeRuntime:
-        last_score = 0.0
-        threshold = 0.5
-
-        def is_available(self) -> bool:
-            return True
-
-        def detect(self, audio_chunk: np.ndarray) -> bool:
-            _ = audio_chunk
-            self.last_score = 0.25
-            raise RuntimeError("wake failed")
-
     client.app.state.jarvis_state.session_service.configure_wake_status(  # type: ignore[attr-defined]
         provider="onnx-wakeword",
         available=True,
         reason="wake ready",
     )
-    client.app.state.jarvis_state.session_service.process_wake_chunk(WakeRuntime(), np.zeros(4))  # type: ignore[attr-defined]
+    client.app.state.jarvis_state.session_service.record_wake_error(  # type: ignore[attr-defined]
+        RuntimeError("wake failed"), last_score=0.25, threshold=0.5
+    )
     response = client.get("/status/wake")
     assert response.status_code == 200
     payload = response.json()

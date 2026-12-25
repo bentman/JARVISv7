@@ -2,30 +2,25 @@ from __future__ import annotations
 
 import threading
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass, field
 from time import monotonic
 
 import numpy as np
 from backend.app.runtimes.wake.base import WakeBase
-from backend.app.runtimes.wake.openwakeword_runtime import WAKE_CHUNK_SAMPLES
 from backend.app.services.audio_stream import AudioChunk, ResidentAudioStream
 from backend.app.services.session_service import SessionService
 from backend.app.services.utterance_segmenter import UtteranceSegmenter
-from backend.app.services.voice_service import wake_chunk_source
 from backend.app.services.wake_status import WAKE_PROVIDER, WakeMonitorStatus
 
 WakeRuntimeFactory = Callable[[], WakeBase]
-WakeChunkSource = Callable[[threading.Event], Iterable[np.ndarray]]
 InvocationCallback = Callable[[str, np.ndarray | None, int | None, dict[str, object] | None], object]
 WAKE_SAMPLE_RATE = 16000
-WAKE_COMMAND_SECONDS = 3.0
 WAKE_IDLE_REASON = "wake listening"
 WAKE_IDLE_REFRESH_SECONDS = 1.0
 WAKE_ACTIVATION_WINDOW_CHUNKS = 3
 WAKE_ACTIVATION_MIN_HITS = 2
-WakeAudioChunk = AudioChunk | np.ndarray
 
 
 def _runtime_score(runtime: WakeBase) -> float | None:
@@ -34,17 +29,6 @@ def _runtime_score(runtime: WakeBase) -> float | None:
 
 def _runtime_threshold(runtime: WakeBase) -> float | None:
     return getattr(runtime, "threshold", None)
-
-
-def _chunk_count(duration_s: float) -> int:
-    samples = int(WAKE_SAMPLE_RATE * duration_s)
-    return max(1, (samples + WAKE_CHUNK_SAMPLES - 1) // WAKE_CHUNK_SAMPLES)
-
-
-def _chunks_to_stt_audio(chunks: list[WakeAudioChunk]) -> np.ndarray:
-    if not chunks:
-        return np.asarray([], dtype=np.float32)
-    return np.concatenate([_chunk_to_float32(chunk) for chunk in chunks]).astype(np.float32, copy=False)
 
 
 @dataclass(slots=True)
@@ -76,15 +60,13 @@ class WakeMonitorService:
         *,
         session_service: SessionService,
         runtime_factory: WakeRuntimeFactory,
-        chunk_source: WakeChunkSource = wake_chunk_source,
+        resident_stream: ResidentAudioStream,
+        utterance_segmenter: UtteranceSegmenter,
         invocation_callback: InvocationCallback | None = None,
-        resident_stream: ResidentAudioStream | None = None,
-        utterance_segmenter: UtteranceSegmenter | None = None,
         provider: str = WAKE_PROVIDER,
     ) -> None:
         self._session_service = session_service
         self._runtime_factory = runtime_factory
-        self._chunk_source = chunk_source
         self._invocation_callback = invocation_callback
         self._resident_stream = resident_stream
         self._utterance_segmenter = utterance_segmenter
@@ -115,7 +97,7 @@ class WakeMonitorService:
             if self._thread is not None and self._thread.is_alive():
                 return self._session_service.wake_status()
             self._reset_idle_telemetry()
-            if self._resident_stream is not None and not self._resident_stream.status().running:
+            if not self._resident_stream.status().running:
                 return self._session_service.record_wake_unavailable(
                     "resident audio stream is stopped; start resident voice stream before wake monitoring"
                 )
@@ -187,20 +169,14 @@ class WakeMonitorService:
         return self.start()
 
     def _run(self, runtime: WakeBase) -> None:
-        subscriber = None
+        subscriber = self._resident_stream.subscribe()
+        source = _resident_wake_chunks(subscriber, self._stop_event)
         activation_gate = _WakeActivationGate()
         try:
-            source: Iterator[WakeAudioChunk]
-            if self._resident_stream is not None and self._resident_stream.status().running:
-                subscriber = self._resident_stream.subscribe()
-                source = _resident_wake_chunks(subscriber, self._stop_event)
-            else:
-                source = iter(self._chunk_source(self._stop_event))
             for chunk in source:
                 if self._stop_event.is_set():
                     break
-                chunk_audio = _wake_detection_audio(chunk)
-                detected = runtime.detect(chunk_audio)
+                detected = runtime.detect(chunk.pcm16)
                 if activation_gate.update(
                     detected=detected,
                     score=_runtime_score(runtime),
@@ -233,8 +209,7 @@ class WakeMonitorService:
                     threshold=_runtime_threshold(runtime),
                 )
         finally:
-            if subscriber is not None and self._resident_stream is not None:
-                self._resident_stream.unsubscribe(subscriber)
+            self._resident_stream.unsubscribe(subscriber)
             with self._lock:
                 if self._thread is threading.current_thread():
                     self._thread = None
@@ -267,32 +242,18 @@ class WakeMonitorService:
 
     def _collect_command_audio(
         self,
-        source: Iterator[WakeAudioChunk],
+        source: Iterator[AudioChunk],
         *,
-        initial_chunk: WakeAudioChunk,
-    ) -> tuple[np.ndarray | None, dict[str, object] | None]:
-        if self._utterance_segmenter is None:
-            return _chunks_to_stt_audio([initial_chunk, *self._collect_post_wake_chunks(source)]), None
-        segment = self._utterance_segmenter.capture(_wake_audio_chunks(_prepend_chunk(initial_chunk, source)))
+        initial_chunk: AudioChunk,
+    ) -> tuple[np.ndarray | None, dict[str, object]]:
+        segment = self._utterance_segmenter.capture(_prepend_chunk(initial_chunk, source))
         diagnostics: dict[str, object] = dict(segment.diagnostics.as_dict())
         if not segment.speech_started or segment.audio.size == 0:
             return None, diagnostics
         return segment.audio, diagnostics
 
-    def _collect_post_wake_chunks(self, source: Iterator[WakeAudioChunk]) -> list[WakeAudioChunk]:
-        chunks: list[WakeAudioChunk] = []
-        for _ in range(_chunk_count(WAKE_COMMAND_SECONDS)):
-            if self._stop_event.is_set():
-                break
-            try:
-                chunk = next(source)
-            except StopIteration:
-                break
-            chunks.append(chunk)
-        return chunks
 
-
-def _prepend_chunk(first: WakeAudioChunk, source: Iterator[WakeAudioChunk]) -> Iterator[WakeAudioChunk]:
+def _prepend_chunk(first: AudioChunk, source: Iterator[AudioChunk]) -> Iterator[AudioChunk]:
     yield first
     yield from source
 
@@ -304,44 +265,3 @@ def _resident_wake_chunks(subscriber, stop_event: threading.Event) -> Iterator[A
         except Exception:
             continue
         yield chunk
-
-
-def _wake_audio_chunks(source: Iterator[WakeAudioChunk]) -> Iterator[AudioChunk]:
-    for sequence, chunk in enumerate(source, start=1):
-        if isinstance(chunk, AudioChunk):
-            yield chunk
-            continue
-        pcm16 = np.asarray(chunk, dtype=np.int16).reshape(-1)
-        samples = pcm16.astype(np.float32) / 32768.0
-        yield AudioChunk(
-            samples=samples,
-            sample_rate=WAKE_SAMPLE_RATE,
-            sequence=sequence,
-            captured_at=0.0,
-            pcm16=pcm16,
-        )
-
-
-def _wake_detection_audio(chunk: WakeAudioChunk) -> np.ndarray:
-    if isinstance(chunk, AudioChunk) and chunk.pcm16 is not None:
-        return chunk.pcm16
-    if isinstance(chunk, AudioChunk):
-        return _float_to_int16(chunk.samples)
-    return np.asarray(chunk, dtype=np.int16).reshape(-1)
-
-
-def _chunk_to_float32(chunk: WakeAudioChunk) -> np.ndarray:
-    if isinstance(chunk, AudioChunk):
-        return chunk.samples
-    audio = np.asarray(chunk).reshape(-1)
-    if np.issubdtype(audio.dtype, np.integer):
-        return audio.astype(np.float32) / 32768.0
-    return audio.astype(np.float32, copy=False)
-
-
-def _float_to_int16(samples: np.ndarray) -> np.ndarray:
-    audio = np.asarray(samples).reshape(-1)
-    if np.issubdtype(audio.dtype, np.integer):
-        return audio.astype(np.int16, copy=False)
-    clipped = np.clip(audio.astype(np.float32, copy=False), -1.0, 1.0)
-    return (clipped * 32767.0).astype(np.int16)

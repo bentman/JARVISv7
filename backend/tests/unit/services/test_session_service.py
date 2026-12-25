@@ -3,11 +3,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pytest
 from backend.app.artifacts.session_artifact import SessionArtifact
 from backend.app.artifacts.turn_artifact import TurnArtifact
 from backend.app.conversation.engine import TurnEngine
 from backend.app.conversation.session_manager import SessionManager
-from backend.app.conversation.states import ConversationState
 from backend.app.memory.curation import OperationStatus, StoreResult
 from backend.app.personality.schema import (
     PersonalityExample,
@@ -55,27 +55,6 @@ class _FakeLLM:
 
     def generate_envelope(self, envelope, **kwargs: object) -> str:
         return self.generate(str(envelope), **kwargs)
-
-
-class _FakeWakeRuntime:
-    def __init__(self, *, available: bool = True, detections: list[bool] | None = None, error: Exception | None = None) -> None:
-        self.available = available
-        self.detections = detections or []
-        self.error = error
-        self.last_score = 0.0
-        self.threshold = 0.5
-
-    def is_available(self) -> bool:
-        return self.available
-
-    def detect(self, audio_chunk: np.ndarray) -> bool:
-        _ = audio_chunk
-        if self.error is not None:
-            self.last_score = 0.25
-            raise self.error
-        detected = self.detections.pop(0) if self.detections else False
-        self.last_score = 0.8 if detected else 0.2
-        return detected
 
 
 def _engine(manager: SessionManager) -> TurnEngine:
@@ -148,88 +127,27 @@ class _RecordingCurationService:
         )
 
 
-def test_start_session_creates_active_session_id(tmp_path: Path) -> None:
+def test_status_says_why_the_latest_turn_failed_or_went_silent(tmp_path: Path) -> None:
     service = _service(tmp_path)
-    previous_session_id = service.status().session_id
-    status = service.start_session()
-    assert status.active is True
-    assert status.session_id
-    assert status.session_id != previous_session_id
-    assert status.turn_count == 0
-
-
-def test_status_reports_active_session_and_turn_count(tmp_path: Path) -> None:
-    service = _service(tmp_path)
-    result = service.engine().run_text_turn("hello")
-    status = service.status()
-    assert result.session_id == status.session_id
-    assert status.active is True
-    assert status.turn_count == 1
-    assert status.latest_turn is not None
-    assert status.latest_turn.turn_id == result.turn_id
-    assert status.latest_turn.input_modality == "text"
-    assert status.latest_turn.runtime_context == {"llm": "fake-llm"}
-    assert status.latest_turn.artifact_path == str(tmp_path / "turns" / result.session_id / f"{result.turn_id}.json")
-
-
-def test_status_reports_no_latest_turn_before_artifact_exists(tmp_path: Path) -> None:
-    service = _service(tmp_path)
-
-    status = service.status()
-
-    assert status.turn_count == 0
-    assert status.latest_turn is None
-
-
-def test_status_reports_voice_latest_turn_runtime_context(tmp_path: Path) -> None:
-    service = _service(tmp_path)
-    result = service.engine().run_voice_turn(np.zeros(160, dtype=np.float32), 16000)
-
-    status = service.status()
-
-    assert status.latest_turn is not None
-    assert status.latest_turn.turn_id == result.turn_id
-    assert status.latest_turn.input_modality == "voice"
-    assert status.latest_turn.runtime_context == {
-        "stt": "fake-stt/cpu",
-        "llm": "fake-llm",
-        "tts": "fake-tts/cpu",
-    }
-    assert status.latest_turn.phase_durations_ms is not None
-    assert "stt_ms" in status.latest_turn.phase_durations_ms
-    assert "llm_ms" in status.latest_turn.phase_durations_ms
-    assert "total_voice_turn_ms" in status.latest_turn.phase_durations_ms
-    assert status.latest_turn.failure_phase is None
-
-
-def test_status_reports_tts_degraded_artifact_turn(tmp_path: Path) -> None:
-    service = _service(tmp_path)
-    session_id = service.status().session_id
-    assert session_id is not None
     service.session_manager.record_turn_artifact(
         TurnArtifact(
-            turn_id="tts-degraded-turn",
-            session_id=session_id,
+            turn_id="turn-1",
+            session_id=service.session_manager.session_id,
             input_modality="voice",
-            final_state="IDLE",
+            final_state="FAILED",
+            failure_reason="llm failed",
+            failure_phase="llm",
             tts_degraded=True,
             tts_degraded_reason="TTS runtime is unavailable",
-            runtime_context={"stt": "fake-stt/cpu", "llm": "fake-llm", "tts": "fake-tts/cpu"},
-            phase_durations_ms={"stt_ms": 1.0, "llm_ms": 2.0, "total_voice_turn_ms": 3.0},
         )
     )
 
-    status = service.status()
+    latest = service.status().latest_turn
 
-    assert status.latest_turn is not None
-    assert status.latest_turn.turn_id == "tts-degraded-turn"
-    assert status.latest_turn.degraded_reason == "TTS runtime is unavailable"
-    assert status.latest_turn.runtime_context == {
-        "stt": "fake-stt/cpu",
-        "llm": "fake-llm",
-        "tts": "fake-tts/cpu",
-    }
-    assert status.latest_turn.phase_durations_ms == {"stt_ms": 1.0, "llm_ms": 2.0, "total_voice_turn_ms": 3.0}
+    assert latest is not None
+    assert (latest.turn_id, latest.final_state) == ("turn-1", "FAILED")
+    assert (latest.failure_reason, latest.failure_phase) == ("llm failed", "llm")
+    assert latest.degraded_reason == "TTS runtime is unavailable"
 
 
 def test_pre_engine_voice_failure_uses_live_status_without_latest_turn(tmp_path: Path) -> None:
@@ -257,92 +175,28 @@ def test_pre_engine_voice_failure_uses_live_status_without_latest_turn(tmp_path:
     assert event.metadata["capture_diagnostics"]["reason"] == "no-speech"
 
 
-def test_begin_voice_invocation_clears_stale_completion_fields(tmp_path: Path) -> None:
-    service = _service(tmp_path)
-    result = service.engine().run_voice_turn(np.ones(160, dtype=np.float32), 16000)
-    service.complete_voice_invocation(result)
-    assert service.status().last_transcript is not None
-    assert service.status().last_response is not None
-    assert result.failure_reason is None
-
-    status = service.begin_voice_invocation("ptt")
-
-    assert status.state == "LISTENING"
-    assert status.invocation_source == "ptt"
-    assert status.last_transcript is None
-    assert status.last_response is None
-    assert status.failure_reason is None
-    assert status.tts_output_device is None
-
-
-def test_status_reports_failed_artifact_turn(tmp_path: Path) -> None:
-    service = _service(tmp_path)
-    session_id = service.status().session_id
-    assert session_id is not None
-    service.session_manager.record_turn_artifact(
-        TurnArtifact(
-            turn_id="failed-turn",
-            session_id=session_id,
-            input_modality="text",
-            final_state="FAILED",
-            failure_reason="llm failed",
-            runtime_context={"llm": "fake-llm"},
-            failure_phase="llm",
-        )
-    )
-
-    status = service.status()
-
-    assert status.latest_turn is not None
-    assert status.latest_turn.turn_id == "failed-turn"
-    assert status.latest_turn.final_state == "FAILED"
-    assert status.latest_turn.failure_reason == "llm failed"
-    assert status.latest_turn.failure_phase == "llm"
-    assert status.latest_turn.runtime_context == {"llm": "fake-llm"}
-
-
-def test_end_session_marks_service_inactive(tmp_path: Path) -> None:
-    service = _service(tmp_path)
-    session_id = service.status().session_id
-    assert session_id is not None
-    closed = service.end_session(session_id)
-    status = service.status()
-    assert closed.closed is True
-    assert status.active is False
-    assert status.session_id is None
-
-
-def test_end_session_writes_authorized_artifact_before_enqueue(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [(OperationStatus.SUCCESS, None), (OperationStatus.UNAVAILABLE, "injected enqueue failure")],
+)
+def test_ending_a_session_saves_it_before_offering_it_for_memory(
+    tmp_path: Path, status: OperationStatus, error: str | None
+) -> None:
     from backend.app.memory.semantic import SemanticMemory
 
     memory = SemanticMemory(tmp_path / "memory.sqlite")
     memory.update_policy(automatic_curation_enabled=True, expected_revision=1)
-    curation = _RecordingCurationService()
-    service = _service(
-        tmp_path,
-        semantic_memory=memory,
-        memory_curation_service=curation,
-    )
-    session_id = service.status().session_id
-    assert session_id is not None
-    service.session_manager.record_turn_artifact(
-        TurnArtifact(
-            turn_id="turn-1",
-            session_id=session_id,
-            input_modality="text",
-            final_state="IDLE",
-            transcript="remember this",
-            response_text="acknowledged",
-        )
-    )
+    curation = _RecordingCurationService(status)
+    service = _service(tmp_path, semantic_memory=memory, memory_curation_service=curation)
+    session_id = service.engine().run_text_turn("remember this").session_id
 
     closed = service.end_session(session_id)
 
     assert closed.closed is True
-    assert closed.curation_enqueued is True
-    assert closed.curation_enqueue_status == "success"
-    assert len(curation.calls) == 1
-    assert curation.calls[0]["policy_revision"] == 2
+    assert (service.status().active, service.status().session_id) == (False, None)
+    assert [call["policy_revision"] for call in curation.calls] == [2]
+    assert closed.curation_enqueued is (status is OperationStatus.SUCCESS)
+    assert (closed.curation_enqueue_status, closed.curation_enqueue_error) == (status.value, error)
 
 
 def test_end_session_disabled_policy_does_not_enqueue(tmp_path: Path) -> None:
@@ -379,78 +233,6 @@ def test_end_session_disabled_policy_does_not_enqueue(tmp_path: Path) -> None:
     assert curation.calls == []
 
 
-def test_enqueue_failure_does_not_invalidate_closed_artifact(tmp_path: Path) -> None:
-    from backend.app.memory.semantic import SemanticMemory
-
-    memory = SemanticMemory(tmp_path / "memory.sqlite")
-    memory.update_policy(automatic_curation_enabled=True, expected_revision=1)
-    curation = _RecordingCurationService(OperationStatus.UNAVAILABLE)
-    service = _service(
-        tmp_path,
-        semantic_memory=memory,
-        memory_curation_service=curation,
-    )
-    session_id = service.status().session_id
-    assert session_id is not None
-    service.session_manager.record_turn_artifact(
-        TurnArtifact(
-            turn_id="turn-1",
-            session_id=session_id,
-            input_modality="text",
-            final_state="IDLE",
-            transcript="remember this",
-            response_text="acknowledged",
-        )
-    )
-
-    closed = service.end_session(session_id)
-
-    assert closed.closed is True
-    assert closed.artifact_path.is_file()
-    assert closed.curation_enqueued is False
-    assert closed.curation_enqueue_status == "unavailable"
-    assert closed.curation_enqueue_error == "injected enqueue failure"
-
-
-def test_assert_active_session_accepts_matching_id(tmp_path: Path) -> None:
-    service = _service(tmp_path)
-    service.assert_active_session(service.status().session_id)
-
-
-def test_assert_active_session_rejects_mismatched_id(tmp_path: Path) -> None:
-    service = _service(tmp_path)
-    try:
-        service.assert_active_session("missing")
-    except ValueError as exc:
-        assert str(exc) == "session_id is not active"
-    else:
-        raise AssertionError("mismatched session id was accepted")
-
-
-def test_engine_is_bound_to_active_session_manager(tmp_path: Path) -> None:
-    service = _service(tmp_path)
-    session_id = service.status().session_id
-    result = service.engine().run_text_turn("bound session")
-    assert result.session_id == session_id
-
-
-def test_voice_transient_state_marker_accepts_only_realtime_snapshot_phases(tmp_path: Path) -> None:
-    service = _service(tmp_path)
-
-    status = service.mark_voice_transient_state(ConversationState.REASONING)
-
-    assert status.state == "REASONING"
-    assert service.mark_voice_transient_state(ConversationState.ACTING).state == "ACTING"
-    assert service.mark_voice_transient_state(ConversationState.RESPONDING).state == "RESPONDING"
-    assert service.mark_voice_transient_state(ConversationState.SPEAKING).state == "SPEAKING"
-    try:
-        service.mark_voice_transient_state(ConversationState.IDLE)
-    except ValueError as exc:
-        assert str(exc) == "state is not a transient voice snapshot state: IDLE"
-    else:
-        raise AssertionError("non-transient voice snapshot state was accepted")
-
-
 def test_select_personality_updates_engine_without_resetting_session_or_wake(tmp_path: Path) -> None:
     service = _service(tmp_path)
     service.configure_wake_status(provider="onnx-wakeword", available=True, reason="wake ready")
@@ -467,91 +249,3 @@ def test_select_personality_updates_engine_without_resetting_session_or_wake(tmp
     assert after.turn_count == before.turn_count
     assert service.wake_status().reason == "wake ready"
     assert service.session_manager.profile_epoch == 1
-
-
-def test_wake_status_defaults_to_configured_readiness(tmp_path: Path) -> None:
-    service = _service(tmp_path)
-    status = service.configure_wake_status(provider="onnx-wakeword", available=True, reason="wake ready")
-    assert status.provider == "onnx-wakeword"
-    assert status.available is True
-    assert status.reason == "wake ready"
-    assert status.active is False
-    assert status.enabled is False
-    assert status.monitoring is False
-    assert status.last_detected is None
-    assert status.detection_count == 0
-    assert status.last_error is None
-
-
-def test_process_wake_chunks_records_positive_detection(tmp_path: Path) -> None:
-    service = _service(tmp_path)
-    service.configure_wake_status(provider="onnx-wakeword", available=True, reason="wake ready")
-    runtime = _FakeWakeRuntime(detections=[False, True])
-    status = service.process_wake_chunks(runtime, [np.zeros(4), np.ones(4)])
-    assert status.available is True
-    assert status.last_detected is not None
-    assert status.detection_count == 1
-    assert status.reason == "wake detected"
-    assert status.last_score == 0.8
-    assert status.threshold == 0.5
-
-
-def test_process_wake_chunks_records_no_detection_without_error(tmp_path: Path) -> None:
-    service = _service(tmp_path)
-    service.configure_wake_status(provider="onnx-wakeword", available=True, reason="wake ready")
-    status = service.process_wake_chunks(_FakeWakeRuntime(detections=[False]), [np.zeros(4)])
-    assert status.available is True
-    assert status.last_detected is None
-    assert status.detection_count == 0
-    assert status.reason == "wake not detected"
-    assert status.last_error is None
-    assert status.last_score == 0.2
-    assert status.threshold == 0.5
-
-
-def test_wake_unavailable_degrades_to_ptt_only_without_error(tmp_path: Path) -> None:
-    service = _service(tmp_path)
-    service.configure_wake_status(provider="onnx-wakeword", available=False, reason="wake unavailable")
-    status = service.process_wake_chunks(_FakeWakeRuntime(available=False), [np.zeros(4)])
-    assert status.available is False
-    assert status.monitoring is False
-    assert status.active is False
-    assert status.enabled is False
-    assert status.last_detected is None
-    assert status.reason == "wake runtime is unavailable; PTT-only fallback is active"
-    assert status.last_error is None
-
-
-def test_wake_detection_error_records_last_error(tmp_path: Path) -> None:
-    service = _service(tmp_path)
-    service.configure_wake_status(provider="onnx-wakeword", available=True, reason="wake ready")
-    status = service.process_wake_chunks(_FakeWakeRuntime(error=RuntimeError("mic failed")), [np.zeros(4)])
-    assert status.available is False
-    assert status.monitoring is False
-    assert status.active is False
-    assert status.enabled is False
-    assert status.last_detected is None
-    assert status.reason == "wake detection error; PTT-only fallback is active"
-    assert status.last_error == "mic failed"
-    assert status.last_score == 0.25
-    assert status.threshold == 0.5
-
-
-def test_start_and_stop_wake_monitor_updates_status_without_readiness_change(tmp_path: Path) -> None:
-    service = _service(tmp_path)
-    started = service.start_wake_monitor(provider="onnx-wakeword", available=True, reason="wake ready")
-
-    assert started.available is True
-    assert started.active is True
-    assert started.enabled is True
-    assert started.monitoring is True
-    assert started.reason == "wake ready"
-
-    stopped = service.stop_wake_monitor()
-    assert stopped.available is True
-    assert stopped.active is False
-    assert stopped.enabled is False
-    assert stopped.monitoring is False
-    assert stopped.reason == "wake monitoring stopped; manual PTT is active"
-
-

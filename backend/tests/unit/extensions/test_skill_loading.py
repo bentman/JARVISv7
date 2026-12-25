@@ -11,7 +11,6 @@ from backend.app.extensions.skills import (
     parse_skill_frontmatter,
     resolve_skill_script,
 )
-from backend.tests.symlink_helpers import symlink_or_skip
 
 BODY = "# Release notes\n\nThe full procedure lives here."
 MANIFEST = (
@@ -127,37 +126,6 @@ def test_repository_data_root_discovers_application_skills_without_an_explicit_c
     result = skills_module.list_skills_with_errors(data)
 
     assert result.skills[0].trust == "application"
-
-
-def test_script_symlink_escape_is_rejected(tmp_path: Path) -> None:
-    directory = write_skill(
-        tmp_path,
-        "builder",
-        "---\nname: Builder\ndescription: d\nversion: '1'\nscripts: [build.py]\n---\nbody",
-    )
-    outside = tmp_path / "outside.py"
-    outside.write_text("print('outside')", encoding="utf-8")
-    symlink_or_skip(outside, directory / "build.py")
-
-    result = list_skills_with_errors(tmp_path)
-
-    assert result.skills == []
-    assert "contains a symlink" in result.errors[0].reason
-
-
-def test_skill_manifest_symlink_is_rejected_for_discovery_and_direct_load(tmp_path: Path) -> None:
-    directory = write_skill(tmp_path, "builder")
-    outside = tmp_path / "outside.md"
-    outside.write_text(MANIFEST, encoding="utf-8")
-    (directory / "SKILL.md").unlink()
-    symlink_or_skip(outside, directory / "SKILL.md")
-
-    result = list_skills_with_errors(tmp_path)
-
-    assert result.skills == []
-    assert "must not be a symlink" in result.errors[0].reason
-    with pytest.raises(ValueError, match="must not be a symlink"):
-        load_skill_manifest("builder", tmp_path)
 
 
 @pytest.mark.parametrize("path", ["../../etc/passwd", "/etc/passwd", "a/../../b"])

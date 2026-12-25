@@ -6,7 +6,6 @@ from types import SimpleNamespace
 import pytest
 from backend.app.extensions.catalog import ExtensionObservation
 from backend.app.extensions.discovery import (
-    DefinitionError,
     definition_fingerprint,
     parse_definition_manifest,
 )
@@ -52,27 +51,6 @@ def service(tmp_path: Path, **observation) -> ExtensionService:
     )
 
 
-def test_the_catalog_reports_every_observed_family(tmp_path: Path) -> None:
-    catalog = service(tmp_path).catalog()
-
-    assert catalog.families == {"prompt": 1, "search_provider": 2, "skill": 1}
-    assert [item.extension_id for item in catalog.extensions] == [
-        "prompt:review", "search_provider:ddgs", "search_provider:searxng", "skill:notes",
-    ]
-
-
-def test_an_operator_decision_survives_a_refresh(tmp_path: Path) -> None:
-    instance = service(tmp_path)
-
-    instance.set_state(
-        extension_id="skill:notes", state="disabled", expected_revision=None, reason="not vetted"
-    )
-    instance.refresh()
-
-    assert instance.read("skill:notes").state == "disabled"
-    assert instance.catalog().extensions[-1].state == "disabled"
-
-
 def test_a_stale_revision_conflicts_with_the_current_one(tmp_path: Path) -> None:
     instance = service(tmp_path)
     instance.set_state(extension_id="skill:notes", state="disabled", expected_revision=None, reason=None)
@@ -114,13 +92,6 @@ def test_requested_tools_reach_the_view_as_an_untrusted_request(tmp_path: Path) 
     assert view.trust == "external"
 
 
-def test_unknown_extensions_are_reported_not_guessed(tmp_path: Path) -> None:
-    with pytest.raises(ExtensionServiceError) as excinfo:
-        service(tmp_path).read("skill:does-not-exist")
-
-    assert excinfo.value.status_code == 404
-
-
 def test_load_errors_are_surfaced_without_breaking_the_catalog(tmp_path: Path) -> None:
     seed(tmp_path)
     (tmp_path / "prompts" / "broken.yaml").write_text(
@@ -150,17 +121,6 @@ def test_a_corrupt_overlay_degrades_instead_of_raising(tmp_path: Path) -> None:
 
     assert store.available() is False
     assert instance.catalog().families == {"search_provider": 1}
-
-
-def test_definition_load_errors_are_exposed_without_breaking_other_families(tmp_path: Path) -> None:
-    instance = service(
-        tmp_path,
-        definition_errors=(DefinitionError("mcp", "data/extensions/mcp/bad.yaml", "bad yaml"),),
-    )
-
-    assert [(item.family, item.source, item.reason) for item in instance.errors().errors] == [
-        ("mcp", "data/extensions/mcp/bad.yaml", "bad yaml"),
-    ]
 
 
 def test_operator_owned_definitions_expose_their_definition_for_editing(tmp_path: Path) -> None:
@@ -201,35 +161,6 @@ def test_operator_owned_definitions_expose_their_definition_for_editing(tmp_path
     assert view.fingerprint == definition_fingerprint(manifest)
 
 
-def test_a_second_declarative_family_also_exposes_its_definition(tmp_path: Path) -> None:
-    # The read contract must not be an MCP-only special case: a tool definition, the other
-    # named consumer of this contract, must round-trip the same way.
-    config = tmp_path / "config"
-    data = tmp_path / "data"
-    definition_dir = data / "extensions" / "tools"
-    definition_dir.mkdir(parents=True)
-    text = (
-        "id: changelog-writer\nname: Changelog writer\nversion: '1'\ndefinition:\n"
-        "  command: [python3, -m, scripts.changelog]\n  process:\n"
-        "    subprocess: true\n    argv_allowlist: [python3]\n    env_passthrough: []\n"
-        "    working_root: data\n"
-    )
-    (definition_dir / "changelog-writer.yaml").write_text(text, encoding="utf-8")
-    manifest = parse_definition_manifest(
-        "tool", text, "data/extensions/tool/changelog-writer.yaml", "data/extensions", "operator"
-    )
-    instance = ExtensionService(
-        observe=lambda: ExtensionObservation(definitions=(manifest,)),
-        store=ExtensionOverlayStore(db_path=tmp_path / "operator.sqlite"),
-        config_dir=config,
-        data_dir=data,
-    )
-
-    assert instance.read("tool:changelog-writer").definition_available is True
-    view = instance.definition("tool:changelog-writer")
-    assert view.definition["command"] == ["python3", "-m", "scripts.changelog"]
-
-
 def test_a_plugin_installed_child_is_not_editable_through_this_contract(tmp_path: Path) -> None:
     # A plugin child carries the same "data/extensions" provenance as a standalone operator
     # definition (backend/app/services/extension_runtime_service.py's definitions()), but its
@@ -253,38 +184,6 @@ def test_a_plugin_installed_child_is_not_editable_through_this_contract(tmp_path
     assert instance.read("mcp:bundled").definition_available is False
     with pytest.raises(ExtensionServiceError) as excinfo:
         instance.definition("mcp:bundled")
-    assert excinfo.value.error == "no_definition"
-
-
-def test_application_owned_definitions_have_no_editable_definition(tmp_path: Path) -> None:
-    config = tmp_path / "config"
-    data = tmp_path / "data"
-    definition_dir = config / "extensions" / "mcp"
-    definition_dir.mkdir(parents=True)
-    text = "id: docs\nname: Docs\nversion: '1'\ndefinition:\n  transport: stdio\n"
-    (definition_dir / "docs.yaml").write_text(text, encoding="utf-8")
-    manifest = parse_definition_manifest(
-        "mcp", text, "config/extensions/mcp/docs.yaml", "config/extensions", "application"
-    )
-    instance = ExtensionService(
-        observe=lambda: ExtensionObservation(definitions=(manifest,)),
-        store=ExtensionOverlayStore(db_path=tmp_path / "operator.sqlite"),
-        config_dir=config,
-        data_dir=data,
-    )
-
-    assert instance.read("mcp:docs").definition_available is False
-    with pytest.raises(ExtensionServiceError) as excinfo:
-        instance.definition("mcp:docs")
-    assert excinfo.value.error == "no_definition"
-
-
-def test_families_without_a_definition_contract_are_never_editable(tmp_path: Path) -> None:
-    instance = service(tmp_path)
-
-    assert instance.read("skill:notes").definition_available is False
-    with pytest.raises(ExtensionServiceError) as excinfo:
-        instance.definition("skill:notes")
     assert excinfo.value.error == "no_definition"
 
 

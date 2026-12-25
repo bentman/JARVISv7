@@ -17,6 +17,8 @@ from backend.app.personality.schema import (
     PersonalityStyle,
     PersonalityTraits,
 )
+from backend.app.services.audio_stream import ResidentAudioStream
+from backend.app.services.resident_voice_invocation import default_utterance_segmenter
 from backend.app.services.session_service import SessionService
 from fastapi.testclient import TestClient
 
@@ -109,6 +111,8 @@ def _client() -> TestClient:
     wake_monitor = WakeMonitorService(
         session_service=session_service,
         runtime_factory=lambda: MagicMock(),
+        resident_stream=ResidentAudioStream(),
+        utterance_segmenter=default_utterance_segmenter(),
     )
     state = ApiState(
         report=FullCapabilityReport(profile=profile, flags=flags),
@@ -218,6 +222,8 @@ def test_headless_client_drives_three_text_turns_in_one_active_session(new_manag
     wake_monitor = WakeMonitorService(
         session_service=session_service,
         runtime_factory=lambda: MagicMock(),
+        resident_stream=ResidentAudioStream(),
+        utterance_segmenter=default_utterance_segmenter(),
     )
 
     state = ApiState(

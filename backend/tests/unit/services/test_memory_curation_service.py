@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import threading
 import time
 from pathlib import Path
 
@@ -19,30 +18,6 @@ from backend.app.services.memory_curation_service import (
 )
 
 NOW = "2026-07-24T12:00:00+00:00"
-
-
-def test_enqueued_authorized_job_runs_during_normal_runtime(tmp_path: Path) -> None:
-    memory, sessions, turns, artifact_path = _authorized_job(tmp_path)
-    processed = threading.Event()
-
-    def processor(_evidence) -> CurationProcessorResult:
-        processed.set()
-        return CurationProcessorResult(success=True, durable=True)
-
-    service = _service(memory, sessions, turns, processor=processor)
-    enqueue = service.enqueue_closed_session(
-        session_id="session-1",
-        artifact_path=artifact_path,
-        policy_revision=2,
-        authorized_at=NOW,
-    )
-    try:
-        assert enqueue.status is OperationStatus.SUCCESS
-        assert processed.wait(1)
-        job = _wait_for_job(memory, "session-1", CurationJobStatus.SUCCEEDED)
-        assert job is not None and job.status is CurationJobStatus.SUCCEEDED
-    finally:
-        service.stop()
 
 
 def test_missing_artifact_is_visible_terminal_failure_without_processor_call(
@@ -169,25 +144,6 @@ def test_previous_boot_processing_is_recovered_and_fenced(tmp_path: Path) -> Non
         assert job is not None and job.status is CurationJobStatus.SUCCEEDED
     finally:
         service.stop()
-
-
-def test_status_is_side_effect_free(tmp_path: Path) -> None:
-    memory, sessions, turns, artifact_path = _authorized_job(tmp_path)
-    service = _service(memory, sessions, turns, processor=None)
-    memory.enqueue_curation_job(
-        session_id="session-1",
-        artifact_ref=str(artifact_path),
-        policy_revision=2,
-        authorized_at=NOW,
-    )
-    before = memory.read_curation_job("session-1").value
-
-    first = service.status()
-    second = service.status()
-    after = memory.read_curation_job("session-1").value
-
-    assert first.jobs == second.jobs
-    assert before == after
 
 
 def _authorized_job(

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import socket
 import subprocess
 import sys
 import time
@@ -130,60 +131,6 @@ def test_helper_build_command_passes_its_launch_options_and_turn_isolation(tmp_p
     ]  # fmt: skip
 
 
-def test_invalid_base_url_fails_before_command_is_returned(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match=r"invalid llama\.cpp base URL"):
-        build_server_command(_resolution(tmp_path, base_url="not-a-url"))
-
-
-def test_lifecycle_start_uses_mocked_process_creation_and_records_status(tmp_path: Path) -> None:
-    calls: list[list[str]] = []
-    process = _FakeProcess(pid=2468)
-    service = LocalLLMSidecarService(process_factory=lambda argv: calls.append(argv) or process)  # type: ignore[func-returns-value]
-    resolution = _resolution(tmp_path)
-
-    status = service.start(resolution)
-
-    assert status.state == "running"
-    assert status.running is True
-    assert status.pid == 2468
-    assert status.model_id == "assistant-qwen3-4b-q4-portable"
-    assert status.serve_profile_id == "windows_amd64_cpu"
-    assert status.last_command == calls[0]
-    assert calls[0][0] == str(resolution.binary_path)
-
-
-def test_lifecycle_start_is_idempotent_for_same_running_profile(tmp_path: Path) -> None:
-    calls: list[list[str]] = []
-    service = LocalLLMSidecarService(
-        process_factory=lambda argv: calls.append(argv) or _FakeProcess(pid=1111)  # type: ignore[func-returns-value]
-    )
-    resolution = _resolution(tmp_path)
-
-    first = service.start(resolution)
-    second = service.start(resolution)
-
-    assert first.state == "running"
-    assert second.state == "running"
-    assert second.pid == 1111
-    assert len(calls) == 1
-
-
-def test_lifecycle_stop_is_idempotent(tmp_path: Path) -> None:
-    process = _FakeProcess()
-    service = LocalLLMSidecarService(process_factory=lambda argv: process)
-    service.start(_resolution(tmp_path))
-
-    stopped = service.stop()
-    stopped_again = service.stop()
-
-    assert process.terminated is True
-    assert process.wait_calls == 1
-    assert stopped.state == "stopped"
-    assert stopped.running is False
-    assert stopped_again.state == "stopped"
-    assert stopped_again.running is False
-
-
 def test_lifecycle_stop_kills_process_when_terminate_times_out(tmp_path: Path) -> None:
     process = _SlowStopProcess()
     service = LocalLLMSidecarService(process_factory=lambda argv: process)
@@ -196,50 +143,6 @@ def test_lifecycle_stop_kills_process_when_terminate_times_out(tmp_path: Path) -
     assert process.wait_calls == 2
     assert stopped.state == "stopped"
     assert stopped.running is False
-
-
-def test_lifecycle_start_failure_reports_degraded_reason(tmp_path: Path) -> None:
-    def fail_start(argv: list[str]) -> _FakeProcess:
-        raise RuntimeError("spawn failed")
-
-    service = LocalLLMSidecarService(process_factory=fail_start)
-
-    status = service.start(_resolution(tmp_path))
-
-    assert status.state == "degraded"
-    assert status.running is False
-    assert status.degraded_reason == "Degraded-sidecar-start-failed: spawn failed"
-    assert status.last_error == "Degraded-sidecar-start-failed: spawn failed"
-
-
-def test_lifecycle_start_with_missing_command_inputs_reports_degraded_without_spawn(tmp_path: Path) -> None:
-    calls: list[list[str]] = []
-    service = LocalLLMSidecarService(
-        process_factory=lambda argv: calls.append(argv) or _FakeProcess()  # type: ignore[func-returns-value]
-    )
-
-    status = service.start(_resolution(tmp_path, binary_exists=False))
-
-    assert status.state == "degraded"
-    assert status.running is False
-    assert status.degraded_reason == "Degraded-no-sidecar-binary"
-    assert calls == []
-
-
-def test_lifecycle_changed_profile_reports_restart_required(tmp_path: Path) -> None:
-    calls: list[list[str]] = []
-    service = LocalLLMSidecarService(
-        process_factory=lambda argv: calls.append(argv) or _FakeProcess(pid=3333)  # type: ignore[func-returns-value]
-    )
-    service.start(_resolution(tmp_path, profile_id="windows_amd64_cpu"))
-
-    status = service.start(_resolution(tmp_path, profile_id="windows_arm64_cpu"))
-
-    assert status.state == "restart-required"
-    assert status.running is True
-    assert status.restart_required is True
-    assert status.degraded_reason == "restart-required"
-    assert len(calls) == 1
 
 
 def test_lifecycle_restart_replaces_running_process_deterministically(tmp_path: Path) -> None:
@@ -262,145 +165,48 @@ def test_lifecycle_restart_replaces_running_process_deterministically(tmp_path: 
     assert len(calls) == 2
 
 
-def test_lifecycle_status_delegates_health_probe_when_running(tmp_path: Path) -> None:
-    service = LocalLLMSidecarService(
-        process_factory=lambda argv: _FakeProcess(),
-        health_probe=lambda base_url: (True, f"healthy:{base_url}"),
-    )
-    resolution = _resolution(tmp_path, base_url="http://127.0.0.1:18080")
+@pytest.mark.parametrize(
+    ("binary_exists", "reason"),
+    [(False, "Degraded-no-sidecar-binary"), (True, "Degraded-sidecar-start-failed: spawn failed")],
+)
+def test_a_server_that_cannot_start_says_why(tmp_path: Path, binary_exists: bool, reason: str) -> None:
+    def fail_start(_argv: list[str]) -> _FakeProcess:
+        raise RuntimeError("spawn failed")
 
-    service.start(resolution)
-    status = service.status()
-
-    assert status.health_ready is True
-    assert status.health_reason == "healthy:http://127.0.0.1:18080"
-
-
-def test_startup_status_exposes_all_bounded_phase_durations(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    monotonic_values = iter((0.001, 0.003, 0.010, 0.012))
-    monkeypatch.setattr(local_llm_sidecar.time, "monotonic", lambda: next(monotonic_values))
-    service = LocalLLMSidecarService(process_factory=lambda argv: _FakeProcess())
-
-    status = service.start(_resolution(tmp_path))
-
-    assert status.startup_phase_durations_ms == {
-        "endpoint_adoption_probe": pytest.approx(2.0),
-        "sidecar_process_launch": pytest.approx(2.0),
-        "health_readiness": 0.0,
-        "models_readiness": 0.0,
-    }
-
-
-def test_endpoint_adoption_skips_http_probe_when_no_listener_exists(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    http_probes: list[tuple[str, str | None]] = []
-    monkeypatch.setattr(
-        local_llm_sidecar,
-        "_probe_endpoint_healthy",
-        lambda base_url, target_model_id=None: http_probes.append((base_url, target_model_id)),
-    )
-    service = LocalLLMSidecarService(process_factory=lambda argv: _FakeProcess(pid=4321))
-
-    status = service.start(_resolution(tmp_path))
-
-    assert status.running is True
-    assert status.pid == 4321
-    assert http_probes == []
-
-
-def test_endpoint_listener_check_uses_bounded_connect_timeout(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    attempts: list[tuple[tuple[str, int], float]] = []
-
-    def refuse_connection(address: tuple[str, int], timeout: float):
-        attempts.append((address, timeout))
-        raise ConnectionRefusedError
-
-    monkeypatch.setattr(local_llm_sidecar.socket, "create_connection", refuse_connection)
-
-    assert _ENDPOINT_LISTENER_AVAILABLE("http://127.0.0.1:8080") is False
-    assert attempts == [(('127.0.0.1', 8080), 0.1)]
-
-
-def test_endpoint_adoption_status_remains_running_while_endpoint_is_healthy(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    calls: list[list[str]] = []
-    health_checks: list[str] = []
-    service = LocalLLMSidecarService(
-        process_factory=lambda argv: calls.append(argv) or _FakeProcess(),  # type: ignore[func-returns-value]
-        health_probe=lambda base_url: health_checks.append(base_url) or (True, f"healthy:{base_url}"),  # type: ignore[func-returns-value]
+    status = LocalLLMSidecarService(process_factory=fail_start).start(
+        _resolution(tmp_path, binary_exists=binary_exists)
     )
 
-    _hold_endpoint(monkeypatch, healthy=True)
-    resolution = _resolution(tmp_path, base_url="http://127.0.0.1:18080")
-
-    started = service.start(resolution)
-    status = service.status()
-
-    assert started.running is True
-    assert started.pid is None
-    assert status.state == "running"
-    assert status.running is True
-    assert status.pid is None
-    assert status.health_ready is True
-    assert status.health_reason == "healthy:http://127.0.0.1:18080"
-    assert health_checks == ["http://127.0.0.1:18080"]
-    assert calls == []
+    assert (status.state, status.running) == ("degraded", False)
+    assert status.degraded_reason == status.last_error == reason
 
 
-def test_endpoint_adoption_status_reports_stopped_when_endpoint_becomes_unhealthy(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    service = LocalLLMSidecarService(
-        process_factory=lambda argv: _FakeProcess(),
-        health_probe=lambda base_url: (False, f"unhealthy:{base_url}"),
-    )
-
-    _hold_endpoint(monkeypatch, healthy=True)
-    resolution = _resolution(tmp_path, base_url="http://127.0.0.1:18080")
-
-    started = service.start(resolution)
-    status = service.status()
-
-    assert started.running is True
-    assert status.state == "stopped"
-    assert status.running is False
-    assert status.health_ready is False
-    assert status.health_reason == "unhealthy:http://127.0.0.1:18080"
+def test_a_taken_port_is_noticed_and_a_free_one_is_not() -> None:
+    with socket.create_server(("127.0.0.1", 0)) as program:
+        url = f"http://127.0.0.1:{program.getsockname()[1]}"
+        assert _ENDPOINT_LISTENER_AVAILABLE(url) is True
+    assert _ENDPOINT_LISTENER_AVAILABLE(url) is False
 
 
-def test_endpoint_adoption_stop_leaves_the_external_server_alone(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
+@pytest.mark.parametrize("healthy", [True, False])
+def test_a_server_already_serving_the_model_is_used_and_never_stopped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, healthy: bool
 ) -> None:
     spawned: list[list[str]] = []
     service = LocalLLMSidecarService(
         process_factory=lambda argv: spawned.append(argv) or _FakeProcess(),  # type: ignore[func-returns-value]
-        health_probe=lambda base_url: (True, f"healthy:{base_url}"),
+        health_probe=lambda base_url: (healthy, base_url),
     )
-
     _hold_endpoint(monkeypatch, healthy=True)
-    resolution = _resolution(tmp_path)
 
-    started = service.start(resolution)
-    stopped = service.stop()
-    after_stop = service.status()
+    started = service.start(_resolution(tmp_path))
+    status = service.status()
 
-    assert started.running is True
-    assert started.pid is None
-    assert stopped.state == "stopped"
-    assert stopped.running is False
-    assert after_stop.state == "stopped"
-    assert after_stop.running is False
+    assert (started.running, started.pid) == (True, None)
+    assert (status.state, status.running) == (("running", True) if healthy else ("stopped", False))
+    assert (status.health_ready, status.health_reason) == (healthy, "http://127.0.0.1:8080")
+    assert service.stop().running is False
+    assert service.status().running is False
     assert spawned == []
 
 

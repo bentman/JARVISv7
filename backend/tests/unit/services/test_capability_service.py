@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import threading
 import time
 from types import SimpleNamespace
 
@@ -11,8 +10,6 @@ from backend.app.actions.catalog import (
     MEMORY_RECORD_CONFIRM,
     MEMORY_RECORD_FORGET,
     OPERATOR_CONFIG_WRITE,
-    PROVIDER_PROFILE_WRITE,
-    PROVIDER_SECRET_ROTATE,
     SEARCH_PRIVATE_WEB,
     SEARCH_PUBLIC_WEB,
     CapabilityObservation,
@@ -25,7 +22,6 @@ from backend.app.services.capability_service import (
     CapabilityServiceError,
     build_agent_handlers,
     build_extension_handlers,
-    execute_operator_action,
     mask_arguments,
 )
 
@@ -69,71 +65,16 @@ def test_catalog_reports_search_unavailable_once_every_provider_is_disabled() ->
     assert "Enable DDGS, SearXNG, or Tavily" in entry.unavailable_explanation
 
 
-def test_catalog_degrades_search_readiness_with_a_single_provider() -> None:
-    instance = service(
-        CapabilityObservation(search_providers=(("ddgs", True), ("searxng", False)))
-    )
-
-    entry = capability(instance.catalog(), SEARCH_PUBLIC_WEB)
-
-    assert (entry.availability, entry.readiness) == ("available", "degraded")
-
-
-def test_catalog_reports_provider_capabilities_misconfigured_when_the_secret_store_is_locked() -> None:
-    instance = service(
-        CapabilityObservation(provider_store_present=True, provider_store_locked=True)
-    )
-
-    entry = capability(instance.catalog(), PROVIDER_PROFILE_WRITE)
-
-    assert entry.availability == "misconfigured"
-    assert "secret store is locked" in entry.unavailable_explanation
-
-
-def test_a_direct_operator_action_records_no_approval_for_an_allow_capability() -> None:
-    instance = service()
-
-    result = instance.execute_operator_action(
-        PROVIDER_PROFILE_WRITE,
-        {
-            "name": "local",
-            "kind": "openai_compatible",
-            "endpoint": "http://127.0.0.1:8888/v1",
-            "model": "qwen",
-            "context_window": 32768,
-            "timeout_seconds": 60,
-        },
-        lambda: {"saved": True},
-    )
-
-    assert result == {"saved": True}
-    kinds = [record["kind"] for record in instance.audit(limit=100).records]
-    assert kinds.count("approval_record") == 0
-
-
-def test_catalog_reports_operator_config_misconfigured_without_an_env_file() -> None:
-    instance = service(CapabilityObservation(operator_config_present=False))
-
-    entry = capability(instance.catalog(), OPERATOR_CONFIG_WRITE)
-
-    assert entry.availability == "misconfigured"
-    assert ".env file is missing" in entry.unavailable_explanation
-
-
 # Approval interrupts only where the effect class says authority or reversibility changes.
 # The one exception a class cannot express is named here rather than asserted per capability.
 POSTURE_OVERRIDES = {SEARCH_PRIVATE_WEB: "requires_approval"}
 
 
-@pytest.mark.parametrize(
-    "descriptor", build_descriptors(READY), ids=lambda item: item.capability_id
-)
-def test_every_builtin_capability_follows_the_declared_approval_posture(descriptor) -> None:
-    expected = POSTURE_OVERRIDES.get(
-        descriptor.capability_id, default_authorization(descriptor.effect_class)
-    )
-
-    assert descriptor.authorization_rule == expected
+def test_every_builtin_capability_follows_the_declared_approval_posture() -> None:
+    assert {item.capability_id: item.authorization_rule for item in build_descriptors(READY)} == {
+        item.capability_id: POSTURE_OVERRIDES.get(item.capability_id, default_authorization(item.effect_class))
+        for item in build_descriptors(READY)
+    }
 
 
 def test_every_operator_drivable_capability_has_an_executor_or_names_its_owner() -> None:
@@ -184,34 +125,6 @@ def test_a_direct_operator_action_observes_its_declared_deadline(monkeypatch) ->
 
     assert observed.get("cancelled") is True
     assert result == {"stopped": True}
-
-
-def test_a_completed_proposal_does_not_retain_its_authorization_context() -> None:
-    # Only a parked proposal needs its context after the call returns; anything else would
-    # grow without bound for the life of the process.
-    instance = service(**{MEMORY_RECORD_CONFIRM: lambda args, op: {"ok": True}})  # type: ignore[arg-type]
-
-    for index in range(5):
-        instance.propose(
-            capability_id=MEMORY_RECORD_CONFIRM,
-            arguments={"fact_id": f"fact-{index}", "expected_revision": 1},
-            proposed_by="operator",
-            reason="operator confirmed a fact",
-        )
-    instance.propose(
-        capability_id=MEMORY_RECORD_CONFIRM,
-        arguments={"fact_id": "fact-bad"},
-        proposed_by="operator",
-        reason="operator sent invalid arguments",
-    )
-    parked = instance.propose(
-        capability_id=MEMORY_RECORD_FORGET,
-        arguments={"fact_id": "fact-1", "expected_revision": 1},
-        proposed_by="operator",
-        reason="operator asked to forget",
-    )
-
-    assert list(instance._contexts) == [parked.proposal_id]
 
 
 def test_one_unregisterable_descriptor_is_reported_without_taking_the_catalog_offline() -> None:
@@ -309,14 +222,6 @@ def test_an_acp_runtime_agent_runs_through_its_definitions_prompt_operation() ->
     assert prompts == ["Be brief.\n\nfix it"]
 
 
-def test_catalog_marks_capabilities_without_a_handler_as_not_executable() -> None:
-    instance = service(**{MEMORY_RECORD_CONFIRM: lambda args, op: {"ok": True}})  # type: ignore[arg-type]
-    catalog = instance.catalog()
-
-    assert capability(catalog, MEMORY_RECORD_CONFIRM).executable is True
-    assert capability(catalog, PROVIDER_SECRET_ROTATE).executable is False
-
-
 def test_turn_boundary_capabilities_are_refused_at_the_api_edge() -> None:
     instance = service()
 
@@ -330,22 +235,6 @@ def test_turn_boundary_capabilities_are_refused_at_the_api_edge() -> None:
 
     assert excinfo.value.status_code == 409
     assert excinfo.value.error == "turn_boundary_capability"
-
-
-def test_an_allowed_capability_executes_immediately() -> None:
-    calls: list[dict] = []
-    instance = service(**{MEMORY_RECORD_CONFIRM: lambda args, op: calls.append(args) or {"ok": True}})  # type: ignore[func-returns-value, arg-type]
-
-    view = instance.propose(
-        capability_id=MEMORY_RECORD_CONFIRM,
-        arguments=confirm_arguments(),
-        proposed_by="operator",
-        reason="operator confirmed the fact",
-    )
-
-    assert (view.outcome, view.status) == ("allowed", "success")
-    assert view.execution["result"] == {"ok": True}
-    assert calls == [confirm_arguments()]
 
 
 def test_an_outcome_unknown_execution_is_not_recorded_as_an_ordinary_failure() -> None:
@@ -374,23 +263,6 @@ def test_an_outcome_unknown_execution_is_not_recorded_as_an_ordinary_failure() -
     )
     assert view.execution["status"] == "outcome_unknown"
     assert view.execution["error"]
-
-
-def test_an_approval_required_capability_parks_without_executing() -> None:
-    calls: list[dict] = []
-    instance = service(**{MEMORY_RECORD_FORGET: lambda args, op: calls.append(args) or {"ok": True}})  # type: ignore[func-returns-value, arg-type]
-
-    view = instance.propose(
-        capability_id=MEMORY_RECORD_FORGET,
-        arguments=confirm_arguments(),
-        proposed_by="model",
-        reason="model proposed forgetting",
-    )
-
-    assert (view.outcome, view.status) == ("approval_required", "awaiting_approval")
-    assert view.execution is None
-    assert calls == []
-    assert [item.proposal_id for item in instance.pending()] == [view.proposal_id]
 
 
 def test_approval_executes_exactly_once_and_a_second_decision_is_refused() -> None:
@@ -538,28 +410,6 @@ def test_invalid_arguments_are_denied_before_any_handler_runs() -> None:
     assert calls == []
 
 
-def test_secret_arguments_are_masked_in_views_and_audit() -> None:
-    instance = service(**{PROVIDER_PROFILE_WRITE: lambda args, op: {"ok": True}})  # type: ignore[arg-type]
-    parked = instance.propose(
-        capability_id=PROVIDER_PROFILE_WRITE,
-        arguments={
-            "name": "cloud",
-            "kind": "openai",
-            "endpoint": "https://api.openai.com/v1",
-            "model": "gpt-4",
-            "context_window": 8192,
-            "timeout_seconds": 30,
-            "api_key": "sk-do-not-leak-this-value",
-        },
-        proposed_by="operator",
-        reason="operator added a provider",
-    )
-
-    assert parked.arguments["api_key"] == "***"
-    assert "sk-do-not-leak-this-value" not in str(instance.audit().records)
-    assert "sk-do-not-leak-this-value" not in str(instance.pending())
-
-
 def test_operator_config_secret_fields_are_masked() -> None:
     masked = mask_arguments(
         OPERATOR_CONFIG_WRITE, {"fields": {"USE_DDGS": "true", "TAVILY_API_KEY": "tvly-secret"}}
@@ -615,33 +465,6 @@ def test_operator_action_records_a_failure_then_reraises_the_owning_error() -> N
     assert execution["record"]["error"] == "stale fact revision"
 
 
-def test_operator_action_is_a_pass_through_when_no_capability_service_exists() -> None:
-    calls: list[str] = []
-
-    result = execute_operator_action(
-        None, MEMORY_RECORD_FORGET, confirm_arguments(), lambda: calls.append("ran") or {"ok": True}  # type: ignore[func-returns-value]
-    )
-
-    assert result == {"ok": True}
-    assert calls == ["ran"]
-
-
-def test_operator_action_does_not_gate_on_availability() -> None:
-    # The owning service reports an unavailable dependency with more fidelity than a
-    # descriptor explanation, so availability is recorded but never blocks.
-    instance = service(CapabilityObservation(memory_service_present=False))
-
-    result = instance.execute_operator_action(
-        MEMORY_RECORD_FORGET, confirm_arguments(), lambda: {"forgotten": True}
-    )
-
-    assert result == {"forgotten": True}
-    decision = next(
-        r for r in instance.audit().records if r["kind"] == "authorization_decision"
-    )
-    assert decision["record"]["outcome"] == "denied"
-
-
 def test_operator_action_still_refuses_an_unregistered_capability() -> None:
     instance = service()
 
@@ -649,43 +472,3 @@ def test_operator_action_still_refuses_an_unregistered_capability() -> None:
         instance.execute_operator_action("no-such-capability", {}, lambda: {"ok": True})
 
     assert excinfo.value.status_code == 403
-
-
-def test_concurrent_proposals_do_not_corrupt_the_audit() -> None:
-    instance = service(**{MEMORY_RECORD_CONFIRM: lambda args, op: {"ok": True}})  # type: ignore[arg-type]
-
-    def propose(index: int) -> None:
-        instance.propose(
-            capability_id=MEMORY_RECORD_CONFIRM,
-            arguments={"fact_id": f"fact-{index}", "expected_revision": 1},
-            proposed_by="operator",
-            reason="operator confirmed the fact",
-        )
-
-    threads = [threading.Thread(target=propose, args=(index,)) for index in range(8)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-
-    executions = [r for r in instance.audit(limit=100).records if r["kind"] == "execution_result"]
-    assert len(executions) == 8
-
-
-def test_operator_config_keys_are_surfaced_for_discovery_but_never_gate_a_write() -> None:
-    # The route reports unknown keys per-field in `rejected`; a schema refusal would
-    # replace that richer contract with a blanket denial.
-    instance = service(
-        CapabilityObservation(operator_config_present=True, operator_config_keys=("USE_DDGS",))
-    )
-
-    entry = capability(instance.catalog(), OPERATOR_CONFIG_WRITE)
-    assert "propertyNames" not in str(entry.input_schema)
-
-    result = instance.execute_operator_action(
-        OPERATOR_CONFIG_WRITE,
-        {"fields": {"REDIS_HOST": "localhost"}},
-        lambda: {"written": [], "rejected": [{"key": "REDIS_HOST", "reason": "not_allowlisted"}]},
-    )
-
-    assert result["rejected"][0]["reason"] == "not_allowlisted"

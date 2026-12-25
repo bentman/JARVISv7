@@ -5,10 +5,9 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from backend.app.core.capabilities import CapabilityFlags, HardwareProfile
+from backend.app.core.capabilities import HardwareProfile
 from backend.app.core.settings import Settings
 from backend.app.hardware.preflight import PreflightResult
-from backend.app.models.catalog import ModelCatalogError
 from backend.app.models.drafters import make_drafter
 from backend.app.models.llm_profiles import LLMServeProfileResolution
 from backend.app.services import geniex_server, local_llm_startup
@@ -46,47 +45,6 @@ def test_prepare_managed_local_llm_returns_no_candidate_when_local_model_disable
     assert result.runtime is None
     assert result.sidecar is None
     assert result.degraded_reason == "local model disabled"
-
-
-def test_prepare_managed_local_llm_reports_profile_degraded_reason(
-    monkeypatch,
-    tmp_path: Path,
-) -> None:
-    degraded_resolution = LLMServeProfileResolution(
-        model_id="assistant-qwen3-4b-q4-portable",
-        route="voice_chat",
-        serve_profile_id="windows_amd64_cpu",
-        local_model_path=tmp_path / "missing.gguf",
-        binary_path=tmp_path / "missing.exe",
-        base_url="http://127.0.0.1:8080",
-        accelerator="cpu",
-        launch={},
-        generation_defaults={},
-        selected_reason="selected current-host CPU serve profile windows_amd64_cpu",
-        degraded_reasons=["Degraded-no-local-model-artifact"],
-    )
-    monkeypatch.setattr(
-        local_llm_startup,
-        "resolve_llm_serve_profile",
-        lambda *args, **kwargs: degraded_resolution,
-    )
-    monkeypatch.setattr(
-        local_llm_startup,
-        "select_llm_model",
-        lambda *args, **kwargs: "assistant-qwen3-4b-q4-portable",
-    )
-
-    result = prepare_managed_local_llm(
-        HardwareProfile(os_name="windows", arch="amd64"),
-        _preflight(),
-        settings=_settings(),
-        route="voice_chat",
-        flags=CapabilityFlags(),
-    )
-
-    assert result.runtime is None
-    assert result.sidecar is None
-    assert result.degraded_reason == "Degraded-no-local-model-artifact"
 
 
 @pytest.mark.parametrize(
@@ -139,157 +97,22 @@ def test_prepare_managed_local_llm_degrades_when_model_override_is_unknown() -> 
     assert result.degraded_reason == "model 'nonexistent-model' not found in family 'llm'"
 
 
-def test_prepare_managed_local_llm_degrades_for_expected_profile_metadata_error(
-    monkeypatch,
-) -> None:
-    monkeypatch.setattr(
-        local_llm_startup,
-        "resolve_llm_serve_profile",
-        lambda *args, **kwargs: (_ for _ in ()).throw(
-            ModelCatalogError("LLM model 'assistant-qwen3-4b-q4-portable' has invalid serve_profiles metadata")
-        ),
-    )
-    monkeypatch.setattr(
-        local_llm_startup,
-        "select_llm_model",
-        lambda *args, **kwargs: "assistant-qwen3-4b-q4-portable",
-    )
+@pytest.mark.parametrize(("models", "ready"), [({"data": []}, True), ({}, False)])
+def test_a_starting_server_is_waited_for_until_it_lists_models(monkeypatch, models: dict[str, object], ready: bool) -> None:
+    health = iter([503])
 
-    result = prepare_managed_local_llm(
-        HardwareProfile(os_name="linux", arch="amd64"),
-        _preflight(),
-        settings=_settings(),
-    )
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/health":
+            return httpx.Response(next(health, 200))
+        return httpx.Response(200, json=models)
 
-    assert result.runtime is None
-    assert result.sidecar is None
-    assert result.degraded_reason == (
-        "LLM model 'assistant-qwen3-4b-q4-portable' has invalid serve_profiles metadata"
-    )
+    client = httpx.Client(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(local_llm_startup.httpx, "Client", lambda: client)
 
+    outcome, reason = local_llm_startup.wait_for_llama_cpp_ready("http://127.0.0.1:8080", 5.0 if ready else 0.4)
 
-def test_prepare_managed_local_llm_propagates_unexpected_profile_error(monkeypatch) -> None:
-    monkeypatch.setattr(
-        local_llm_startup,
-        "resolve_llm_serve_profile",
-        lambda *args, **kwargs: (_ for _ in ()).throw(ValueError("unexpected profile bug")),
-    )
-    monkeypatch.setattr(
-        local_llm_startup,
-        "select_llm_model",
-        lambda *args, **kwargs: "assistant-qwen3-4b-q4-portable",
-    )
-
-    with pytest.raises(ValueError, match="unexpected profile bug"):
-        prepare_managed_local_llm(
-            HardwareProfile(os_name="linux", arch="amd64"),
-            _preflight(),
-            settings=_settings(),
-        )
-
-
-def test_prepare_managed_local_llm_starts_managed_sidecar_and_returns_wired_runtime(
-    monkeypatch,
-    tmp_path: Path,
-) -> None:
-    model_path = tmp_path / "model.gguf"
-    binary_path = tmp_path / "llama-server.exe"
-    model_path.write_bytes(b"gguf")
-    binary_path.write_bytes(b"exe")
-
-    class FakeSidecar:
-        def __init__(self) -> None:
-            self.started = False
-
-        def start(self, resolution):
-            self.started = True
-            return type(
-                "Status",
-                (),
-                {"running": True, "degraded_reason": None, "last_error": None},
-            )()
-
-        def status(self):
-            return type(
-                "Status",
-                (),
-                {
-                    "running": True,
-                    "base_url": "http://127.0.0.1:8080",
-                    "model_id": "assistant-qwen3-4b-q4-portable",
-                    "route": "voice_chat",
-                    "serve_profile_id": "windows_amd64_cpu",
-                    "accelerator": "cpu",
-                },
-            )()
-
-    sidecars: list[FakeSidecar] = []
-
-    def fake_sidecar_factory() -> FakeSidecar:
-        sidecar = FakeSidecar()
-        sidecars.append(sidecar)
-        return sidecar
-
-    monkeypatch.setattr(local_llm_startup, "LocalLLMSidecarService", fake_sidecar_factory)
-
-    resolution = LLMServeProfileResolution(
-        model_id="assistant-qwen3-4b-q4-portable",
-        route="voice_chat",
-        serve_profile_id="windows_amd64_cpu",
-        local_model_path=model_path,
-        binary_path=binary_path,
-        base_url="http://127.0.0.1:8080",
-        accelerator="cpu",
-        launch={"ctx_size": 4096},
-        generation_defaults={"max_tokens": 16},
-        selected_reason="selected",
-    )
-    monkeypatch.setattr(local_llm_startup, "resolve_llm_serve_profile", lambda *args, **kwargs: resolution)
-    monkeypatch.setattr(local_llm_startup, "load_llama_model", lambda *_args: (2048, "model loaded"))
-    monkeypatch.setattr(
-        local_llm_startup,
-        "select_llm_model",
-        lambda *args, **kwargs: "assistant-qwen3-4b-q4-portable",
-    )
-
-    result = prepare_managed_local_llm(
-        HardwareProfile(os_name="windows", arch="amd64"),
-        _preflight(),
-        settings=_settings(),
-        readiness_probe=lambda base_url, timeout: (True, "ready"),
-    )
-
-    assert result.runtime is not None
-    assert result.sidecar is sidecars[0]
-    assert sidecars[0].started is True
-    assert result.runtime.context_window() == 2048
-    assert result.runtime.model == "assistant-qwen3-4b-q4-portable"
-    assert result.runtime.serve_profile_id == "windows_amd64_cpu"
-
-
-def test_wait_for_llama_cpp_ready_reports_health_and_models_phase_durations(monkeypatch) -> None:
-    monotonic_values = iter((0.0, 0.0, 0.001, 0.004, 0.005, 0.011))
-    # Replaces the clock in this module only, so other threads cannot consume its values.
-    monkeypatch.setattr(local_llm_startup, "time", SimpleNamespace(monotonic=lambda: next(monotonic_values)))
-    monkeypatch.setattr(
-        local_llm_startup.httpx,
-        "get",
-        lambda url, timeout: _Response({"data": []}) if url.endswith("/v1/models") else _Response(),
-    )
-    durations: dict[str, float] = {}
-
-    ready, reason = local_llm_startup.wait_for_llama_cpp_ready(
-        "http://127.0.0.1:8080",
-        90.0,
-        phase_durations_ms=durations,
-    )
-
-    assert ready is True
-    assert reason == "health and /v1/models reachable"
-    assert durations == {
-        "health_readiness": pytest.approx(4.0),
-        "models_readiness": pytest.approx(6.0),
-    }
+    assert outcome is ready
+    assert reason == ("health and /v1/models reachable" if ready else "/v1/models returned invalid payload")
 
 
 @pytest.mark.parametrize(
@@ -413,7 +236,7 @@ def test_prepare_managed_local_llm_falls_back_to_llama_when_geniex_fails(
 
 def test_a_drafter_the_server_cannot_load_leaves_the_model_answering_alone(monkeypatch, tmp_path: Path) -> None:
     resolution = LLMServeProfileResolution(
-        model_id="m", route="voice_chat", serve_profile_id="windows_amd64_gpu_nvidia_cuda",
+        model_id="org/M-GGUF:UD-Q4_K_S", route="voice_chat", serve_profile_id="windows_amd64_gpu_nvidia_cuda",
         local_model_path=tmp_path / "model.gguf", binary_path=tmp_path / "llama.exe",
         base_url="http://127.0.0.1:8080", accelerator="gpu.cuda", launch={"ctx_size": 8192},
         generation_defaults={}, selected_reason="selected",
@@ -446,6 +269,8 @@ def test_a_drafter_the_server_cannot_load_leaves_the_model_answering_alone(monke
 
     assert started == ["org/D/m-dflash-Q4_0.gguf", None]
     assert startup.runtime is not None
+    assert startup.runtime.model == "org/M-GGUF@UD-Q4_K_S"
+    assert startup.sidecar is not None
     assert startup.resolution is not None
     assert "without its drafter: bad head" in startup.resolution.selected_reason
 

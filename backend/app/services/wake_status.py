@@ -1,11 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Protocol
-
-import numpy as np
 
 WAKE_PROVIDER = "onnx-wakeword"
 
@@ -23,14 +19,6 @@ class WakeMonitorStatus:
     last_error: str | None = None
     last_score: float | None = None
     threshold: float | None = None
-
-
-class WakeRuntime(Protocol):
-    def is_available(self) -> bool:
-        ...
-
-    def detect(self, audio_chunk: np.ndarray) -> bool:
-        ...
 
 
 class WakeStatusStore:
@@ -176,72 +164,5 @@ class WakeStatusStore:
             last_error=str(error),
             last_score=last_score if last_score is not None else self._status.last_score,
             threshold=threshold if threshold is not None else self._status.threshold,
-        )
-        return self._status
-
-    def process_chunk(self, wake_runtime: WakeRuntime, audio_chunk: np.ndarray) -> WakeMonitorStatus:
-        return self.process_chunks(wake_runtime, [audio_chunk])
-
-    def process_chunks(self, wake_runtime: WakeRuntime, audio_chunks: Iterable[np.ndarray]) -> WakeMonitorStatus:
-        if not wake_runtime.is_available():
-            return self.record_unavailable()
-
-        self._status = WakeMonitorStatus(
-            provider=self._status.provider,
-            available=True,
-            reason=self._status.reason,
-            active=self._status.active,
-            enabled=self._status.enabled,
-            monitoring=True,
-            last_detected=self._status.last_detected,
-            detection_count=self._status.detection_count,
-            last_error=None,
-            last_score=self._status.last_score,
-            threshold=self._status.threshold,
-        )
-        try:
-            for chunk in audio_chunks:
-                if wake_runtime.detect(np.asarray(chunk)):
-                    self.record_detection(
-                        last_score=getattr(wake_runtime, "last_score", None),
-                        threshold=getattr(wake_runtime, "threshold", None),
-                    )
-                    self._status = WakeMonitorStatus(
-                        provider=self._status.provider,
-                        available=self._status.available,
-                        reason=self._status.reason,
-                        active=self._status.active,
-                        enabled=self._status.enabled,
-                        monitoring=False,
-                        last_detected=self._status.last_detected,
-                        detection_count=self._status.detection_count,
-                        last_error=self._status.last_error,
-                        last_score=self._status.last_score,
-                        threshold=self._status.threshold,
-                    )
-                    return self._status
-                self.record_idle(
-                    last_score=getattr(wake_runtime, "last_score", None),
-                    threshold=getattr(wake_runtime, "threshold", None),
-                )
-        except Exception as exc:
-            return self.record_error(
-                exc,
-                last_score=getattr(wake_runtime, "last_score", None),
-                threshold=getattr(wake_runtime, "threshold", None),
-            )
-
-        self._status = WakeMonitorStatus(
-            provider=self._status.provider,
-            available=True,
-            reason="wake not detected",
-            active=self._status.active,
-            enabled=self._status.enabled,
-            monitoring=False,
-            last_detected=self._status.last_detected,
-            detection_count=self._status.detection_count,
-            last_error=None,
-            last_score=self._status.last_score,
-            threshold=self._status.threshold,
         )
         return self._status

@@ -72,7 +72,6 @@ class LocalLLMSidecarStatus:
     last_error: str | None = None
     health_ready: bool | None = None
     health_reason: str | None = None
-    restart_required: bool = False
     startup_phase_durations_ms: dict[str, float] = field(default_factory=dict)
 
 
@@ -134,7 +133,6 @@ class LocalLLMSidecarService:
         self._last_resolution: LLMServeProfileResolution | None = None
         self._last_command: LocalLLMSidecarCommand | None = None
         self._last_error: str | None = None
-        self._restart_required = False
         self._requested_drafter_id: str | None = None
         self._adopted_endpoint_base_url: str | None = None
         self._startup_phase_durations_ms = _empty_startup_phase_durations()
@@ -152,7 +150,7 @@ class LocalLLMSidecarService:
         if not running and self._adopted_endpoint_base_url is not None:
             health_ready, health_reason = self._probe_adopted_endpoint()
             running = bool(health_ready)
-        state = _status_state(running, self._restart_required, self._last_error)
+        state = _status_state(running, self._last_error)
         return self._status(
             state=state,
             running=running,
@@ -165,14 +163,6 @@ class LocalLLMSidecarService:
         degraded_reasons = _path_degraded_reasons(resolution.binary_path, resolution.local_model_path)
         if degraded_reasons:
             return self._degraded(resolution, "; ".join(degraded_reasons))
-
-        if self._is_running():
-            if self._same_running_target(resolution):
-                return self.status()
-            self._clear_adoption()
-            self._restart_required = True
-            self._last_error = "restart-required"
-            return self._status(state="restart-required", running=True, restart_required=True)
 
         base_url = resolution.base_url.rstrip("/")
         phase_started_at = time.monotonic()
@@ -188,7 +178,6 @@ class LocalLLMSidecarService:
             self._last_resolution = resolution
             self._last_command = None
             self._last_error = None
-            self._restart_required = False
             self._adopted_endpoint_base_url = base_url
             return self._status(
                 state="running",
@@ -221,7 +210,6 @@ class LocalLLMSidecarService:
         self._last_resolution = resolution
         self._last_command = command
         self._last_error = None
-        self._restart_required = False
         return self.status()
 
     def stop(self) -> LocalLLMSidecarStatus:
@@ -239,7 +227,6 @@ class LocalLLMSidecarService:
                 process.release()
         self._process = None
         self._clear_adoption()
-        self._restart_required = False
         return self._status(state="stopped", running=False)
 
     def restart(self, resolution: LLMServeProfileResolution) -> LocalLLMSidecarStatus:
@@ -275,11 +262,6 @@ class LocalLLMSidecarService:
         target_model_id = self._last_resolution.server_model if self._last_resolution else None
         return _probe_endpoint_healthy(self._adopted_endpoint_base_url, target_model_id)
 
-    def _same_running_target(self, resolution: LLMServeProfileResolution) -> bool:
-        if self._last_resolution is None:
-            return False
-        return _resolution_signature(self._last_resolution) == _resolution_signature(resolution)
-
     def _degraded(
         self,
         resolution: LLMServeProfileResolution,
@@ -290,7 +272,6 @@ class LocalLLMSidecarService:
         self._last_resolution = resolution
         self._last_command = command
         self._last_error = reason
-        self._restart_required = False
         return self._status(state="degraded", running=False)
 
     def _status(
@@ -300,7 +281,6 @@ class LocalLLMSidecarService:
         running: bool,
         health_ready: bool | None = None,
         health_reason: str | None = None,
-        restart_required: bool | None = None,
     ) -> LocalLLMSidecarStatus:
         resolution = self._last_resolution
         command = self._last_command
@@ -321,7 +301,6 @@ class LocalLLMSidecarService:
             last_error=self._last_error,
             health_ready=health_ready,
             health_reason=health_reason,
-            restart_required=self._restart_required if restart_required is None else restart_required,
             startup_phase_durations_ms=dict(self._startup_phase_durations_ms),
         )
 
@@ -573,13 +552,7 @@ def _server_factory(resolution: LLMServeProfileResolution) -> ProcessFactory:
     return OwnedProcess
 
 
-def _resolution_signature(resolution: LLMServeProfileResolution) -> tuple[str, str, str]:
-    return (resolution.model_id, resolution.serve_profile_id, str(resolution.local_model_path))
-
-
-def _status_state(running: bool, restart_required: bool, last_error: str | None) -> str:
-    if restart_required:
-        return "restart-required"
+def _status_state(running: bool, last_error: str | None) -> str:
     if running:
         return "running"
     if last_error:

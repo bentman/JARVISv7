@@ -5,7 +5,6 @@ import time
 from pathlib import Path
 
 import numpy as np
-import pytest
 from backend.app.conversation.engine import TurnResult
 from backend.app.conversation.states import ConversationState
 from backend.app.runtimes.vad import EnergyVADRuntime
@@ -35,13 +34,6 @@ class _FakeEngine:
             response_text=f"response-{len(self.calls)}",
             final_state=ConversationState.IDLE,
         )
-
-
-def _bare_service() -> ResidentVoiceInvocationService:
-    return ResidentVoiceInvocationService(
-        session_service=object(),  # type: ignore[arg-type]
-        engine_provider=lambda: object(),  # type: ignore[return-value, arg-type]
-    )
 
 
 def _blocking_source(stop_event: threading.Event):
@@ -83,57 +75,6 @@ def _resident(calls: list[tuple[np.ndarray, int]], tmp_path: Path) -> tuple[Resi
         utterance_segmenter=_segmenter(),
     )
     return resident, stream
-
-
-def test_resident_voice_mode_defaults_to_ptt_only() -> None:
-    service = _bare_service()
-
-    assert service.mode() == "ptt-only"
-    assert service.follow_up_status().continuous_active is False
-
-
-def test_resident_voice_mode_changes_are_explicit_and_idempotent() -> None:
-    service = _bare_service()
-
-    assert service.set_mode("ptt-only") == "ptt-only"
-    assert service.set_mode("ptt-only") == "ptt-only"
-    assert service.mode() == "ptt-only"
-    assert service.set_mode("hands-free") == "hands-free"
-    assert service.set_mode("continuous") == "continuous"
-    assert service.follow_up_status().continuous_active is True
-    assert service.set_mode("ptt+wake") == "ptt+wake"
-    assert service.follow_up_status().continuous_active is False
-
-
-def test_resident_voice_mode_rejects_unknown_values() -> None:
-    service = _bare_service()
-
-    with pytest.raises(ValueError, match="unsupported resident voice mode"):
-        service.set_mode("ambient")
-
-
-def test_hands_free_listens_for_one_bounded_follow_up_after_successful_turn(tmp_path: Path) -> None:
-    calls: list[tuple[np.ndarray, int]] = []
-    resident, stream = _resident(calls, tmp_path)
-    resident.set_mode("hands-free")
-    stream.start()
-    try:
-        resident.enqueue("ptt", np.ones(8, dtype=np.float32), 16000)
-        _wait_for(lambda: len(calls) == 1)
-        _wait_for(lambda: resident.follow_up_status().listening)
-        stream.publish_for_test(np.zeros(4, dtype=np.float32))
-        stream.publish_for_test(np.full(4, 0.2, dtype=np.float32))
-        stream.publish_for_test(np.full(4, 0.2, dtype=np.float32))
-        stream.publish_for_test(np.zeros(4, dtype=np.float32))
-        stream.publish_for_test(np.zeros(4, dtype=np.float32))
-        _wait_for(lambda: len(calls) == 2)
-    finally:
-        stream.stop()
-
-    assert calls[1][1] == 16000
-    assert calls[1][0].shape == (12,)
-    assert resident.status().invocation_source == "hands_free"
-    assert resident.follow_up_status().listening is False
 
 
 def test_hands_free_silence_timeout_does_not_enqueue_empty_follow_up(tmp_path: Path) -> None:

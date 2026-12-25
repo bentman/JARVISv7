@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, ClassVar
 
-import numpy as np
 from backend.app.conversation.engine import TurnEngine
 from backend.app.conversation.session_manager import SessionManager
 from backend.app.conversation.states import ConversationState
@@ -19,7 +18,6 @@ from backend.app.services.memory_curation_service import MemoryCurationService
 from backend.app.services.wake_status import (
     WAKE_PROVIDER,
     WakeMonitorStatus,
-    WakeRuntime,
     WakeStatusStore,
 )
 
@@ -391,11 +389,6 @@ class SessionService:
     ) -> WakeMonitorStatus:
         return self._wake_status_store.record_error(error, reason, last_score=last_score, threshold=threshold)
 
-    def process_wake_chunk(self, wake_runtime: WakeRuntime, audio_chunk: np.ndarray) -> WakeMonitorStatus:
-        return self._wake_status_store.process_chunk(wake_runtime, audio_chunk)
-
-    def process_wake_chunks(self, wake_runtime: WakeRuntime, audio_chunks: Iterable[np.ndarray]) -> WakeMonitorStatus:
-        return self._wake_status_store.process_chunks(wake_runtime, audio_chunks)
 
 def turn_summary(artifact) -> dict[str, Any]:
     """What any interface needs to show a turn: who said what, where it came from, what it did."""

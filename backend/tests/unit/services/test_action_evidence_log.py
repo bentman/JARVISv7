@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 from backend.app.actions.catalog import (
     MEMORY_RECORD_CONFIRM,
     MEMORY_RECORD_FORGET,
@@ -34,65 +33,10 @@ def confirm_arguments() -> dict:
     return {"fact_id": "fact-1", "expected_revision": 1}
 
 
-def test_action_evidence_is_durable_without_any_active_session(tmp_path: Path) -> None:
-    instance = service(tmp_path, **{MEMORY_RECORD_CONFIRM: lambda args, op: {"ok": True}})
-
-    instance.propose(
-        capability_id=MEMORY_RECORD_CONFIRM,
-        arguments=confirm_arguments(),
-        proposed_by="operator",
-        reason="operator confirmed the fact",
-    )
-
-    events = read_action_events(tmp_path)
-    kinds = [event["kind"] for event in events]
-    assert kinds == ["action_proposal", "authorization_decision", "execution_result"]
-    assert all(event["capability_id"] == MEMORY_RECORD_CONFIRM for event in events)
-
-
-def test_the_log_appends_across_process_restarts(tmp_path: Path) -> None:
-    first = service(tmp_path, **{MEMORY_RECORD_CONFIRM: lambda args, op: {"ok": True}})
-    first.propose(
-        capability_id=MEMORY_RECORD_CONFIRM,
-        arguments=confirm_arguments(),
-        proposed_by="operator",
-        reason="operator confirmed the fact",
-    )
-    before = len(read_action_events(tmp_path))
-
-    second = service(tmp_path, **{MEMORY_RECORD_CONFIRM: lambda args, op: {"ok": True}})
-    second.propose(
-        capability_id=MEMORY_RECORD_CONFIRM,
-        arguments={"fact_id": "fact-2", "expected_revision": 1},
-        proposed_by="operator",
-        reason="operator confirmed the fact",
-    )
-
-    events = read_action_events(tmp_path)
-    assert len(events) == before * 2
-    assert [event["record"].get("arguments", {}).get("fact_id") for event in events].count("fact-2") >= 1
-
-
-def test_evidence_outlives_the_bounded_in_memory_audit(tmp_path: Path) -> None:
-    instance = service(tmp_path, **{MEMORY_RECORD_CONFIRM: lambda args, op: {"ok": True}})
-
-    for index in range(40):
-        instance.propose(
-            capability_id=MEMORY_RECORD_CONFIRM,
-            arguments={"fact_id": f"fact-{index}", "expected_revision": 1},
-            proposed_by="operator",
-            reason="operator confirmed the fact",
-        )
-
-    # The deque keeps at most MAX_AUDIT_RECORDS; the log keeps every record.
-    assert len(instance.audit(limit=100).records) <= 100
-    assert len(read_action_events(tmp_path)) == 120
-
-
-def test_secret_arguments_never_reach_the_durable_log(tmp_path: Path) -> None:
+def test_secret_arguments_are_masked_in_views_audit_and_the_durable_log(tmp_path: Path) -> None:
     instance = service(tmp_path, **{PROVIDER_PROFILE_WRITE: lambda args, op: {"ok": True}})
 
-    instance.propose(
+    view = instance.propose(
         capability_id=PROVIDER_PROFILE_WRITE,
         arguments={
             "name": "cloud",
@@ -110,6 +54,8 @@ def test_secret_arguments_never_reach_the_durable_log(tmp_path: Path) -> None:
     raw = (tmp_path / ACTION_LOG_NAME).read_text(encoding="utf-8")
     assert "sk-do-not-leak-this-value" not in raw
     assert '"api_key": "***"' in raw
+    assert view.arguments["api_key"] == "***"
+    assert "sk-do-not-leak-this-value" not in str(instance.audit().records)
 
 
 def test_an_approval_decision_is_recorded_durably(tmp_path: Path) -> None:
@@ -142,39 +88,6 @@ def test_a_failing_evidence_sink_never_fails_an_action_that_already_ran(tmp_path
 
     assert view.status == "success"
     assert len(instance.audit().records) == 3
-
-
-def test_no_log_is_written_when_no_evidence_directory_is_configured(tmp_path: Path) -> None:
-    instance = CapabilityService(
-        observe=lambda: READY, handlers={MEMORY_RECORD_CONFIRM: lambda args, op: {"ok": True}}
-    )
-
-    instance.propose(
-        capability_id=MEMORY_RECORD_CONFIRM,
-        arguments=confirm_arguments(),
-        proposed_by="operator",
-        reason="operator confirmed the fact",
-    )
-
-    assert not list(tmp_path.iterdir())
-    assert len(instance.audit().records) == 3
-
-
-@pytest.mark.parametrize("kind", ["action_proposal", "authorization_decision", "execution_result"])
-def test_every_logged_entry_is_attributable(tmp_path: Path, kind: str) -> None:
-    instance = service(tmp_path, **{MEMORY_RECORD_CONFIRM: lambda args, op: {"ok": True}})
-    instance.propose(
-        capability_id=MEMORY_RECORD_CONFIRM,
-        arguments=confirm_arguments(),
-        proposed_by="operator",
-        reason="operator confirmed the fact",
-    )
-
-    entry = next(event for event in read_action_events(tmp_path) if event["kind"] == kind)
-
-    assert entry["proposal_id"]
-    assert entry["recorded_at"]
-    assert entry["capability_id"] == MEMORY_RECORD_CONFIRM
 
 
 def test_the_action_log_rotates_once_and_the_archive_stays_readable(

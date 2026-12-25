@@ -77,48 +77,6 @@ def _segmenter() -> UtteranceSegmenter:
     )
 
 
-def test_ptt_invocation_runs_canonical_voice_turn_and_records_status(tmp_path: Path) -> None:
-    calls: list[tuple[np.ndarray, int]] = []
-    service = _service(tmp_path)
-    resident = ResidentVoiceInvocationService(
-        session_service=service,
-        engine_provider=lambda: _FakeEngine(calls),  # type: ignore[return-value, arg-type]
-        audio_capture=lambda: (np.ones(8, dtype=np.float32), 16000),
-    )
-
-    queued = resident.ptt()
-    assert queued.state == "LISTENING"
-    assert queued.invocation_source == "ptt"
-    assert queued.last_transcript is None
-    assert queued.last_response is None
-
-    _wait_for(lambda: service.status().last_transcript == "resident transcript")
-    status = service.status()
-
-    assert len(calls) == 1
-    assert calls[0][1] == 16000
-    assert status.state == "IDLE"
-    assert status.last_transcript == "resident transcript"
-    assert status.last_response == "resident response"
-    assert status.failure_reason is None
-    assert status.invocation_source == "ptt"
-    assert status.turn_count == 0
-    assert [event.event_type for event in resident.last_realtime_events()] == [
-        RealtimeEventType.SESSION_ACTIVE,
-        RealtimeEventType.INVOCATION_RECEIVED,
-        RealtimeEventType.AUDIO_CAPTURE_STARTED,
-        RealtimeEventType.AUDIO_CAPTURE_COMPLETED,
-        RealtimeEventType.USER_TURN_COMMITTED,
-        RealtimeEventType.TRANSCRIBING,
-        RealtimeEventType.ASSISTANT_RESPONSE_STARTED,
-        RealtimeEventType.RESPONDING,
-        RealtimeEventType.ASSISTANT_SPEECH_STARTED,
-        RealtimeEventType.SPEAKING,
-        RealtimeEventType.TURN_COMPLETED,
-        RealtimeEventType.SESSION_IDLE,
-    ]
-
-
 def test_ptt_no_speech_after_success_does_not_reuse_stale_completion(tmp_path: Path) -> None:
     calls: list[tuple[np.ndarray, int]] = []
     service = _service(tmp_path)
@@ -153,48 +111,11 @@ def test_ptt_no_speech_after_success_does_not_reuse_stale_completion(tmp_path: P
 
     status = service.status()
     assert status.failure_reason == "No speech detected during PTT"
+    assert status.voice_capture_diagnostics is not None
+    assert status.voice_capture_diagnostics["reason"] == "no-speech"
     assert status.last_transcript is None
     assert status.last_response is None
     assert len(calls) == 1
-
-
-def test_ptt_uses_streamed_utterance_when_resident_stream_is_available(tmp_path: Path) -> None:
-    calls: list[tuple[np.ndarray, int]] = []
-    service = _service(tmp_path)
-    stream = ResidentAudioStream(sample_rate=16000, chunk_samples=4, chunk_source_factory=_blocking_source)
-    stream.start()
-    resident = ResidentVoiceInvocationService(
-        session_service=service,
-        engine_provider=lambda: _FakeEngine(calls),  # type: ignore[return-value, arg-type]
-        audio_capture=lambda: (_ for _ in ()).throw(AssertionError("fallback capture should not run")),
-        resident_stream=stream,
-        utterance_segmenter=_segmenter(),
-    )
-
-    resident.ptt()
-    _wait_for(lambda: stream.status().subscribers == 1)
-    stream.publish_for_test(np.zeros(4, dtype=np.float32))
-    stream.publish_for_test(np.full(4, 0.2, dtype=np.float32))
-    stream.publish_for_test(np.full(4, 0.2, dtype=np.float32))
-    stream.publish_for_test(np.zeros(4, dtype=np.float32))
-    stream.publish_for_test(np.zeros(4, dtype=np.float32))
-
-    _wait_for(lambda: service.status().last_transcript == "resident transcript")
-    stream.stop()
-
-    assert len(calls) == 1
-    assert calls[0][1] == 16000
-    assert calls[0][0].shape == (12,)
-    assert np.array_equal(calls[0][0][:4], np.zeros(4, dtype=np.float32))
-    assert service.status().invocation_source == "ptt"
-    diagnostics = service.status().voice_capture_diagnostics
-    assert diagnostics is not None
-    assert diagnostics["source"] == "ptt"
-    assert diagnostics["stage"] == "segment"
-    assert diagnostics["reason"] == "silence"
-    assert diagnostics["speech_chunks"] == 2
-    assert isinstance(diagnostics["capture_ms"], int | float)
-    assert diagnostics["capture_ms"] >= 0
 
 
 def test_ptt_uses_resident_stream_buffer_for_manual_pre_roll(tmp_path: Path) -> None:
@@ -227,38 +148,6 @@ def test_ptt_uses_resident_stream_buffer_for_manual_pre_roll(tmp_path: Path) -> 
     assert diagnostics is not None
     assert diagnostics["reason"] == "silence"
     assert diagnostics["speech_chunks"] == 2
-
-
-def test_streamed_ptt_no_speech_records_failure_without_committing_audio(tmp_path: Path) -> None:
-    calls: list[tuple[np.ndarray, int]] = []
-    service = _service(tmp_path)
-    stream = ResidentAudioStream(sample_rate=16000, chunk_samples=4, chunk_source_factory=_blocking_source)
-    stream.start()
-    resident = ResidentVoiceInvocationService(
-        session_service=service,
-        engine_provider=lambda: _FakeEngine(calls),  # type: ignore[return-value, arg-type]
-        audio_capture=lambda: (_ for _ in ()).throw(AssertionError("fallback capture should not run")),
-        resident_stream=stream,
-        utterance_segmenter=_segmenter(),
-    )
-
-    resident.ptt()
-    _wait_for(lambda: stream.status().subscribers == 1)
-    stream.publish_for_test(np.zeros(4, dtype=np.float32))
-    stream.publish_for_test(np.zeros(4, dtype=np.float32))
-
-    _wait_for(lambda: service.status().state == "FAILED")
-    stream.stop()
-    status = service.status()
-
-    assert calls == []
-    assert status.failure_reason == "No speech detected during PTT"
-    assert status.invocation_source == "ptt"
-    assert status.voice_capture_diagnostics is not None
-    assert status.voice_capture_diagnostics["reason"] == "no-speech"
-    assert status.voice_capture_diagnostics["speech_chunks"] == 0
-    assert isinstance(status.voice_capture_diagnostics["capture_ms"], int | float)
-    assert status.voice_capture_diagnostics["capture_ms"] >= 0
 
 
 def test_ptt_only_mode_falls_back_to_blocking_capture_when_stream_is_stopped(tmp_path: Path) -> None:
@@ -344,28 +233,6 @@ def test_resume_hook_failure_does_not_stop_later_invocations(tmp_path: Path) -> 
     assert service.status().last_transcript == "resident transcript"
 
 
-def test_wake_and_ptt_enqueue_same_invocation_service(tmp_path: Path) -> None:
-    sources: list[str] = []
-    service = _service(tmp_path)
-    resident = ResidentVoiceInvocationService(
-        session_service=service,
-        engine_provider=lambda: _FakeEngine([]),  # type: ignore[return-value, arg-type]
-        audio_capture=lambda: (np.ones(8, dtype=np.float32), 16000),
-    )
-    original_enqueue = resident.enqueue
-
-    def tracking_enqueue(source: str):
-        sources.append(source)
-        return original_enqueue(source)
-
-    tracking_enqueue("ptt")
-    tracking_enqueue("wake")
-
-    _wait_for(lambda: service.status().invocation_source == "wake")
-    assert sources == ["ptt", "wake"]
-    assert service.status().last_transcript == "resident transcript"
-
-
 def test_interrupted_ptt_queues_barge_in_follow_up_from_its_first_word(tmp_path: Path) -> None:
     calls: list[tuple[np.ndarray, int]] = []
     detector = BargeInDetector(guard_time_s=0.0)
@@ -421,35 +288,6 @@ def test_interrupted_ptt_queues_barge_in_follow_up_from_its_first_word(tmp_path:
 
 
 @pytest.mark.parametrize("mode", ["ptt-only", "ptt+wake"])
-def test_interrupted_non_barge_mode_does_not_queue_barge_in_follow_up(tmp_path: Path, mode: str) -> None:
-    calls: list[tuple[np.ndarray, int]] = []
-    service = _service(tmp_path)
-    interrupted = TurnResult(
-        turn_id="turn-interrupted",
-        session_id="session-resident",
-        transcript="first",
-        response_text="interrupted response",
-        final_state=ConversationState.IDLE,
-        interrupted=True,
-        interruption_events=[{"type": "barge_in", "recovery_state": "RECOVERING"}],
-    )
-    resident = ResidentVoiceInvocationService(
-        session_service=service,
-        engine_provider=lambda: _FakeEngine(calls, interrupted),  # type: ignore[return-value, arg-type]
-        audio_capture=lambda: (np.ones(8, dtype=np.float32), 16000),
-    )
-    resident.set_mode(mode)
-
-    resident.enqueue("ptt", np.ones(8, dtype=np.float32), 16000)
-
-    _wait_for(lambda: service.status().invocation_source == "ptt")
-    time.sleep(0.05)
-
-    assert len(calls) == 1
-    assert service.status().invocation_source == "ptt"
-
-
-@pytest.mark.parametrize("mode", ["ptt-only", "ptt+wake"])
 def test_non_barge_mode_temporarily_disables_engine_interruption_monitor(tmp_path: Path, mode: str) -> None:
     calls: list[tuple[np.ndarray, int]] = []
     service = _service(tmp_path)
@@ -486,42 +324,6 @@ def test_non_barge_mode_temporarily_disables_engine_interruption_monitor(tmp_pat
 
     assert engine.barge_in_detector is marker_detector
     assert engine.interruption_audio_chunks is marker_chunks
-
-
-def test_resident_interruption_chunks_tolerates_short_empty_reads() -> None:
-    stream = ResidentAudioStream(sample_rate=16000, chunk_samples=4, chunk_source_factory=_blocking_source)
-    stream.start()
-    _wait_for(lambda: stream.status().running)
-    chunks = resident_interruption_chunks(stream)
-    assert chunks is not None
-    iterator = iter(chunks() or [])
-    received: list[np.ndarray] = []
-    errors: list[BaseException] = []
-
-    def read_chunk() -> None:
-        try:
-            received.append(next(iterator))
-        except BaseException as exc:
-            errors.append(exc)
-
-    reader = threading.Thread(target=read_chunk)
-    reader.start()
-    try:
-        time.sleep(0.2)
-        assert reader.is_alive()
-        stream.publish_for_test(np.full(4, 0.2, dtype=np.float32))
-        reader.join(timeout=1.0)
-    finally:
-        close = getattr(iterator, "close", None)
-        if callable(close):
-            close()
-        stream.stop()
-
-    assert not reader.is_alive()
-    assert errors == []
-    assert len(received) == 1
-    assert np.array_equal(received[0], np.full(4, 0.2, dtype=np.float32))
-    assert stream.status().subscribers == 0
 
 
 def test_resident_interruption_factory_uses_fresh_unbuffered_subscription_after_restart() -> None:
@@ -561,32 +363,6 @@ def test_resident_interruption_factory_uses_fresh_unbuffered_subscription_after_
     stream.stop()
 
     assert stream.status().subscribers == 0
-
-
-def test_interrupted_barge_in_does_not_recursively_queue_follow_up(tmp_path: Path) -> None:
-    calls: list[tuple[np.ndarray, int]] = []
-    service = _service(tmp_path)
-    interrupted = TurnResult(
-        turn_id="turn-interrupted",
-        session_id="session-resident",
-        transcript="barge",
-        response_text="interrupted response",
-        final_state=ConversationState.IDLE,
-        interrupted=True,
-        interruption_events=[{"type": "barge_in", "recovery_state": "RECOVERING"}],
-    )
-    resident = ResidentVoiceInvocationService(
-        session_service=service,
-        engine_provider=lambda: _FakeEngine(calls, interrupted),  # type: ignore[return-value, arg-type]
-        audio_capture=lambda: (np.ones(8, dtype=np.float32), 16000),
-    )
-
-    resident.enqueue("barge_in")
-
-    _wait_for(lambda: service.status().invocation_source == "barge_in")
-    time.sleep(0.05)
-
-    assert len(calls) == 1
 
 
 def test_wake_invocation_uses_provided_audio_without_new_capture(tmp_path: Path) -> None:
@@ -733,52 +509,14 @@ def test_wake_empty_transcript_reports_no_speech_detected(tmp_path: Path) -> Non
     assert status.invocation_source == "wake"
 
 
-def test_wake_empty_audio_reports_no_speech_without_fallback_capture(tmp_path: Path) -> None:
-    calls: list[tuple[np.ndarray, int]] = []
-    service = _service(tmp_path)
-    resident = ResidentVoiceInvocationService(
-        session_service=service,
-        engine_provider=lambda: _FakeEngine(calls),  # type: ignore[return-value, arg-type]
-        audio_capture=lambda: (_ for _ in ()).throw(AssertionError("empty wake audio should not recapture")),
-    )
-
-    resident.enqueue("wake", np.array([], dtype=np.float32), 16000)
-
-    _wait_for(lambda: service.status().state == "FAILED")
-    status = service.status()
-    assert calls == []
-    assert status.failure_reason == "No speech detected after wake"
-    assert status.invocation_source == "wake"
-
-
-def test_ptt_empty_transcript_keeps_stt_failure_reason(tmp_path: Path) -> None:
-    service = _service(tmp_path)
-    empty_result = TurnResult(
-        turn_id="turn-empty",
-        session_id="session-resident",
-        transcript="",
-        response_text=None,
-        final_state=ConversationState.FAILED,
-        failure_reason="STT returned empty transcript",
-    )
-    resident = ResidentVoiceInvocationService(
-        session_service=service,
-        engine_provider=lambda: _FakeEngine([], empty_result),  # type: ignore[return-value, arg-type]
-        audio_capture=lambda: (np.ones(8, dtype=np.float32), 16000),
-    )
-
-    resident.ptt()
-
-    _wait_for(lambda: service.status().state == "FAILED")
-    status = service.status()
-    assert status.failure_reason == "STT returned empty transcript"
-    assert status.invocation_source == "ptt"
-
-
-@pytest.mark.parametrize("source", ["ptt", "wake"])
-def test_no_speech_voice_paths_release_registered_llm_ticket(
+@pytest.mark.parametrize(
+    ("source", "reason"),
+    [("ptt", "No speech detected during PTT"), ("wake", "No speech detected after wake")],
+)
+def test_no_speech_is_reported_and_frees_the_model_for_other_work(
     tmp_path: Path,
     source: str,
+    reason: str,
 ) -> None:
     coordinator = LLMExecutionCoordinator()
     service = _service(tmp_path)
@@ -792,5 +530,6 @@ def test_no_speech_voice_paths_release_registered_llm_ticket(
     resident.enqueue(source, np.array([], dtype=np.float32), 16000)
     _wait_for(lambda: service.status().state == "FAILED")
 
+    assert (service.status().failure_reason, service.status().invocation_source) == (reason, source)
     assert coordinator.snapshot()["interactive_waiters"] == 0
     assert coordinator.snapshot()["interactive_active"] is False

@@ -16,7 +16,7 @@ class AudioChunk:
     sample_rate: int
     sequence: int
     captured_at: float
-    pcm16: np.ndarray | None = None
+    pcm16: np.ndarray
 
 
 @dataclass(frozen=True, slots=True)

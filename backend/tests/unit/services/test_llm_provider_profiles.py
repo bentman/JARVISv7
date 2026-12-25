@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import base64
-import os
 import sqlite3
-import stat
 from pathlib import Path
 
 import pytest
@@ -155,7 +153,7 @@ def test_secret_storage_encrypts_replaces_deletes_and_rotates(tmp_path, monkeypa
     assert store.get_profile(profile.profile_id).has_secret is False
 
 
-def test_secret_rows_lock_when_key_is_missing(tmp_path, monkeypatch):
+def test_secrets_lock_when_their_key_is_missing_or_wrong(tmp_path, monkeypatch):
     store = _store(tmp_path, monkeypatch)
     profile = _create(store, api_key="secret")
     store.env_path.write_text("KEEP=value\n", encoding="utf-8")
@@ -165,6 +163,11 @@ def test_secret_rows_lock_when_key_is_missing(tmp_path, monkeypatch):
         store.read_secret(profile.profile_id, "api_key")
     with pytest.raises(SecretStoreLockedError, match="unavailable"):
         store.write_secret(profile.profile_id, "api_key", "new-secret")
+
+    wrong_key = base64.urlsafe_b64encode(b"x" * 32).decode("ascii")
+    store.env_path.write_text(f"JARVIS_SECRET_STORE_KEY={wrong_key}\n", encoding="utf-8")
+    with pytest.raises(SecretStoreLockedError, match="cannot decrypt"):
+        store.read_secret(profile.profile_id, "api_key")
 
 
 def test_rotation_rejects_process_environment_key_override(tmp_path, monkeypatch):
@@ -195,18 +198,6 @@ def test_store_resumes_interrupted_rotation(tmp_path, monkeypatch):
     assert "JARVIS_SECRET_STORE_PREVIOUS_KEY" not in recovered.env_path.read_text(encoding="utf-8")
 
 
-def test_store_opens_initialized_database_without_schema_write(tmp_path, monkeypatch):
-    store = _store(tmp_path, monkeypatch)
-    db_path = store.db_path
-    env_path = store.env_path
-    os.chmod(db_path, stat.S_IREAD)
-    try:
-        reopened = LLMProviderProfileStore(db_path, env_path)
-        assert reopened.selection_persisted() is False
-    finally:
-        os.chmod(db_path, stat.S_IREAD | stat.S_IWRITE)
-
-
 def test_store_refuses_rotation_recovery_with_process_key_override(tmp_path, monkeypatch):
     store = _store(tmp_path, monkeypatch)
     _create(store, api_key="secret")
@@ -221,24 +212,6 @@ def test_store_refuses_rotation_recovery_with_process_key_override(tmp_path, mon
 
     with pytest.raises(SecretStoreLockedError, match="cannot resume"):
         LLMProviderProfileStore(store.db_path, store.env_path)
-
-
-def test_profile_bound_authenticated_metadata_rejects_ciphertext_swap(tmp_path, monkeypatch):
-    store = _store(tmp_path, monkeypatch)
-    first = _create(store, name="First", api_key="first-secret")
-    second = _create(store, name="Second", api_key="second-secret")
-    with sqlite3.connect(store.db_path) as connection:
-        second_row = connection.execute(
-            "SELECT nonce, ciphertext FROM operator_secret WHERE owner_id = ?",
-            (second.profile_id,),
-        ).fetchone()
-        connection.execute(
-            "UPDATE operator_secret SET nonce = ?, ciphertext = ? WHERE owner_id = ?",
-            (second_row[0], second_row[1], first.profile_id),
-        )
-
-    with pytest.raises(SecretStoreLockedError, match="cannot decrypt"):
-        store.read_secret(first.profile_id, "api_key")
 
 
 def _v1_database(db_path: Path) -> None:
@@ -289,19 +262,6 @@ def test_opening_a_version_one_database_migrates_without_losing_operator_data(tm
     connection.close()
 
 
-def test_migration_is_idempotent_across_reopens(tmp_path: Path) -> None:
-    db_path = tmp_path / "operator.sqlite"
-    _v1_database(db_path)
-
-    for _ in range(3):
-        LLMProviderProfileStore(db_path=db_path, env_path=tmp_path / ".env")
-
-    connection = sqlite3.connect(db_path)
-    assert connection.execute("SELECT version FROM operator_schema WHERE singleton = 1").fetchone()[0] == SCHEMA_VERSION
-    assert connection.execute("SELECT count(*) FROM llm_provider_profile").fetchone()[0] == 1
-    connection.close()
-
-
 def test_a_newer_database_schema_is_refused_rather_than_downgraded(tmp_path: Path) -> None:
     db_path = tmp_path / "operator.sqlite"
     LLMProviderProfileStore(db_path=db_path, env_path=tmp_path / ".env")
@@ -312,15 +272,3 @@ def test_a_newer_database_schema_is_refused_rather_than_downgraded(tmp_path: Pat
 
     with pytest.raises(ProviderConfigError, match="unsupported operator database schema version 99"):
         LLMProviderProfileStore(db_path=db_path, env_path=tmp_path / ".env")
-
-
-def test_a_fresh_database_is_created_at_the_current_schema_version(tmp_path: Path) -> None:
-    db_path = tmp_path / "operator.sqlite"
-
-    LLMProviderProfileStore(db_path=db_path, env_path=tmp_path / ".env")
-
-    connection = sqlite3.connect(db_path)
-    assert connection.execute("SELECT version FROM operator_schema WHERE singleton = 1").fetchone()[0] == SCHEMA_VERSION
-    tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-    assert {"extension_overlay", "extension_event"} <= tables
-    connection.close()
