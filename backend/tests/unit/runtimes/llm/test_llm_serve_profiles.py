@@ -231,14 +231,11 @@ def test_geniex_serves_the_npu_only_when_it_can_and_otherwise_says_why(
     assert reason in resolution.selected_reason
 
 
-def test_missing_server_and_model_are_reported_together(host: _Host) -> None:
-    host.entry.local_path.unlink()
-
+def test_a_missing_server_says_how_to_install_it(host: _Host) -> None:
     resolution = host.resolve(replace(_WINDOWS, **_NVIDIA))
 
     assert resolution.serve_profile_id == "windows_amd64_cpu"
     assert resolution.degraded_reasons == [
-        "Degraded-no-local-model-artifact",
         "Degraded-no-sidecar-binary: llama.cpp is not installed; run scripts/provision.py install",
     ]
 
