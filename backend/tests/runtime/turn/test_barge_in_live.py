@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from backend.app.cache.manager import CacheManager
 from backend.app.conversation.engine import TurnEngine
-from backend.app.personality.schema import PersonalityProfile
+from backend.app.personality.loader import load_default_personality
 from backend.app.runtimes.stt.barge_in import BargeInDetector
 from backend.app.runtimes.tts import playback as tts_playback
 from backend.app.runtimes.vad import EnergyVADRuntime
@@ -222,22 +222,12 @@ class _EngineProvider:
             stt=self._stt,  # type: ignore[arg-type]
             tts=_ToneTTS(available=self.calls == 1),  # type: ignore[arg-type]
             llm=_FakeLLM(),  # type: ignore[arg-type]
-            personality=_personality(),
+            personality=load_default_personality(),
             cache_manager=CacheManager(),
             barge_in_detector=self._detector if self.calls == 1 else None,
             interruption_audio_chunks=resident_interruption_chunks(self._stream) if self.calls == 1 else None,
             playback_api=self._playback,
         )
-
-
-def _personality() -> PersonalityProfile:
-    return PersonalityProfile(
-        profile_id="test",
-        display_name="JARVIS",
-        tone="professional",
-        brevity="concise",
-        formality="semi-formal",
-    )
 
 
 def _operator_prompt(capsys, title: str, lines: list[str], before_speak=None) -> None:

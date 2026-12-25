@@ -10,6 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from backend.app.core.capabilities import HardwareProfile
+from backend.app.models.gguf import read_gguf_details
 
 _PROBE_TIMEOUT_SECONDS = 15.0
 # Contexts to choose between, from the shortest `fit-params` settles for. Steps leave spare memory
@@ -25,6 +26,10 @@ _FIT_MARGIN_BYTES = 1024**3
 # A tight fit is worth it up to this context. A longer one has to leave more memory for other programs.
 _TIGHT_FIT_CONTEXT = 32768
 _LONG_CONTEXT_MARGIN_BYTES = 512 * 1024**2
+# The longest context for a model too big for the GPU. More pushes further layers of a dense model
+# off the GPU; a mixture-of-experts model gives up only part of its expert cache.
+_SPLIT_CONTEXT = 32768
+_SPLIT_EXPERTS_CONTEXT = 131072
 # GPU memory other programs and the desktop usually hold.
 _SHARED_GPU_BYTES = 1024**3
 _GENIEX_VERSION = re.compile(r"GenieX CLI Version:\s*(v?[\d.]+[\w.-]*)")
@@ -201,6 +206,9 @@ def memory_estimate(
             if longer and longer[0] + spare <= usable:
                 served, used = size, longer
                 break
+    elif not fixed_context:
+        served = split_context(model, context)
+        used = _memory_use(installed, model, tuple(options), served) or used
     gpu_bytes, ram_bytes = used
     # What the GPU cannot hold stays in system memory.
     spilled = max(0, gpu_bytes - usable)
@@ -210,6 +218,13 @@ def memory_estimate(
 def context_sizes(longest: int) -> list[int]:
     """The contexts to offer for a model that holds this many tokens."""
     return [size for size in _CONTEXT_SIZES if size < longest] + [longest]
+
+
+def split_context(model: Path, longest: int) -> int:
+    """The context, up to `longest`, for a model the GPU cannot hold. 0 stands for no known limit."""
+    details = read_gguf_details(model)
+    context = _SPLIT_EXPERTS_CONTEXT if details and details.expert_count else _SPLIT_CONTEXT
+    return min(longest or context, context)
 
 
 def fitted_context(

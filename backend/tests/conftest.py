@@ -174,7 +174,7 @@ def live_llama_cpp_sidecar(profiler_fixture, preflight_fixture):
 
     ready, reason = wait_for_llama_cpp_ready(resolution.base_url)
     if ready:
-        served_context, reason = load_llama_model(resolution.base_url, resolution.model_id)
+        served_context, reason = load_llama_model(resolution.base_url, resolution.server_model)
         ready = served_context is not None
     if not ready:
         service.stop()

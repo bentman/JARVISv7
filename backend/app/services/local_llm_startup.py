@@ -188,7 +188,7 @@ def prepare_managed_local_llm(
     client = GenieXLLM if geniex else LlamaCppLLM
     runtime = client(
         base_url=resolution.base_url,
-        model=resolution.served_model or resolution.model_id,
+        model=resolution.server_model,
         generation_defaults=resolution.generation_defaults,
         timeout=reply_timeout(resolution.generation_defaults),
         sidecar_status=sidecar.status,
@@ -212,11 +212,11 @@ def _load_model(
     if resolution.server == "geniex":
         return load_model(
             resolution.base_url,
-            str(resolution.served_model),
+            resolution.server_model,
             str(resolution.launch.get("device")),
             sidecar.served_context,
         )
-    return load_llama_model(resolution.base_url, resolution.model_id)
+    return load_llama_model(resolution.base_url, resolution.server_model)
 
 
 def _probe_startup_readiness(

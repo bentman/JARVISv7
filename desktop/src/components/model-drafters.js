@@ -57,7 +57,7 @@ function memoryUse(choice) {
   const rest = memory.fits
     ? `${gigabytes(memory.ram_bytes)} GB RAM, ${memory.context.toLocaleString()}-token context`
     : choice.drafter_id === NO_DRAFTER
-      ? `${gigabytes(memory.ram_bytes)} GB RAM, shared with the GPU`
+      ? `${gigabytes(memory.ram_bytes)} GB RAM shared with the GPU, ${memory.context.toLocaleString()}-token context`
       : "Too big for the GPU, so it is not used";
   node.append(element("span", amount), bar, element("p", rest, "panel-help"));
   return node;

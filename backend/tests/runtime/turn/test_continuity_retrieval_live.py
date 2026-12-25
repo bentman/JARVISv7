@@ -65,7 +65,7 @@ def _live_llama_cpp_runtime(live_llama_cpp_sidecar) -> LlamaCppLLM:
     }
     runtime = LlamaCppLLM(
         base_url=resolution.base_url,
-        model=resolution.model_id,
+        model=resolution.server_model,
         sidecar_status=live_llama_cpp_sidecar.service.status,
         generation_defaults=generation_defaults,
         route=resolution.route,

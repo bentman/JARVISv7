@@ -61,7 +61,7 @@ def test_the_context_shrinks_in_steps_before_the_model_leaves_the_gpu(
     assert estimate(12800, longest=262144) == (10100, 450, 49152, True)
     assert estimate(12288, extra=1700) == (10200, 450, 32768, True)
     assert estimate(10240, extra=1700, fixed=True) == (8192, 3258, 40960, False)
-    assert estimate(6144) == (4096, 2054, 4096, False)
+    assert estimate(6144) == (4096, 4854, 32768, False)
 
     def fitted(memory: int, longest: int, *, extra: int = 0) -> int | None:
         nonlocal free

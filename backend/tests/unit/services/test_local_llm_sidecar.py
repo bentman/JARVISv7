@@ -15,6 +15,7 @@ from backend.app.services.local_llm_sidecar import (
     LocalLLMSidecarService,
     build_server_command,
 )
+from backend.tests.unit.models.test_library import write_gguf
 
 _ENDPOINT_LISTENER_AVAILABLE = local_llm_sidecar._endpoint_listener_available
 
@@ -404,16 +405,20 @@ def test_endpoint_adoption_stop_leaves_the_external_server_alone(
 
 
 @pytest.mark.parametrize(
-    ("fitted", "expected", "absent"),
+    ("fitted", "experts", "fixed", "expected", "absent"),
     [
-        (16384, ["ctx-size = 16384", "gpu-layers = all"], []),
-        (None, [], ["ctx-size", "gpu-layers"]),
+        (16384, 0, frozenset(), ["ctx-size = 16384", "gpu-layers = all", "ubatch-size = 512"], ["moe-cache-fit"]),
+        (None, 0, frozenset(), ["ctx-size = 32768", "moe-cache-fit = true"], ["gpu-layers", "ubatch-size"]),
+        (None, 8, frozenset(), ["ctx-size = 131072", "moe-cache-fit = true"], ["gpu-layers", "ubatch-size"]),
+        (None, 0, frozenset({"ctx_size"}), ["ctx-size = 262144", "moe-cache-fit = true"], ["gpu-layers", "ubatch-size"]),
     ],
 )
 def test_installed_llama_serves_a_preset_fitted_to_the_gpu(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     fitted: int | None,
+    experts: int,
+    fixed: frozenset[str],
     expected: list[str],
     absent: list[str],
 ) -> None:
@@ -429,24 +434,25 @@ def test_installed_llama_serves_a_preset_fitted_to_the_gpu(
         process_factory=lambda argv: calls.append(argv) or _FakeProcess(),  # type: ignore[func-returns-value]
     )
 
-    started = service.start(
-        _resolution(
-            tmp_path,
-            accelerator="gpu.cuda",
-            launch={"ctx_size": 32768, "gpu_layers": "all", "cache_type_k": "q8_0"},
-        )
+    resolution = _resolution(
+        tmp_path,
+        accelerator="gpu.cuda",
+        launch={"ctx_size": 262144, "gpu_layers": "all", "cache_type_k": "q8_0", "ubatch_size": 512},
     )
+    write_gguf(resolution.local_model_path, test__expert_count=experts)
+
+    started = service.start(replace(resolution, model_id="org/M-GGUF:UD-Q4_K_S", fixed_launch=fixed))
 
     assert started.running is True
-    assert fit_options == [["--cache-type-k", "q8_0"]]
+    assert fit_options == [["--cache-type-k", "q8_0", "--ubatch-size", "512"]]
     assert calls[0][1] == "serve"
     assert calls[0][calls[0].index("--models-preset") + 1] == str(preset)
     assert "--model" not in calls[0]
     lines = preset.read_text(encoding="utf-8").splitlines()
-    assert "[assistant-qwen3-4b-q4-portable]" in lines
+    assert "[org/M-GGUF@UD-Q4_K_S]" in lines
     for line in [*expected, "cache-type-k = q8_0", "cache-ram = 0", "parallel = 1", "cont-batching = false"]:
         assert line in lines
-    assert not [line for line in lines if line.startswith(tuple(absent))] or not absent
+    assert not [line for line in lines if line.startswith(tuple(absent))]
 
 
 @pytest.mark.parametrize(

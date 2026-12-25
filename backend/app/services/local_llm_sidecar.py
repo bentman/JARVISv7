@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 import httpx
 from backend.app.actions.process import _close_job, _open_job, _stop_process_tree
 from backend.app.core.paths import REPO_ROOT
-from backend.app.hardware.llama_runtime import fitted_context
+from backend.app.hardware.llama_runtime import fitted_context, split_context
 from backend.app.models.drafters import drafter_options
 from backend.app.models.llm_profiles import (
     LLMServeProfileResolution,
@@ -98,6 +98,7 @@ _LAUNCH_OPTIONS = {
     "flash_attn": "flash-attn",
     "device": "device",
     "warmup": "warmup",
+    "moe_cache_fit": "moe-cache-fit",
 }
 # One turn never sees another turn's cache or slot, whatever a profile asks for.
 _TURN_ISOLATION: dict[str, Any] = {"cache-ram": 0, "parallel": 1, "cont-batching": False}
@@ -181,7 +182,7 @@ class LocalLLMSidecarService:
             # GenieX lists every cached model, so no listing shows that a server is JARVIS's to use.
             endpoint_reason = f"another server is already listening at {base_url}"
         elif listening:
-            endpoint_ready, endpoint_reason = _probe_endpoint_healthy(base_url, resolution.model_id)
+            endpoint_ready, endpoint_reason = _probe_endpoint_healthy(base_url, resolution.server_model)
         self._record_startup_phase("endpoint_adoption_probe", phase_started_at)
         if endpoint_ready:
             self._last_resolution = resolution
@@ -271,7 +272,7 @@ class LocalLLMSidecarService:
                 return self._health_probe(self._adopted_endpoint_base_url)
             except Exception as exc:
                 return False, str(exc)
-        target_model_id = self._last_resolution.model_id if self._last_resolution else None
+        target_model_id = self._last_resolution.server_model if self._last_resolution else None
         return _probe_endpoint_healthy(self._adopted_endpoint_base_url, target_model_id)
 
     def _same_running_target(self, resolution: LLMServeProfileResolution) -> bool:
@@ -428,7 +429,7 @@ def build_server_command(resolution: LLMServeProfileResolution) -> LocalLLMSidec
     }
     endpoint = ["--host", host, "--port", str(port)]
     if resolution.server == "helper":
-        model = ["--model", str(resolution.local_model_path), "--alias", resolution.model_id]
+        model = ["--model", str(resolution.local_model_path), "--alias", resolution.server_model]
         return LocalLLMSidecarCommand([binary, *model, *endpoint, *_option_flags(options)])
     # `llama serve` with a model argument hands the model to a shared per-user service that
     # outlives JARVIS. A preset file keeps the server a child process JARVIS owns.
@@ -451,7 +452,7 @@ def _preset_path(base_url: str) -> Path:
 
 
 def _preset_text(resolution: LLMServeProfileResolution, options: dict[str, Any]) -> str:
-    lines = ["version = 1", "", f"[{resolution.model_id}]", f"model = {resolution.local_model_path.as_posix()}"]
+    lines = ["version = 1", "", f"[{resolution.server_model}]", f"model = {resolution.local_model_path.as_posix()}"]
     for name, value in options.items():
         lines.append(f"{name} = {str(value).lower() if isinstance(value, bool) else value}")
     return "\n".join(lines) + "\n"
@@ -460,8 +461,7 @@ def _preset_text(resolution: LLMServeProfileResolution, options: dict[str, Any])
 def _fit_installed_launch(resolution: LLMServeProfileResolution) -> LLMServeProfileResolution:
     """Shrink the target context to what the GPU can hold now.
 
-    When the whole model does not fit, layer count and context are left unset so llama.cpp
-    splits the model between GPU and system memory itself. Options the operator set are kept.
+    A model that does not fit is split between GPU and system memory. Options the operator set are kept.
     """
     launch = dict(resolution.launch)
     fixed = resolution.fixed_launch
@@ -472,19 +472,28 @@ def _fit_installed_launch(resolution: LLMServeProfileResolution) -> LLMServeProf
         resolution = replace(resolution, drafter=None)
     if resolution.accelerator == "cpu" or "ctx_size" not in launch or "gpu_layers" in fixed:
         return resolution
-    probe_launch = {key: value for key, value in launch.items() if key not in {"ctx_size", "gpu_layers"}}
     fitted = fitted_context(
         resolution.binary_path, resolution.local_model_path, fit_flags(launch), int(launch["ctx_size"])
     )
     if "ctx_size" in fixed:
         if fitted is None or fitted < int(launch["ctx_size"]):
-            # Without a layer count llama.cpp moves layers to system memory until the context fits.
-            launch.pop("gpu_layers", None)
+            launch = _split_launch(launch)
         return replace(resolution, launch=launch)
     if fitted is None:
-        return replace(resolution, launch=probe_launch)
+        context = split_context(resolution.local_model_path, int(launch["ctx_size"]))
+        return replace(resolution, launch=_split_launch({**launch, "ctx_size": context}))
     launch["ctx_size"] = fitted
     return replace(resolution, launch=launch)
+
+
+def _split_launch(launch: dict[str, Any]) -> dict[str, Any]:
+    """Let llama.cpp choose what stays in system memory.
+
+    It moves whole layers of a dense model. For a mixture-of-experts model it moves the experts,
+    keeps the busiest ones in a GPU cache, and picks batch sizes to match.
+    """
+    unset = {"gpu_layers", "batch_size", "ubatch_size"}
+    return {**{key: value for key, value in launch.items() if key not in unset}, "moe_cache_fit": True}
 
 
 def _fitted_with_drafter(

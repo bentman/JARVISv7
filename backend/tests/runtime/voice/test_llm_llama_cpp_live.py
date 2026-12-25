@@ -19,7 +19,7 @@ def _live_llama_cpp_runtime(live_llama_cpp_sidecar, *, deterministic: bool = Tru
         generation_defaults["temperature"] = 0
     runtime = LlamaCppLLM(
         base_url=resolution.base_url,
-        model=resolution.model_id,
+        model=resolution.server_model,
         sidecar_status=live_llama_cpp_sidecar.service.status,
         generation_defaults=generation_defaults,
         route=resolution.route,
@@ -45,7 +45,7 @@ def test_llm_llama_cpp_sidecar_is_available(live_llama_cpp_sidecar):
         "llama.cpp /v1/models reachable",
         "llama.cpp health endpoint reachable",
     }
-    assert runtime.model == resolution.model_id
+    assert runtime.model == resolution.server_model
     assert runtime.serve_profile_id == resolution.serve_profile_id
     assert runtime.accelerator == resolution.accelerator
 

@@ -50,6 +50,12 @@ class LLMServeProfileResolution:
     degraded_reasons: list[str] = field(default_factory=list)
 
     @property
+    def server_model(self) -> str:
+        """The name the server knows the model by."""
+        # llama.cpp rewrites a `repo:tag` name: it drops the `UD-` of `UD-Q4_K_M`.
+        return self.served_model or self.model_id.replace(":", "@")
+
+    @property
     def degraded_reason(self) -> str | None:
         if not self.degraded_reasons:
             return None

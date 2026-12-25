@@ -12,7 +12,6 @@ from backend.app.cache.manager import CacheManager
 from backend.app.conversation.engine import TurnEngine
 from backend.app.conversation.states import ConversationState
 from backend.app.personality.loader import load_default_personality
-from backend.app.personality.schema import PersonalityProfile
 from backend.app.runtimes.llm.local_runtime import LlamaCppLLM
 from backend.app.runtimes.llm.ollama_runtime import OllamaLLM
 from backend.app.runtimes.stt.base import STTBase
@@ -71,7 +70,7 @@ def _live_llama_cpp_runtime(live_llama_cpp_sidecar) -> LlamaCppLLM:
     }
     runtime = LlamaCppLLM(
         base_url=resolution.base_url,
-        model=resolution.model_id,
+        model=resolution.server_model,
         sidecar_status=live_llama_cpp_sidecar.service.status,
         generation_defaults=generation_defaults,
         route=resolution.route,
@@ -155,7 +154,7 @@ def test_text_turn_returns_deterministic_response_via_llama_cpp(live_llama_cpp_s
     assert result.final_state == ConversationState.IDLE
     assert result.response_text is not None
     assert result.failure_reason is None
-    assert runtime.model == live_llama_cpp_sidecar.resolution.model_id
+    assert runtime.model == live_llama_cpp_sidecar.resolution.server_model
     assert runtime.serve_profile_id == live_llama_cpp_sidecar.resolution.serve_profile_id
     assert runtime.accelerator == live_llama_cpp_sidecar.resolution.accelerator
     assert_llama_cpp_ready_contract(result.response_text, runtime=runtime)
@@ -303,20 +302,10 @@ class _HandsFreeEngineProvider:
             stt=self._stt,  # type: ignore[arg-type]
             tts=_ToneTTS(),  # type: ignore[arg-type]
             llm=_FakeLLM(),  # type: ignore[arg-type]
-            personality=_personality(),
+            personality=load_default_personality(),
             cache_manager=CacheManager(),
             playback_api=self._playback,
         )
-
-
-def _personality() -> PersonalityProfile:
-    return PersonalityProfile(
-        profile_id="test",
-        display_name="JARVIS",
-        tone="professional",
-        brevity="concise",
-        formality="semi-formal",
-    )
 
 
 def _operator_prompt(capsys, title: str, lines: list[str]) -> None:
