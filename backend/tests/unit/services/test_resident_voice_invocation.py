@@ -3,6 +3,7 @@ from __future__ import annotations
 import threading
 import time
 import wave
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -10,6 +11,7 @@ import pytest
 from backend.app.conversation.engine import TurnResult
 from backend.app.conversation.realtime.events import RealtimeEventType
 from backend.app.conversation.states import ConversationState
+from backend.app.runtimes.stt.barge_in import BargeInDetector
 from backend.app.runtimes.vad import EnergyVADRuntime
 from backend.app.services.audio_stream import ResidentAudioStream
 from backend.app.services.llm_execution_coordinator import LLMExecutionCoordinator
@@ -364,8 +366,15 @@ def test_wake_and_ptt_enqueue_same_invocation_service(tmp_path: Path) -> None:
     assert service.status().last_transcript == "resident transcript"
 
 
-def test_interrupted_ptt_queues_barge_in_follow_up_through_resident_service(tmp_path: Path) -> None:
+def test_interrupted_ptt_queues_barge_in_follow_up_from_its_first_word(tmp_path: Path) -> None:
     calls: list[tuple[np.ndarray, int]] = []
+    detector = BargeInDetector(guard_time_s=0.0)
+
+    def engine() -> _FakeEngine:
+        fake = _FakeEngine(calls, None if calls else interrupted)
+        fake.barge_in_detector = detector  # type: ignore[attr-defined]
+        return fake
+
     service = _service(tmp_path)
     stream = ResidentAudioStream(sample_rate=16000, chunk_samples=4, chunk_source_factory=_blocking_source)
     stream.start()
@@ -380,18 +389,22 @@ def test_interrupted_ptt_queues_barge_in_follow_up_through_resident_service(tmp_
     )
     resident = ResidentVoiceInvocationService(
         session_service=service,
-        engine_provider=lambda: _FakeEngine(calls, interrupted if len(calls) == 0 else None),  # type: ignore[return-value, arg-type]
+        engine_provider=engine,  # type: ignore[return-value, arg-type]
         audio_capture=lambda: (np.ones(8, dtype=np.float32), 16000),
         resident_stream=stream,
-        utterance_segmenter=_segmenter(),
+        utterance_segmenter=replace(_segmenter(), pre_roll_s=0.1),
     )
     resident.set_mode("hands-free")
 
+    # The earlier request, then the words that stop the reply, all before the follow-up capture opens.
+    stream.publish_for_test(np.full(4, 0.9, dtype=np.float32))
+    time.sleep(0.3)
+    detector.reset()
+    for level in (0.0, 0.3):
+        detector.detect(stream.publish_for_test(np.full(4, level, dtype=np.float32)).samples)
     resident.enqueue("ptt", np.ones(8, dtype=np.float32), 16000)
     _wait_for(lambda: len(calls) == 1)
     _wait_for(lambda: stream.status().subscribers > 0)
-    stream.publish_for_test(np.zeros(4, dtype=np.float32))
-    stream.publish_for_test(np.full(4, 0.2, dtype=np.float32))
     stream.publish_for_test(np.full(4, 0.2, dtype=np.float32))
     stream.publish_for_test(np.zeros(4, dtype=np.float32))
     stream.publish_for_test(np.zeros(4, dtype=np.float32))
@@ -400,7 +413,9 @@ def test_interrupted_ptt_queues_barge_in_follow_up_through_resident_service(tmp_
     stream.stop()
 
     assert len(calls) == 2
-    assert calls[1][0].shape == (12,)
+    assert 0.3 in calls[1][0].round(3)
+    assert 0.2 in calls[1][0].round(3)
+    assert calls[1][0].max() < 0.9
     assert calls[1][1] == 16000
     assert service.status().last_transcript == "resident transcript"
 

@@ -252,6 +252,7 @@ def _run_pytest(
     targets: list[str],
     marker_expr: str | None = None,
     keyword_expr: str | None = None,
+    junit_xml: Path | None = None,
     log_file=None,
     dry_run: bool = False,
 ) -> int:
@@ -260,6 +261,8 @@ def _run_pytest(
         return 3
 
     command = _build_pytest_command(targets, marker_expr=marker_expr, keyword_expr=keyword_expr)
+    if junit_xml is not None:
+        command.extend(["--junitxml", str(junit_xml)])
     if dry_run:
         print(f"dry-run: would run {subprocess.list2cmdline(command)}")
         return 0
@@ -349,7 +352,20 @@ def _command_integration(**options) -> int:
     return _run_pytest(["backend/tests/integration"], **options)
 
 
-def _command_runtime(args: argparse.Namespace, **options) -> int:
+def _command_runtime(args: argparse.Namespace, dry_run: bool = False) -> int:
+    if dry_run:
+        return _run_runtime_tests(args, dry_run=True)
+    junit_xml = _regression_temp_xml_path()
+    code = _run_runtime_tests(args, junit_xml=junit_xml)
+    _, summary = _collect_regression_rows(junit_xml)
+    junit_xml.unlink(missing_ok=True)
+    if code == 0 and summary.tests and summary.skipped == summary.tests:
+        print("SKIPPED: every selected test was skipped. Live tests need JARVISV7_LIVE_TESTS=1.")
+        return 2
+    return code
+
+
+def _run_runtime_tests(args: argparse.Namespace, **options) -> int:
     if getattr(args, "mock", False):
         return _run_pytest(
             ["backend/tests/runtime"],

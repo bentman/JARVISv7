@@ -29,11 +29,14 @@ class BargeInDetector:
         self._started_at: float | None = None
         self._speech_samples = 0
         self._speech_chunks = 0
+        # When the speech heard now began, by the monotonic clock.
+        self.speech_started_at: float | None = None
 
     def reset(self) -> None:
         self._started_at = self._now()
         self._speech_samples = 0
         self._speech_chunks = 0
+        self.speech_started_at = None
 
     def detect(self, audio_chunk: np.ndarray) -> bool:
         samples = normalize_audio_samples(audio_chunk)
@@ -49,7 +52,10 @@ class BargeInDetector:
         if not speech:
             self._speech_samples = 0
             self._speech_chunks = 0
+            self.speech_started_at = None
             return False
+        if self.speech_started_at is None:
+            self.speech_started_at = self._now() - samples.size / self.sample_rate
         self._speech_samples += int(samples.size)
         self._speech_chunks += 1
         return self._speech_samples >= int(self.min_speech_s * self.sample_rate) and self._speech_chunks >= self.min_speech_chunks

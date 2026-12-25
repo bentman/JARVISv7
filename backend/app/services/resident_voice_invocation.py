@@ -247,13 +247,15 @@ class ResidentVoiceInvocationService:
             return False
         return not self._resident_stream.is_running()
 
-    def _capture_streamed_request(self, request: ResidentInvocationRequest) -> ResidentInvocationRequest:
+    def _capture_streamed_request(
+        self, request: ResidentInvocationRequest, *, since: float | None = None
+    ) -> ResidentInvocationRequest:
         if self._resident_stream is None or self._utterance_segmenter is None:
             return request
         if not self._resident_stream.is_running():
             return request
 
-        subscriber = self._resident_stream.subscribe(include_buffer=request.source == "ptt")
+        subscriber = self._resident_stream.subscribe(include_buffer=request.source == "ptt", since=since)
         try:
             capture_started = time.monotonic()
             segment = self._utterance_segmenter.capture(_subscriber_chunks(subscriber, self._resident_stream))
@@ -287,7 +289,12 @@ class ResidentVoiceInvocationService:
         )
 
     def _enqueue_barge_in_follow_up(self) -> None:
-        request = self._capture_streamed_request(ResidentInvocationRequest(source="barge_in"))
+        # The words that interrupted the reply were spoken before this capture starts.
+        detector = getattr(self._engine_provider(), "barge_in_detector", None)
+        since = getattr(detector, "speech_started_at", None)
+        if since is not None and self._utterance_segmenter is not None:
+            since -= self._utterance_segmenter.pre_roll_s
+        request = self._capture_streamed_request(ResidentInvocationRequest(source="barge_in"), since=since)
         if request.audio is None or request.audio.size == 0 or request.sample_rate is None:
             return
         self.enqueue("barge_in", request.audio, request.sample_rate)

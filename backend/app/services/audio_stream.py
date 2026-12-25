@@ -95,12 +95,17 @@ class ResidentAudioStream:
         with self._lock:
             return list(self._buffer)
 
-    def subscribe(self, *, include_buffer: bool = False) -> queue.Queue[AudioChunk]:
-        subscriber: queue.Queue[AudioChunk] = queue.Queue(maxsize=self._subscriber_queue_size)
+    def subscribe(self, *, include_buffer: bool = False, since: float | None = None) -> queue.Queue[AudioChunk]:
+        """Receive new chunks, after the recent ones or those captured `since` a monotonic time."""
         with self._lock:
-            if include_buffer:
-                for chunk in list(self._buffer)[-self._subscriber_queue_size :]:
-                    subscriber.put_nowait(chunk)
+            buffered: list[AudioChunk] = []
+            if since is not None:
+                buffered = [chunk for chunk in self._buffer if chunk.captured_at >= since]
+            elif include_buffer:
+                buffered = list(self._buffer)[-self._subscriber_queue_size :]
+            subscriber: queue.Queue[AudioChunk] = queue.Queue(maxsize=self._subscriber_queue_size + len(buffered))
+            for chunk in buffered:
+                subscriber.put_nowait(chunk)
             self._subscribers.append(subscriber)
         return subscriber
 
