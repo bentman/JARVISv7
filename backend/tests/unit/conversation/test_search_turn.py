@@ -150,6 +150,8 @@ def test_close_cancels_and_waits_for_audit_before_session_close(tmp_path):
     engine.prepare_close()
     manager.close_session()
     assert manager.turn_artifacts[0].search["outcome"] == "cancelled"
+    [execution] = manager.turn_artifacts[0].action_execution_results
+    assert (execution["status"], execution["result"]["outcome"]) == ("cancelled", "cancelled")
     with pytest.raises(RuntimeError, match="closing"):
         engine.run_text_turn("new request")
 

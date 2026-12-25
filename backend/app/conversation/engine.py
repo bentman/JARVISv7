@@ -1024,7 +1024,7 @@ class TurnEngine:
             evidence = self.search_service.retrieve(operation, mode=plan.action, topic=plan.topic, queries=plan.queries)
         finally:
             operation.evidence.retrieval_ms = _elapsed_ms(retrieval_started)
-            self._record_search_execution(context, operation.evidence, started_at)
+            self._record_search_execution(context, operation, started_at)
         context.advance(ConversationState.REASONING)
         if not evidence.sources:
             return grounded_response("", evidence), envelope
@@ -1580,14 +1580,16 @@ class TurnEngine:
             )
         )
 
-    def _record_search_execution(self, context: TurnContext, evidence: Any, started_at: str) -> None:
+    def _record_search_execution(self, context: TurnContext, operation: Any, started_at: str) -> None:
         if self.capability_service is None:
             return
         proposals = context.action_evidence.proposals
         if not proposals:
             return
         latest = proposals[-1]
-        cancelled = evidence.outcome == "cancelled" or evidence.cancel_requested
+        evidence = operation.evidence
+        # evidence.cancel_requested is only refreshed by a status read, so ask the signal itself.
+        cancelled = operation.cancel.is_set()
         status: ExecutionStatus = (
             "cancelled" if cancelled else "success" if evidence.sources else "failure"
         )
@@ -1597,7 +1599,7 @@ class TurnEngine:
                 capability_id=str(latest["capability_id"]),
                 status=status,
                 result={
-                    "outcome": evidence.outcome,
+                    "outcome": "cancelled" if cancelled else evidence.outcome,
                     "mode": evidence.mode,
                     "source_count": len(evidence.sources),
                     "attempt_count": len(evidence.attempts),

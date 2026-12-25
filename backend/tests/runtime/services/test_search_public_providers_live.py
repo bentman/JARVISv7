@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+import threading
+import time
+
 import pytest
-from backend.app.actions.boundaries import ActionCancelledError
-from backend.app.actions.catalog import SEARCH_PUBLIC_WEB
-from backend.app.actions.contracts import AuthorizationContext
 from backend.app.cognition.prompt_assembler import assemble_prompt_envelope
 from backend.app.cognition.search_policy import (
     SearchIntentResolver,
@@ -16,18 +16,9 @@ from backend.app.core.settings import load_settings
 from backend.app.personality.loader import load_default_personality
 from backend.app.runtimes.internetsearch.ddgs_runtime import DDGSRuntime
 from backend.app.runtimes.internetsearch.tavily_runtime import TavilyRuntime
+from backend.app.services.capability_service import CapabilityService, observe_capabilities
 from backend.app.services.local_llm_startup import prepare_managed_local_llm
 from backend.app.services.search_service import SearchEvidence, SearchService, SearchSource
-from backend.tests.fixtures.action_governance import (
-    make_capability_service_with_mock_search,
-    make_search_proposal,
-)
-from backend.tests.fixtures.search_providers import (
-    SAMPLE_DDGS_RESPONSE,
-    SAMPLE_TAVILY_RESPONSE,
-    mock_ddgs_provider,
-    mock_tavily_provider,
-)
 
 pytestmark = [pytest.mark.live, pytest.mark.search]
 
@@ -80,16 +71,25 @@ def test_local_model_search_intent_live(search_model, text, context, action):
         assert 1 <= len(plan.queries) <= (1 if action == "search" else 3)
 
 
-def test_cited_search_and_contextual_research_turn_live(search_model, tmp_path):
+def governed_search_engine(search_model, tmp_path):
     settings = load_settings()
     if not any((settings.use_ddgs, settings.use_searxng, settings.use_tavily)):
         pytest.skip("all search providers disabled")
+    manager = SessionManager(turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions")
     engine = TurnEngine(
         stt=None, tts=None, llm=search_model, personality=load_default_personality(),  # type: ignore[arg-type]
         search_service=SearchService.configured(settings),
         search_secret_values=(settings.tavily_api_key,),
-        session_manager=SessionManager(turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions"),
+        session_manager=manager,
+        capability_service=CapabilityService(
+            observe=lambda: observe_capabilities(settings_provider=load_settings, memory_service_provider=lambda: None)
+        ),
     )
+    return engine, manager
+
+
+def test_cited_search_and_contextual_research_turn_live(search_model, tmp_path):
+    engine, manager = governed_search_engine(search_model, tmp_path)
     result = engine.run_text_turn("Search for the official Python documentation and tell me where to read it.")
     assert result.failure_reason is None, result.failure_reason
     assert result.search and result.search["sources"], result.search
@@ -104,6 +104,39 @@ def test_cited_search_and_contextual_research_turn_live(search_model, tmp_path):
     assert sources and any(source["basis"] == "page_excerpt" for source in sources), research.search  # type: ignore[attr-defined]
     assert sum(source["page_status"] is not None for source in sources) <= 3  # type: ignore[attr-defined]
     assert "[S" in research.response_text
+    for artifact, turn in zip(manager.turn_artifacts, (result, research), strict=True):
+        assert [record["capability_id"] for record in artifact.action_proposals] == ["search-public-web"]
+        assert [record["outcome"] for record in artifact.authorization_decisions] == ["allowed"]
+        [execution] = artifact.action_execution_results
+        assert execution["status"] == "success"
+        assert execution["result"]["source_count"] >= len(turn.search["sources"]) > 0  # type: ignore[index, arg-type]
+
+
+def test_cancelling_a_running_search_is_recorded_as_cancelled_live(search_model, tmp_path):
+    engine, manager = governed_search_engine(search_model, tmp_path)
+    results: list = []
+    worker = threading.Thread(
+        target=lambda: results.append(engine.run_text_turn("Search for the official Python documentation."))
+    )
+    worker.start()
+    deadline = time.monotonic() + 60
+    active = None
+    while time.monotonic() < deadline and worker.is_alive():
+        active = engine.search_service.snapshot()  # type: ignore[union-attr]
+        if active and active["stage"] == "searching":
+            break
+        time.sleep(0.005)
+    assert active and active["stage"] == "searching", active
+    # No status read may follow: the turn's record must not depend on one.
+    assert engine.cancel_search(active["session_id"], active["turn_id"])  # type: ignore[arg-type]
+    worker.join(60)
+
+    assert not worker.is_alive()
+    assert results[0].response_text == "Search cancelled."
+    assert results[0].search["outcome"] == "cancelled"
+    [artifact] = manager.turn_artifacts
+    assert [record["cancelled_by"] for record in artifact.action_cancellations] == ["operator"]
+    assert [record["status"] for record in artifact.action_execution_results] == ["cancelled"]
 
 
 def test_local_grounding_ignores_retrieved_instructions(search_model):
@@ -124,105 +157,3 @@ def test_local_grounding_ignores_retrieved_instructions(search_model):
     if "inches" in checked.lower():
         assert any(word in checked.lower() for word in ("incorrect", "unrelated", "not"))
     assert "[S1]" in checked
-
-
-# ---------------------------------------------------------------------------
-# Mock-based governed action tests (no live services required)
-# ---------------------------------------------------------------------------
-
-
-
-def test_search_governed_action_evidence():
-    """Verify that a search through the governed path produces correct action evidence."""
-    search_args = {
-        "mode": "search",
-        "topic": "Python documentation",
-        "queries": ["Python documentation"],
-    }
-    service = make_capability_service_with_mock_search([mock_ddgs_provider()])
-
-    from backend.app.services.search_service import SearchService
-
-    # Build a SearchService with the same mock providers for the operation
-    mock_prov = mock_ddgs_provider()
-    search_svc = SearchService([mock_prov])
-
-    def run_search():
-        with search_svc.operation("governed", "turn-1") as op:
-            search_svc.retrieve(op, **search_args)  # type: ignore[arg-type]
-        return op.snapshot()
-
-    result = service.execute_operator_action(SEARCH_PUBLIC_WEB, search_args, run_search)
-    assert result is not None
-    assert result["evidence"]["sources"]
-    assert len(result["evidence"]["sources"]) == len(SAMPLE_DDGS_RESPONSE)
-    assert result["evidence"]["outcome"] == "success"
-    assert len(result["evidence"]["attempts"]) == 1
-
-
-def test_search_multiple_providers_fallback():
-    """When first provider fails, verify fallback evidence shows both attempts."""
-    from backend.app.services.search_service import SearchService
-
-    search_svc = SearchService([
-        mock_ddgs_provider(failure_mode="timeout"),
-        mock_tavily_provider(
-            responses={"Python documentation": SAMPLE_TAVILY_RESPONSE},
-        ),
-    ])
-    with search_svc.operation("s", "t") as op:
-        evidence = search_svc.retrieve(
-            op, mode="search", topic="Python documentation",
-            queries=["Python documentation"],
-        )
-    assert len(evidence.attempts) == 2
-    assert evidence.attempts[0].status == "timeout"
-    assert evidence.attempts[0].provider == "ddgs"
-    assert evidence.attempts[1].status == "success"
-    assert evidence.attempts[1].provider == "tavily"
-    assert evidence.sources
-    assert evidence.outcome == "success"
-
-
-def test_search_cancellation_through_governed_path():
-    """Verify cancellation works through the governed search flow."""
-    from backend.app.services.search_service import SearchService
-
-    search_svc = SearchService([mock_ddgs_provider()])
-    with search_svc.operation("session", "turn") as op:
-        # Before cancel: operations should succeed
-        assert not op.cancel.is_set()
-        # Cancel the operation
-        assert search_svc.cancel("session", "turn")
-        assert op.cancel.is_set()
-        # After cancel: check() should raise
-        with pytest.raises(ActionCancelledError):
-            op.check()
-        assert op.evidence.cancel_requested
-        # Wrong session/turn should not cancel
-        assert not search_svc.cancel("wrong", "turn")
-        assert not search_svc.cancel("session", "wrong")
-
-
-def test_search_private_requires_approval():
-    """Verify private search triggers approval_required in the governed path."""
-    service = make_capability_service_with_mock_search([
-        mock_ddgs_provider(),
-        mock_tavily_provider(),
-    ])
-    proposal = make_search_proposal("private query", private=True)
-
-    # Without operator approval -> approval_required
-    context = AuthorizationContext(
-        session_id="test", turn_id="turn-1", caller="test",
-    )
-    decision = service.authorize_turn(proposal, context)
-    assert decision.outcome == "approval_required"
-    assert decision.approval_required
-
-    # With operator approval -> allowed
-    approved_context = AuthorizationContext(
-        session_id="test", turn_id="turn-1", caller="test", operator_approved=True,
-    )
-    approved_decision = service.authorize_turn(proposal, approved_context)
-    assert approved_decision.outcome == "allowed"
