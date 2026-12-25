@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -12,178 +12,71 @@ from backend.app.actions.boundaries import (
     ProcessBoundary,
     run_bounded,
 )
-from backend.app.core.paths import REPO_ROOT
 
-CAPABILITY_ID = "local-note-write"
-
-
-def boundary(**overrides) -> ExecutionBoundary:
-    values = {
-        "storage_roots": ("data",),
-        "timeout_ms": 5000,
-        "cancellable": True,
-        "max_result_bytes": 2000,
-    }
-    values.update(overrides)
-    return ExecutionBoundary(**values)  # type: ignore[arg-type]
+LIMITS = {"storage_roots": ["data"], "timeout_ms": 5000, "cancellable": True, "max_result_bytes": 64}
+PROCESS = {"subprocess": True, "argv_allowlist": ["git"], "env_passthrough": ["PATH"], "working_root": "data"}
 
 
-def operation(**overrides) -> ActionOperation:
-    return ActionOperation("session-1", "api:proposal-1", "proposal-1", CAPABILITY_ID, boundary(**overrides))
+def _operation(**changes: object) -> ActionOperation:
+    boundary = ExecutionBoundary.from_mapping({**LIMITS, **changes})
+    return ActionOperation("session-1", "turn-1", "proposal-1", "note-write", boundary)
 
 
-def test_cancellation_stops_execution_before_the_result_is_returned() -> None:
-    action = operation()
-    observed: list[str] = []
+@pytest.mark.parametrize("reason", ["cancelled before", "cancelled during", "out of time"])
+def test_a_stopped_action_never_returns_a_result(reason: str) -> None:
+    operation = _operation(timeout_ms=50 if reason == "out of time" else 5000)
+    ran: list[bool] = []
+    if reason == "cancelled before":
+        operation.cancel.set()
 
-    def handler(op: ActionOperation) -> dict:
-        op.cancel.set()
-        observed.append("ran")
+    def work(running: ActionOperation) -> dict[str, object]:
+        ran.append(True)
+        if reason == "cancelled during":
+            running.cancel.set()
+        # A handler learns that its time is up through the same signal as a cancellation.
+        assert running.cancel.wait(5)
         return {"ok": True}
 
+    started = time.monotonic()
     with pytest.raises(ActionCancelledError):
-        run_bounded(action, handler)
+        run_bounded(operation, work)
 
-    assert observed == ["ran"]
-    assert action.done.is_set()
-
-
-def test_an_expired_deadline_cancels_a_cooperative_handler() -> None:
-    action = operation(timeout_ms=1)
-    released = threading.Event()
-
-    def handler(op: ActionOperation) -> dict:
-        released.wait(1.0)
-        op.check()
-        return {"ok": True}
-
-    with pytest.raises(ActionCancelledError):
-        run_bounded(action, handler)
-
-    assert action.expired()
+    assert time.monotonic() - started < 2
+    assert ran == ([] if reason == "cancelled before" else [True])
+    assert operation.done.is_set() is bool(ran)
 
 
-def test_an_over_bound_result_is_replaced_rather_than_returned_whole() -> None:
-    action = operation(max_result_bytes=64)
-    secret = "x" * 500
-
-    result, artifacts = run_bounded(action, lambda op: {"payload": secret})
-
-    assert result == {"truncated": True, "byte_bound": 64, "result_bytes": artifacts["result_bytes"]}
-    assert artifacts["result_truncated"] is True
-    assert secret not in str(result)
-
-
-def test_a_result_within_the_bound_is_returned_untouched() -> None:
-    result, artifacts = run_bounded(operation(), lambda op: {"source_count": 2})
-
-    assert result == {"source_count": 2}
+def test_a_result_is_returned_whole_or_replaced_by_its_size() -> None:
+    result, artifacts = run_bounded(_operation(), lambda _operation: {"path": Path("a")})
+    assert result == {"path": Path("a")}
     assert "result_truncated" not in artifacts
-    assert artifacts["duration_ms"] >= 0
 
+    result, artifacts = run_bounded(_operation(), lambda _operation: {"payload": "x" * 500})
+    assert result == {"truncated": True, "byte_bound": 64, "result_bytes": 515}
+    assert artifacts["result_truncated"] is True
 
-def test_handlers_must_return_a_mapping() -> None:
-    with pytest.raises(BoundaryViolationError, match="capability handlers must return a mapping"):
-        run_bounded(operation(), lambda op: ["not", "a", "mapping"])  # type: ignore[arg-type, return-value]
-
-
-def test_storage_roots_outside_the_approved_roots_are_refused() -> None:
-    with pytest.raises(BoundaryViolationError, match="storage_roots must be within"):
-        ExecutionBoundary.from_mapping(
-            {"storage_roots": ["/etc"], "timeout_ms": 100, "cancellable": True, "max_result_bytes": 10}
-        )
+    with pytest.raises(BoundaryViolationError, match="must return a mapping"):
+        run_bounded(_operation(), lambda _operation: ["not", "a", "mapping"])  # type: ignore[arg-type, return-value]
 
 
 @pytest.mark.parametrize(
-    "candidate",
-    ["data/../../etc/passwd", "../etc/passwd", "/etc/passwd", "reports/summary.txt"],
+    ("boundary", "values", "message"),
+    [
+        (ExecutionBoundary, {**LIMITS, "storage_roots": ["/etc"]}, "storage_roots must be within"),
+        (ExecutionBoundary, {**LIMITS, "timeout_ms": 60_001}, "timeout_ms must be an integer"),
+        (ExecutionBoundary, {**LIMITS, "max_result_bytes": 0}, "max_result_bytes must be an integer"),
+        (ProcessBoundary, {**PROCESS, "subprocess": 1}, "subprocess must be a boolean"),
+        (ProcessBoundary, {**PROCESS, "argv_allowlist": []}, "argv_allowlist must not be empty"),
+        (ProcessBoundary, {**PROCESS, "argv_allowlist": "git"}, "argv_allowlist must be a sequence"),
+        (ProcessBoundary, {**PROCESS, "env_passthrough": ["*"]}, "not a wildcard"),
+        (ProcessBoundary, {**PROCESS, "env_passthrough": "PATH"}, "env_passthrough must be a sequence"),
+        (ProcessBoundary, {**PROCESS, "working_root": "/etc"}, "working_root must be one of"),
+        (ProcessBoundary, {"subprocess": True}, "must declare argv_allowlist"),
+        (ProcessBoundary, [], "process must be a mapping"),
+    ],
 )
-def test_resolve_path_refuses_anything_outside_the_declared_roots(candidate: str) -> None:
-    with pytest.raises(BoundaryViolationError, match="escapes the declared storage roots"):
-        boundary().resolve_path(candidate)
-
-
-def test_resolve_path_accepts_a_path_inside_a_declared_root() -> None:
-    resolved = boundary().resolve_path("data/sessions/turn.json")
-
-    assert resolved == (REPO_ROOT / "data" / "sessions" / "turn.json").resolve()
-    assert Path(REPO_ROOT / "data").resolve() in resolved.parents
-
-
-def test_a_capability_with_no_declared_roots_cannot_resolve_any_path() -> None:
-    with pytest.raises(BoundaryViolationError, match="declares no storage roots"):
-        boundary(storage_roots=()).resolve_path("data/sessions/turn.json")
-
-
-def process(**overrides) -> dict:
-    values = {
-        "subprocess": True,
-        "argv_allowlist": ["git"],
-        "env_passthrough": ["PATH"],
-        "working_root": "data",
-    }
-    values.update(overrides)
-    return values
-
-
-def test_a_process_boundary_scrubs_every_environment_key_it_did_not_allowlist() -> None:
-    boundary = ProcessBoundary.from_mapping(process(env_passthrough=["PATH"]))
-
-    scrubbed = boundary.scrub_environment(
-        {
-            "PATH": "/usr/bin",
-            "JARVIS_SECRET_STORE_KEY": "must-not-leak",
-            "TAVILY_API_KEY": "must-not-leak",
-        }
-    )
-
-    assert scrubbed == {"PATH": "/usr/bin"}
-    assert "must-not-leak" not in str(scrubbed)
-
-
-def test_an_empty_environment_allowlist_scrubs_everything() -> None:
-    boundary = ProcessBoundary.from_mapping(process(env_passthrough=[]))
-
-    assert boundary.scrub_environment({"PATH": "/usr/bin"}) == {}
-
-
-def test_a_wildcard_environment_allowlist_is_refused() -> None:
-    with pytest.raises(BoundaryViolationError, match="explicit allowlist, not a wildcard"):
-        ProcessBoundary.from_mapping(process(env_passthrough=["*"]))
-
-
-def test_an_empty_argv_allowlist_is_refused() -> None:
-    with pytest.raises(BoundaryViolationError, match="argv_allowlist must not be empty"):
-        ProcessBoundary.from_mapping(process(argv_allowlist=[]))
-
-
-def test_argv_must_name_an_allowlisted_executable() -> None:
-    boundary = ProcessBoundary.from_mapping(process(argv_allowlist=["git"]))
-
-    boundary.validate_argv(["git", "status"])
-
-    with pytest.raises(BoundaryViolationError, match="argv\\[0\\] is not allowlisted: bash"):
-        boundary.validate_argv(["bash", "-c", "echo pwned"])
-    with pytest.raises(BoundaryViolationError, match="argv must not be empty"):
-        boundary.validate_argv([])
-
-
-def test_a_working_root_outside_the_approved_roots_is_refused() -> None:
-    with pytest.raises(BoundaryViolationError, match="working_root must be one of"):
-        ProcessBoundary.from_mapping(process(working_root="/etc"))
-
-
-@pytest.mark.parametrize("candidate", ["../etc/passwd", "/etc/passwd", "data/../../etc"])
-def test_a_process_path_cannot_escape_its_working_root(candidate: str) -> None:
-    boundary = ProcessBoundary.from_mapping(process())
-
-    with pytest.raises(BoundaryViolationError, match="escapes the process working root"):
-        boundary.resolve_path(candidate)
-
-
-def test_a_process_path_inside_the_working_root_resolves() -> None:
-    boundary = ProcessBoundary.from_mapping(process())
-
-    assert boundary.resolve_path("sessions/turn.json") == (
-        REPO_ROOT / "data" / "sessions" / "turn.json"
-    ).resolve()
+def test_unsafe_or_incomplete_limits_are_refused(
+    boundary: type[ExecutionBoundary | ProcessBoundary], values: object, message: str
+) -> None:
+    with pytest.raises(BoundaryViolationError, match=message):
+        boundary.from_mapping(values)  # type: ignore[arg-type]

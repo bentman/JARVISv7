@@ -138,12 +138,23 @@ def test_an_archive_cannot_write_outside_the_model_folder(
         assert list(tmp_path.iterdir()) == [], name
 
 
-def test_a_hand_built_model_is_optional_but_a_broken_download_address_is_an_error(tmp_path: Path) -> None:
+def test_a_hand_built_model_is_optional_but_a_broken_download_address_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     source = {"type": "url_zip", "required_files_anywhere": ["model.onnx"]}
 
-    result = ensure_models._ensure_entry(_entry(tmp_path, {**source, "handoff_package": "mine.zip"}), dry_run=False)
+    entry = _entry(tmp_path, {**source, "handoff_package": "mine.zip"})
+    monkeypatch.setattr(ensure_models, "list_models", lambda _family: {entry.name: entry.config})
+    monkeypatch.setattr(ensure_models, "get_model_entry", lambda *_args: entry)
+
+    result = ensure_models._ensure_entry(entry, dry_run=False)
     assert (result["ready"], result["state"], result["missing"]) == (True, "skipped", ["model.onnx"])
     assert result["degraded_reason"] == "SKIP-local-handoff-artifact-missing"
+    code, payload = ensure_models._verify_family("stt")
+    assert (code, payload["models"][0]["state"]) == (0, "skipped")
+    # Someone who asks for it by name wants to know whether it is there.
+    code, payload = ensure_models._verify_family("stt", entry.name)
+    assert (code, payload["models"][0]["missing"]) == (1, ["model.onnx"])
 
     with pytest.raises(ValueError, match="invalid url"):
         ensure_models._ensure_entry(_entry(tmp_path, source), dry_run=False)

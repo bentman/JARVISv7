@@ -48,27 +48,6 @@ class ExecutionBoundary:
             max_result_bytes=int(boundaries["max_result_bytes"]),
         )
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "storage_roots": list(self.storage_roots),
-            "timeout_ms": self.timeout_ms,
-            "cancellable": self.cancellable,
-            "max_result_bytes": self.max_result_bytes,
-        }
-
-    def resolve_path(self, candidate: str | Path) -> Path:
-        if not self.storage_roots:
-            raise BoundaryViolationError("capability declares no storage roots")
-        resolved = Path(candidate).expanduser()
-        if not resolved.is_absolute():
-            resolved = REPO_ROOT / resolved
-        resolved = resolved.resolve()
-        for root in self.storage_roots:
-            allowed = (REPO_ROOT / root).resolve()
-            if resolved == allowed or allowed in resolved.parents:
-                return resolved
-        raise BoundaryViolationError("path escapes the declared storage roots")
-
 
 @dataclass(frozen=True, slots=True)
 class ProcessBoundary:
@@ -89,28 +68,10 @@ class ProcessBoundary:
             working_root=str(process["working_root"]),
         )
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "subprocess": self.subprocess,
-            "argv_allowlist": list(self.argv_allowlist),
-            "env_passthrough": list(self.env_passthrough),
-            "working_root": self.working_root,
-        }
-
     def resolve_working_directory(self) -> Path:
         if self.working_root not in ALLOWED_STORAGE_ROOTS:
             raise BoundaryViolationError("working_root is not an approved storage root")
         return (REPO_ROOT / self.working_root).resolve()
-
-    def resolve_path(self, candidate: str | Path) -> Path:
-        working = self.resolve_working_directory()
-        resolved = Path(candidate).expanduser()
-        if not resolved.is_absolute():
-            resolved = working / resolved
-        resolved = resolved.resolve()
-        if resolved != working and working not in resolved.parents:
-            raise BoundaryViolationError("path escapes the process working root")
-        return resolved
 
     def scrub_environment(self, env: Mapping[str, str]) -> dict[str, str]:
         # Allowlist only: a secret in the parent environment must not reach a child by default.
@@ -268,16 +229,6 @@ class ActionOperation:
 
     def elapsed_ms(self) -> float:
         return (time.monotonic() - self.started) * 1000
-
-    def snapshot(self) -> dict[str, object]:
-        return {
-            "proposal_id": self.proposal_id,
-            "capability_id": self.capability_id,
-            "session_id": self.session_id,
-            "turn_id": self.turn_id,
-            "cancel_requested": self.cancel.is_set(),
-            "duration_ms": round(self.elapsed_ms(), 3),
-        }
 
 
 @contextmanager

@@ -165,9 +165,6 @@ class AuthorizationContext:
         _require_non_empty("turn_id", self.turn_id)
         _require_non_empty("caller", self.caller)
 
-    def to_dict(self) -> dict[str, Any]:
-        return _deep_asdict(self)
-
 
 @dataclass(frozen=True, slots=True)
 class AuthorizationDecision:

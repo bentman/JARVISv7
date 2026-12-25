@@ -68,15 +68,11 @@ class SessionHandlers(Generic[R]):
     already gave up, so bounding it again would just leave the resource in the same
     undetermined state the mechanism exists to avoid - each family's own implementation
     is responsible for guaranteeing its own bound, the way both current ones already do.
-    `on_notification`, if given, receives anything the resource delivers unsolicited,
-    with no call currently waiting on a response, so a protocol adapter can observe
-    progress or session-update messages instead of them being silently dropped.
     """
 
     open: Callable[[], Awaitable[R]]
     close: Callable[[R], Awaitable[None]]
     terminate: Callable[[R], Awaitable[None]]
-    on_notification: Callable[[Any], None] | None = None
 
     # `open` must clean up any partially-constructed resource itself if it raises or is
     # cancelled (a close racing an in-flight open cancels it and does not otherwise learn
@@ -251,20 +247,6 @@ class SessionManager:
             raise SessionCallOutcomeUnknownError(
                 f"call against connection {connection_id!r} did not finish before its timeout"
             ) from None
-
-    def cancel_call(self, connection_id: str) -> bool:
-        """Cancel the in-flight call against one connection without closing it.
-
-        Distinct from `close`: the connection's resource stays open for the next call.
-        Returns whether a call was actually in flight to cancel.
-        """
-        with self._registry_lock:
-            connection = self._connections.get(connection_id)
-        if connection is None or connection.current_task is None:
-            return False
-        loop = self._ensure_loop()
-        loop.call_soon_threadsafe(_cancel_task, connection.current_task)
-        return True
 
     def close(self, connection_id: str) -> bool:
         """End a connection deliberately.
@@ -539,11 +521,6 @@ class SessionManager:
         """
         done, _pending = await asyncio.wait([task], timeout=self._drain_seconds if timeout is None else timeout)
         return task in done
-
-
-def _cancel_task(task: asyncio.Task[Any]) -> None:
-    if not task.done():
-        task.cancel()
 
 
 def _task_failed(task: asyncio.Task[Any]) -> bool:

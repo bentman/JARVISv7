@@ -34,6 +34,7 @@ from huggingface_hub import hf_hub_download
 STAGING_CACHE = REPO_ROOT / "cache" / "huggingface" / "hub"
 MODEL_FAMILIES = ("stt", "tts", "wake")
 ALL_FAMILIES = (*MODEL_FAMILIES, "llm")
+HANDOFF_MISSING = "SKIP-local-handoff-artifact-missing"
 
 
 def _load_profiler():
@@ -263,6 +264,11 @@ def _ensure_geniex_entry(entry: ModelEntry, binary: Path, dry_run: bool) -> dict
     return {**verify, "dry_run": dry_run, "acquired": acquired, "ready": dry_run or verify["ready"]}
 
 
+def _is_optional(entry: ModelEntry) -> bool:
+    """A hand-built model has no download, so setup goes on without it."""
+    return isinstance(entry.source.get("handoff_package"), str) and not entry.source.get("url")
+
+
 def _verify_family(
     family: str,
     model_name: str | None = None,
@@ -281,6 +287,8 @@ def _verify_family(
         if (reason := _unsupported_host_reason(entry, hardware_profile)) is not None
         else _verify_geniex_entry(entry)
         if _geniex_binary(entry, hardware_profile) is not None
+        else _skipped_entry(entry, HANDOFF_MISSING)
+        if model_name is None and _is_optional(entry) and not _verify_entry(entry)["ready"]
         else _verify_entry(entry)
         for entry in entries
     ]
@@ -410,7 +418,7 @@ def _ensure_entry(entry: ModelEntry, dry_run: bool) -> dict[str, Any]:
     elif source_type == "url":
         acquired = _download_urls(entry, dry_run)
     elif source_type == "url_zip":
-        if isinstance(entry.source.get("handoff_package"), str) and not entry.source.get("url"):
+        if _is_optional(entry):
             verify = _verify_entry(entry)
             return {
                 "family": entry.family,
@@ -420,7 +428,7 @@ def _ensure_entry(entry: ModelEntry, dry_run: bool) -> dict[str, Any]:
                 "ready": True,
                 "missing": verify["missing"],
                 "state": "ready" if verify["ready"] else "skipped",
-                "degraded_reason": None if verify["ready"] else "SKIP-local-handoff-artifact-missing",
+                "degraded_reason": None if verify["ready"] else HANDOFF_MISSING,
             }
         acquired = _download_url_zip(entry, dry_run)
     else:

@@ -474,6 +474,8 @@ def main(argv: list[str] | None = None) -> int:
             log_file.write(f"Host Fingerprint: {fingerprint_line}\n")
             log_file.write(f"Command: {args.command}\n\n")
             log_file.write("STDOUT/STDERR\n------\n")
+            # The checks write to this file themselves, so the header must be in it first.
+            log_file.flush()
 
             if args.command == "unit":
                 validator_code = _command_unit(log_file=log_file)

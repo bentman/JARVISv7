@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import os
 import re
 import subprocess
 import sys
@@ -90,6 +91,8 @@ def test_one_failed_check_fails_ci_after_every_check_has_run(
 
     def run(command: list[str], **kwargs: object) -> SimpleNamespace:
         ran.append(command[2])
+        # A real check writes straight to the report file it is handed.
+        os.write(kwargs["stdout"].fileno(), f"{command[2]} output\n".encode())  # type: ignore[attr-defined]
         return SimpleNamespace(returncode=results.get(command[2], 0))
 
     monkeypatch.setattr(subprocess, "run", run)
@@ -97,8 +100,10 @@ def test_one_failed_check_fails_ci_after_every_check_has_run(
     assert validate_backend.main(["ci"]) == exit_code
     assert ran == ["ruff", "mypy", "pytest", "pytest", "pytest"]
     (printed,) = re.findall(r"^Report File: (.+)$", capsys.readouterr().out, re.MULTILINE)
-    report = tmp_path / printed
-    assert ("[PASS]" if exit_code == 0 else "[FAIL]") in report.read_text(encoding="utf-8")
+    lines = (tmp_path / printed).read_text(encoding="utf-8").splitlines()
+    assert lines[0].startswith("JARVISv7 Backend CI Validation")
+    assert lines.index("Command: ci") < lines.index("ruff output") < lines.index("VALIDATION SUMMARY")
+    assert ("[PASS]" if exit_code == 0 else "[FAIL]") in lines[-1]
 
 
 def test_a_missing_test_runner_is_an_environment_problem(monkeypatch: pytest.MonkeyPatch) -> None:
