@@ -22,17 +22,6 @@ HOOK_EVENTS: tuple[str, ...] = (
 # invoke a governed capability, so hooks cannot become a parallel execution path.
 INLINE_HOOK_EFFECT_CLASSES: frozenset[str] = frozenset({"local_read"})
 
-PLUGIN_LIFECYCLE_STATES: tuple[str, ...] = (
-    "discovered", "installed", "enabled", "disabled", "retired",
-)
-PLUGIN_TRANSITIONS: dict[str, frozenset[str]] = {
-    "discovered": frozenset({"installed", "retired"}),
-    "installed": frozenset({"enabled", "disabled", "retired"}),
-    "enabled": frozenset({"disabled", "retired"}),
-    "disabled": frozenset({"enabled", "retired"}),
-    "retired": frozenset(),
-}
-
 
 @dataclass(frozen=True, slots=True)
 class HookDefinition:
@@ -54,31 +43,3 @@ class HookDefinition:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
-
-
-@dataclass(frozen=True, slots=True)
-class PluginDefinition:
-    plugin_id: str
-    version: str
-    state: str
-    contained_extension_ids: tuple[str, ...] = ()
-    description: str = ""
-
-    def __post_init__(self) -> None:
-        if self.state not in PLUGIN_LIFECYCLE_STATES:
-            raise ExtensionError(
-                f"plugin state must be one of: {', '.join(PLUGIN_LIFECYCLE_STATES)}"
-            )
-
-    def to_dict(self) -> dict[str, Any]:
-        payload = asdict(self)
-        payload["contained_extension_ids"] = list(self.contained_extension_ids)
-        return payload
-
-
-def validate_plugin_transition(current: str, target: str) -> None:
-    if current not in PLUGIN_LIFECYCLE_STATES:
-        raise ExtensionError(f"unknown plugin state: {current}")
-    if target not in PLUGIN_TRANSITIONS[current]:
-        allowed = ", ".join(sorted(PLUGIN_TRANSITIONS[current])) or "nothing"
-        raise ExtensionError(f"plugin cannot move from {current} to {target}; allowed: {allowed}")

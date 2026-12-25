@@ -22,7 +22,6 @@ class AcpServerConfig:
     port: int = 0
     max_sessions: int = 5
     session_timeout_ms: int = 300_000
-    allowed_tools: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.host:
@@ -133,7 +132,6 @@ class AcpServer:
                 "host": self._config.host if running else None,
                 "active_sessions": active,
                 "max_sessions": self._config.max_sessions,
-                "allowed_tools": list(self._config.allowed_tools),
             }
 
     def list_sessions(self) -> list[dict[str, Any]]:

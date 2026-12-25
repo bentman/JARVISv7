@@ -52,7 +52,6 @@ def acp_server_status(
             host=None,
             active_sessions=0,
             max_sessions=0,
-            allowed_tools=[],
         )
     info = server.status()
     return AcpServerStatusResponse.model_validate(info)
@@ -73,7 +72,6 @@ def acp_server_start(
         port=body.port,
         max_sessions=body.max_sessions,
         session_timeout_ms=body.session_timeout_ms,
-        allowed_tools=tuple(body.allowed_tools),
     )
     def engine_getter() -> Any:
         return getattr(request.app.state.jarvis_state, "engine", None)

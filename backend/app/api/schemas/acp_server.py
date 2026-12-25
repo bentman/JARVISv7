@@ -14,7 +14,6 @@ class AcpServerStartRequest(StrictAcpServerModel):
     port: int = Field(default=0, ge=0, le=65535)
     max_sessions: int = Field(default=5, ge=1, le=100)
     session_timeout_ms: int = Field(default=300000, ge=1000, le=3600000)
-    allowed_tools: list[str] = Field(default_factory=list)
 
 
 class AcpServerStatusResponse(StrictAcpServerModel):
@@ -23,7 +22,6 @@ class AcpServerStatusResponse(StrictAcpServerModel):
     host: str | None = None
     active_sessions: int = 0
     max_sessions: int = 0
-    allowed_tools: list[str] = Field(default_factory=list)
 
 
 class AcpServerStartResponse(StrictAcpServerModel):

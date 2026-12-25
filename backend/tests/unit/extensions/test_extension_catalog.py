@@ -38,23 +38,17 @@ def test_a_locked_secret_store_degrades_the_provider_family() -> None:
     assert "secret store is locked" in provider.unavailable_explanation  # type: ignore[attr-defined]
 
 
-def test_a_credential_required_provider_is_degraded_but_available() -> None:
-    provider = descriptors(providers=(("p1", "Cloud", "credential_required", False),))["provider:p1"]
-
-    assert (provider.readiness, provider.availability) == ("degraded", "available")  # type: ignore[attr-defined]
-    assert provider.trust == "operator"  # type: ignore[attr-defined]
-
-
 def test_operator_authored_and_application_providers_are_distinguished() -> None:
     built = descriptors(
         providers=(
             ("builtin:managed-llama-cpp", "Managed", "configured", True),
-            ("abc123", "My Cloud", "configured", False),
+            ("abc123", "My Cloud", "credential_required", False),
         )
     )
 
     assert built["provider:builtin-managed-llama-cpp"].trust == "application"  # type: ignore[attr-defined]
-    assert built["provider:abc123"].trust == "operator"  # type: ignore[attr-defined]
+    cloud = built["provider:abc123"]
+    assert (cloud.trust, cloud.readiness, cloud.availability) == ("operator", "degraded", "available")  # type: ignore[attr-defined]
 
 
 def test_a_personality_declaring_itself_disabled_is_reported_disabled() -> None:
@@ -126,7 +120,7 @@ def test_every_built_descriptor_registers_without_collision() -> None:
     assert [item.display_name for item in built if item.family == "capability"] == ["Search public web"]
 
 
-def test_generic_definition_records_keep_source_and_operator_provenance() -> None:
+def test_a_definition_keeps_its_origin_and_reports_health_once_observed() -> None:
     definition = parse_definition_manifest(
         "mcp",
         "id: docs\nname: Docs\nversion: '1'\ndefinition:\n  transport: stdio\n",
@@ -142,22 +136,11 @@ def test_generic_definition_records_keep_source_and_operator_provenance() -> Non
     )
     assert (item.readiness, item.availability) == ("unavailable", "unknown")  # type: ignore[attr-defined]
 
-
-def test_runtime_observation_controls_generic_definition_health() -> None:
-    definition = parse_definition_manifest(
-        "mcp",
-        "id: docs\nname: Docs\nversion: '1'\ndefinition:\n  transport: stdio\n",
-        "config/extensions/mcp/docs.yaml",
-        "config/extensions",
-        "application",
-    )
-
-    item = descriptors(
+    observed = descriptors(
         definitions=(definition,),
         definition_runtime=(DefinitionRuntime("mcp", "docs", "ready", "available"),),
     )["mcp:docs"]
-
-    assert (item.readiness, item.availability) == ("ready", "available")  # type: ignore[attr-defined]
+    assert (observed.readiness, observed.availability) == ("ready", "available")  # type: ignore[attr-defined]
 
 
 def test_application_definitions_win_and_operator_collisions_are_reported(tmp_path) -> None:

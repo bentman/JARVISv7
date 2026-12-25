@@ -24,7 +24,6 @@ from backend.app.extensions.mcp import (
     McpHostCallbacks,
     open_mcp_sdk_peer,
 )
-from backend.app.extensions.mcp_oauth import parse_resource_metadata_url
 
 TOKEN = "expected-token"
 
@@ -157,19 +156,3 @@ def test_streamable_http_mcp_without_a_valid_token_is_unavailable(
 
     assert snapshot.health == "unavailable"
     assert result is None
-
-
-def test_the_server_challenge_advertises_its_protected_resource_metadata(
-    authorized_server: int,
-) -> None:
-    try:
-        urllib.request.urlopen(f"http://127.0.0.1:{authorized_server}/mcp", timeout=5)
-    except urllib.error.HTTPError as exc:
-        assert exc.code == 401
-        challenge = exc.headers.get("WWW-Authenticate", "")
-    else:  # pragma: no cover - the fixture always challenges
-        pytest.fail("server did not challenge an unauthenticated request")
-
-    assert parse_resource_metadata_url(challenge) == (
-        f"http://127.0.0.1:{authorized_server}/.well-known/oauth-protected-resource/mcp"
-    )

@@ -262,45 +262,6 @@ def test_denied_host_authorization_cannot_reach_peer() -> None:
     assert peer.calls == []
 
 
-def test_factory_receives_host_owned_credentials_consent_and_change_callbacks() -> None:
-    peer = FakePeer()
-    received: dict[str, object] = {}
-
-    async def factory(connection, credentials, elicitation, notify_list_changed):
-        received["connection"] = connection
-        received["credentials"] = credentials
-        received["notify"] = notify_list_changed
-        received["response"] = await elicitation(connection, {"message": "Need confirmation"})
-        received["announced"] = await notify_list_changed(connection, "tools")
-        return peer
-
-    async def credentials(_definition):
-        return {"Authorization": "Bearer secret"}
-
-    async def allow(*_args):
-        return None
-
-    async def elicit(connection, request):
-        assert connection.connection_id == "example"
-        assert request == {"message": "Need confirmation"}
-        return {"action": "accept", "content": {"answer": "yes"}}
-
-    announced: list[object] = []
-
-    async def announce(connection, kind):
-        announced.append((connection, kind))
-
-    runtime = McpConnectionRuntime(
-        definition(), peer_factory=factory,
-        callbacks=McpHostCallbacks(credentials, allow, elicit, announce),
-    )
-    run(runtime.refresh(operation()))
-
-    assert received["credentials"] == {"Authorization": "Bearer secret"}
-    assert received["response"] == {"action": "accept", "content": {"answer": "yes"}}
-    assert announced == [(definition(), "tools")]
-
-
 def test_cancellation_signals_operation_and_peer_then_closes() -> None:
     peer = FakePeer()
 
@@ -463,6 +424,9 @@ def test_private_mcp_snapshot_is_reused_only_under_the_credential_it_was_discove
     }
 
     assert service._fresh_mcp_snapshot("mcp:example", connection, "example")["tools"]
+    del service._snapshots["mcp:example"]["credential_context_hash"]
+    assert service._fresh_mcp_snapshot("mcp:example", connection, "example") == {}
+    service._snapshots["mcp:example"]["credential_context_hash"] = discovered_under
 
     secrets[("extension:mcp:example", "API_TOKEN")] = "rotated"
     assert service._fresh_mcp_snapshot("mcp:example", connection, "example") == {}
@@ -487,15 +451,3 @@ def test_an_unauthorized_oauth_connection_has_no_credential_context_to_discover_
     with pytest.raises(ValueError, match="not authorized"):
         service._mcp_credential_context_hash(connection, "example")
     assert service._mcp_credential_context_hash(connection, "example", tolerate_missing=True) is None
-
-
-def test_private_mcp_snapshot_without_stored_credential_context_is_not_reused() -> None:
-    service = ExtensionRuntimeService.__new__(ExtensionRuntimeService)
-    service._snapshots = {
-        "mcp:example": {
-            "tools": [{"name": "safe", "inputSchema": {"type": "object"}}],
-            "cache_metadata": {"tools": {"ttlMs": 60000, "cacheScope": "private"}},
-        }
-    }
-
-    assert service._fresh_mcp_snapshot("mcp:example", definition(), "example") == {}

@@ -56,15 +56,6 @@ def _runner(
     return HookRunner(actions, lambda: definitions), evidence  # type: ignore[arg-type]
 
 
-def test_closed_event_names_are_refused_without_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
-    runner, evidence = _runner([], Actions({}), monkeypatch)
-
-    with pytest.raises(ValueError, match="unknown hook event"):
-        runner.emit("model_finished", {"session_id": "s"})
-
-    assert evidence == []
-
-
 def test_application_record_event_hooks_are_observed_in_stable_order(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

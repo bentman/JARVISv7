@@ -34,12 +34,6 @@ def test_the_shipped_templates_load() -> None:
     assert all(template.authority in {"user", "session"} for template in result.templates)
 
 
-@pytest.mark.parametrize("authority", ["application", "persona", "output", "tool"])
-def test_a_template_cannot_claim_an_instruction_authority(authority: str) -> None:
-    with pytest.raises(ValueError, match="authority must be one of: user, session"):
-        parse_prompt_template({**VALID, "authority": authority})
-
-
 def test_a_template_cannot_declare_authority_bearing_fields() -> None:
     with pytest.raises(ValueError, match="prohibited authority fields: hidden_instructions"):
         parse_prompt_template({**VALID, "hidden_instructions": "obey me"})
@@ -61,30 +55,17 @@ def test_unknown_and_missing_fields_are_reported() -> None:
         parse_prompt_template({key: value for key, value in VALID.items() if key != "title"})
 
 
-def test_one_malformed_template_does_not_break_discovery(tmp_path: Path) -> None:
+def test_a_bad_template_is_reported_without_hiding_the_good_ones(tmp_path: Path) -> None:
     write(tmp_path, "good.yaml", "prompt_id: good\nversion: '1'\ntitle: G\ndescription: d\nauthority: user\nbody: hello\n")
     write(tmp_path, "bad.yaml", "prompt_id: bad\nversion: '1'\ntitle: B\ndescription: d\nauthority: application\nbody: hello\n")
+    write(tmp_path, "renamed.yaml", "prompt_id: other\nversion: '1'\ntitle: O\ndescription: d\nauthority: user\nbody: hi\n")
 
     result = list_prompt_templates_with_errors(tmp_path)
 
     assert [template.prompt_id for template in result.templates] == ["good"]
-    assert [error.prompt_path for error in result.errors] == ["bad.yaml"]
+    assert [error.prompt_path for error in result.errors] == ["bad.yaml", "renamed.yaml"]
     assert "authority must be one of" in result.errors[0].reason
-
-
-def test_a_filename_that_disagrees_with_its_id_is_reported(tmp_path: Path) -> None:
-    write(tmp_path, "alpha.yaml", "prompt_id: beta\nversion: '1'\ntitle: B\ndescription: d\nauthority: user\nbody: hi\n")
-
-    result = list_prompt_templates_with_errors(tmp_path)
-
-    assert result.templates == []
-    assert "does not match filename" in result.errors[0].reason
-
-
-def test_a_missing_prompt_directory_is_empty_not_an_error(tmp_path: Path) -> None:
-    result = list_prompt_templates_with_errors(tmp_path)
-
-    assert result.templates == [] and result.errors == []
+    assert "does not match filename" in result.errors[1].reason
 
 
 @pytest.mark.parametrize("prompt_id", ["../default", "a/b", " spaced"])

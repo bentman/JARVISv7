@@ -17,7 +17,6 @@ from backend.app.extensions.discovery import (
     discover_definition_manifests,
     parse_definition_manifest,
 )
-from backend.app.extensions.lifecycle import PluginDefinition, validate_plugin_transition
 
 _INSTALL_RECORD = "plugin-install.json"
 
@@ -102,14 +101,6 @@ class PluginInstaller:
             existing = discover_definition_manifests(item["family"], config_root=self._config_dir, data_root=self._data_dir)
             if any(record.local_id == child.local_id for record in existing.manifests):
                 raise ValueError(f"plugin child collision: {item['family']}:{child.local_id}")
-        PluginDefinition(
-            plugin_id=manifest.local_id,
-            version=manifest.version,
-            state="installed",
-            contained_extension_ids=tuple(f"{item['family']}:{item['id']}" for item in children),
-            description=manifest.display_name,
-        )
-        validate_plugin_transition("discovered", "installed")
         return source, children
 
     def _source_root(self, manifest: DefinitionManifest) -> Path:

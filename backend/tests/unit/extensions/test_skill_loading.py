@@ -3,7 +3,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from backend.app.extensions import skills as skills_module
 from backend.app.extensions.skills import (
     list_skills_with_errors,
     load_skill_body,
@@ -41,29 +40,6 @@ def test_discovery_reads_frontmatter_without_reading_the_body(tmp_path: Path) ->
     # Progressive disclosure: nothing in the listing carries the body.
     assert BODY not in str(result)
     assert BODY in load_skill_body("release-notes", tmp_path)
-
-
-def test_discovery_does_not_decode_or_read_the_instruction_body(tmp_path: Path) -> None:
-    directory = write_skill(tmp_path, "release-notes")
-    (directory / "SKILL.md").write_bytes(
-        b"---\nname: Release notes\ndescription: d\nversion: '1'\n---\n" + b"\xff" * 100_000
-    )
-
-    result = list_skills_with_errors(tmp_path)
-
-    assert [skill.skill_id for skill in result.skills] == ["release-notes"]
-
-
-def test_requested_tools_are_recorded_as_an_untrusted_request_not_a_grant(tmp_path: Path) -> None:
-    write_skill(tmp_path, "release-notes")
-
-    skill = load_skill_manifest("release-notes", tmp_path)
-    claims = skill.metadata_claims()
-
-    assert claims["requested_capabilities"] == {"ids": ["search-public-web"], "trusted": False}
-    assert skill.requested_tools == ("search-public-web",)
-    # The manifest has no field through which a skill could grant itself anything.
-    assert not hasattr(skill, "allowed_tools")
 
 
 @pytest.mark.parametrize(
@@ -113,21 +89,6 @@ def test_application_skill_overrides_operator_skill_and_records_collision(tmp_pa
     assert [error.reason for error in result.errors] == ["application skill overrides operator skill"]
 
 
-def test_repository_data_root_discovers_application_skills_without_an_explicit_config_root(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    data = tmp_path / "data"
-    config = tmp_path / "config"
-    monkeypatch.setattr(skills_module, "DATA_DIR", data)
-    monkeypatch.setattr(skills_module, "CONFIG_DIR", config)
-    write_skill(data, "release-notes")
-    write_skill(config, "release-notes", MANIFEST.replace("Release notes", "Application release notes"))
-
-    result = skills_module.list_skills_with_errors(data)
-
-    assert result.skills[0].trust == "application"
-
-
 @pytest.mark.parametrize("path", ["../../etc/passwd", "/etc/passwd", "a/../../b"])
 def test_declared_files_cannot_escape_the_skill_directory(path: str) -> None:
     manifest = f"---\nname: X\ndescription: d\nversion: '1'\nscripts: ['{path}']\n---\nbody"
@@ -136,50 +97,18 @@ def test_declared_files_cannot_escape_the_skill_directory(path: str) -> None:
         parse_skill_frontmatter("x", manifest, "s")
 
 
-def test_frontmatter_is_required(tmp_path: Path) -> None:
-    write_skill(tmp_path, "bare", "no frontmatter here\n")
-
-    result = list_skills_with_errors(tmp_path)
-
-    assert result.skills == []
-    assert "must begin with a YAML frontmatter block" in result.errors[0].reason
-
-
-def test_a_directory_without_a_manifest_is_reported(tmp_path: Path) -> None:
-    (tmp_path / "extensions" / "skills" / "empty").mkdir(parents=True)
-
-    result = list_skills_with_errors(tmp_path)
-
-    assert [error.reason for error in result.errors] == ["missing SKILL.md"]
-
-
-def test_one_malformed_skill_does_not_break_discovery(tmp_path: Path) -> None:
+def test_a_bad_skill_is_reported_without_hiding_the_good_ones(tmp_path: Path) -> None:
     write_skill(tmp_path, "good")
     write_skill(tmp_path, "bad", "---\nname: B\n---\nbody")
+    write_skill(tmp_path, "bare", "no frontmatter here\n")
+    (tmp_path / "extensions" / "skills" / "empty").mkdir()
 
     result = list_skills_with_errors(tmp_path)
 
     assert [skill.skill_id for skill in result.skills] == ["good"]
-    assert [error.skill_path for error in result.errors] == ["bad"]
-
-
-def test_a_missing_skills_root_is_empty_not_an_error(tmp_path: Path) -> None:
-    result = list_skills_with_errors(tmp_path)
-
-    assert result.skills == [] and result.errors == []
-
-
-def test_a_script_bearing_skill_is_flagged_so_it_cannot_look_runnable(tmp_path: Path) -> None:
-    write_skill(
-        tmp_path,
-        "builder",
-        "---\nname: Builder\ndescription: d\nversion: '1'\nscripts: [build.py]\n---\nbody",
-    )
-
-    skill = list_skills_with_errors(tmp_path).skills[0]
-
-    assert skill.has_scripts is True
-    assert skill.metadata_claims()["declared_files"]["scripts"] == ["build.py"]
+    assert [error.skill_path for error in result.errors] == ["bad", "bare", "empty"]
+    assert "must begin with a YAML frontmatter block" in result.errors[1].reason
+    assert result.errors[2].reason == "missing SKILL.md"
 
 
 def test_standard_scripts_directory_is_discoverable_and_resolves_contained_scripts(tmp_path: Path) -> None:

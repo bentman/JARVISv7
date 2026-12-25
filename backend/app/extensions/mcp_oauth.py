@@ -212,15 +212,6 @@ class McpOAuthFlow:
         )
 
 
-def parse_resource_metadata_url(www_authenticate: str) -> str | None:
-    """Read the resource_metadata hint from a 401 challenge (RFC 9728 section 5.1)."""
-    for part in www_authenticate.split(","):
-        key, _, value = part.strip().partition("=")
-        if key.strip().lower().endswith("resource_metadata"):
-            return value.strip().strip('"') or None
-    return None
-
-
 def _fetch_json(url: str) -> dict[str, Any]:
     request = urllib.request.Request(url, headers={"Accept": "application/json"}, method="GET")
     with urllib.request.urlopen(request, timeout=_TOKEN_REQUEST_TIMEOUT_S) as response:
