@@ -3,29 +3,32 @@ from __future__ import annotations
 import pytest
 from backend.app.cognition.prompt_envelope import PromptEnvelope, PromptSegment
 from backend.app.routing.provider_router import RoutedLLM
-from backend.app.runtimes.llm.base import (
-    LLMBase,
-    ToolCall,
-    ToolCallResult,
-    ToolDefinition,
-)
+from backend.app.runtimes.llm.base import LLMBase, ToolCall, ToolCallResult, ToolDefinition
 from backend.app.runtimes.llm.provider_runtime import ProviderRequestError
 from backend.app.services.llm_provider_profiles import ProviderProfile, ProviderSelection
 
+TOOLS = (ToolDefinition("search-public-web", "Search", {"type": "object"}),)
+PROFILES = {
+    "local": ProviderProfile("local", "Local", "openai_compatible", "http://127.0.0.1:8080/v1", "model", 8192, 30),
+    "ollama": ProviderProfile("ollama", "Ollama", "ollama", "http://127.0.0.1:11434", "model", 8192, 30),
+    "cloud": ProviderProfile("cloud", "Claude Pro", "anthropic", "https://api.anthropic.com/v1", "model", 8192, 30),
+}
+
 
 class _Runtime(LLMBase):
-    def __init__(self, name: str, outcomes: list[str | Exception]) -> None:
+    """Answers with its own name, or fails, and counts how often it was asked."""
+
+    def __init__(self, name: str, failure: Exception | None = None) -> None:
         self.name = name
-        self.outcomes = outcomes
+        self.failure = failure
         self.calls = 0
         self.last_usage = {"total_tokens": 7}
 
     def generate(self, prompt: str, **kwargs: object) -> str:
         self.calls += 1
-        outcome = self.outcomes.pop(0)
-        if isinstance(outcome, Exception):
-            raise outcome
-        return outcome
+        if self.failure:
+            raise self.failure
+        return self.name
 
     def is_available(self) -> bool:
         return True
@@ -34,152 +37,97 @@ class _Runtime(LLMBase):
         return self.name
 
 
-def _profile(profile_id: str, name: str, kind: str, endpoint: str) -> ProviderProfile:
-    return ProviderProfile(profile_id, name, kind, endpoint, "model", 8192, 30)
+class _ToolRuntime(_Runtime):
+    def generate_with_tools(self, envelope, tools, **kwargs) -> ToolCallResult:
+        return ToolCallResult(call=ToolCall(tools[0].name, {}))
 
 
-def _envelope(text: str) -> PromptEnvelope:
-    return PromptEnvelope((PromptSegment("user", "user_input", False, text),))
+def _router(*runtimes: _Runtime, primary: str = "local", cloud_allowed: bool = True) -> RoutedLLM:
+    asked = {**{name: _Runtime(name) for name in PROFILES}, **{runtime.name: runtime for runtime in runtimes}}
+    return RoutedLLM(profiles=PROFILES, runtimes=asked, selection=ProviderSelection(primary, "ollama", cloud_allowed, "cloud"))
 
 
-def _router(primary, fallback, cloud, *, enabled=True):
-    profiles = {
-        "primary": _profile("primary", "Local", "openai_compatible", "http://127.0.0.1:8080/v1"),
-        "fallback": _profile("fallback", "Ollama", "ollama", "http://127.0.0.1:11434"),
-        "cloud": _profile("cloud", "Claude Pro", "anthropic", "https://api.anthropic.com/v1"),
-    }
-    runtimes = {"primary": primary, "fallback": fallback, "cloud": cloud}
-    selection = ProviderSelection("primary", "fallback", enabled, "cloud")
-    return RoutedLLM(profiles=profiles, runtimes=runtimes, selection=selection)
+def _ask(router: RoutedLLM, text: str = "answer this") -> str:
+    return router.generate_envelope(PromptEnvelope((PromptSegment("user", "user_input", False, f"User: {text}"),)))
 
 
-def test_router_uses_primary_then_local_fallback_then_cloud_once():
-    primary = _Runtime("local", [ProviderRequestError("offline", escalation_eligible=True)])
-    fallback = _Runtime("ollama", [ProviderRequestError("timeout", escalation_eligible=True)])
-    cloud = _Runtime("anthropic", ["cloud answer"])
-    router = _router(primary, fallback, cloud)
+def _asked(router: RoutedLLM) -> list[tuple[str, str, str]]:
+    return [(attempt.profile_id, attempt.trigger, attempt.outcome) for attempt in router.last_attempts]
 
-    assert router.generate_envelope(_envelope("answer this")) == "cloud answer"
-    assert (primary.calls, fallback.calls, cloud.calls) == (1, 1, 1)
-    assert [attempt.trigger for attempt in router.last_attempts] == ["primary", "local_fallback", "failure_escalation"]
+
+def test_a_failed_model_falls_back_locally_and_then_to_the_cloud_only_if_allowed() -> None:
+    down = (
+        _Runtime("local", ProviderRequestError("offline", escalation_eligible=True)),
+        _Runtime("ollama", RuntimeError("timed out")),
+    )
+    router = _router(*down)
+
+    assert _ask(router) == "cloud"
+    assert _asked(router) == [
+        ("local", "primary", "failed"), ("ollama", "local_fallback", "failed"), ("cloud", "failure_escalation", "succeeded"),
+    ]
+    assert [attempt.reason for attempt in router.last_attempts] == ["offline", "timed out", None]
     assert router.last_attempts[-1].usage == {"total_tokens": 7}
 
-
-def test_router_does_not_escalate_authentication_or_context_failures():
-    primary = _Runtime("local", [ProviderRequestError("authentication failed", escalation_eligible=False)])
-    fallback = _Runtime("ollama", ["unused"])
-    cloud = _Runtime("anthropic", ["unused"])
-    router = _router(primary, fallback, cloud)
-
-    with pytest.raises(ProviderRequestError, match="authentication"):
-        router.generate_envelope(_envelope("answer this"))
-    assert (primary.calls, fallback.calls, cloud.calls) == (1, 0, 0)
+    router = _router(*down, cloud_allowed=False)
+    with pytest.raises(RuntimeError, match="timed out"):
+        _ask(router)
+    assert router.runtimes["cloud"].calls == 0  # type: ignore[attr-defined]
 
 
-def test_explicit_cloud_request_routes_directly_and_negation_stays_local():
-    primary = _Runtime("local", ["local answer", "local answer"])
-    fallback = _Runtime("ollama", ["unused"])
-    cloud = _Runtime("anthropic", ["cloud answer"])
-    router = _router(primary, fallback, cloud)
+@pytest.mark.parametrize(
+    "failure", [ProviderRequestError("bad key", escalation_eligible=False), RuntimeError("Safety refusal")]
+)
+def test_a_refusal_or_a_bad_key_is_not_passed_to_another_model(failure: Exception) -> None:
+    router = _router(_Runtime("local", failure))
 
-    assert router.generate_envelope(_envelope("Please ask Claude about this")) == "cloud answer"
-    assert router.last_attempts[0].trigger == "explicit_request"
-    assert router.generate_envelope(_envelope("Do not ask Claude; answer locally")) == "local answer"
-    assert (primary.calls, cloud.calls) == (1, 1)
-
-
-def test_explicit_cloud_request_requires_authorization():
-    router = _router(_Runtime("local", ["unused"]), _Runtime("ollama", ["unused"]), _Runtime("cloud", ["unused"]), enabled=False)
-
-    with pytest.raises(RuntimeError, match="disabled"):
-        router.generate_envelope(_envelope("Use cloud for this"))
-    assert all(runtime.calls == 0 for runtime in router.runtimes.values())
+    with pytest.raises(type(failure), match=str(failure)):
+        _ask(router)
+    assert _asked(router) == [("local", "primary", "failed")]
 
 
-def test_explicit_cloud_request_does_not_substitute_another_provider():
-    primary = _Runtime("local", ["unused"])
-    fallback = _Runtime("ollama", ["unused"])
-    cloud = _Runtime("anthropic", ["unused"])
-    router = _router(primary, fallback, cloud)
-
-    with pytest.raises(RuntimeError, match="not configured"):
-        router.generate_envelope(_envelope("Ask OpenAI about this"))
-    assert all(runtime.calls == 0 for runtime in router.runtimes.values())
-
-
-def test_configured_cloud_profile_name_routes_directly():
-    primary = _Runtime("local", ["unused"])
-    fallback = _Runtime("ollama", ["unused"])
-    cloud = _Runtime("anthropic", ["named cloud answer"])
-    router = _router(primary, fallback, cloud)
-
-    assert router.generate_envelope(_envelope("Use Claude Pro for this")) == "named cloud answer"
-    assert (primary.calls, fallback.calls, cloud.calls) == (0, 0, 1)
+@pytest.mark.parametrize(
+    ("text", "answered_by"),
+    [
+        ("Please ask Claude about this", "cloud"),
+        ("Use the cloud for this", "cloud"),
+        ("Okay, could you send to Claude Pro", "cloud"),
+        ("That was wrong. Escalate this.", "cloud"),
+        ("Do not ask Claude; answer locally", "local"),
+        ('What does the phrase "use cloud" do?', "local"),
+        ("Why do businesses use the cloud?", "local"),
+        ("Use cloud storage or a USB stick?", "local"),
+        ("Should I ask Claude or a friend?", "local"),
+        ("How do teams use Claude Pro?", "local"),
+    ],
+)
+def test_the_cloud_is_used_when_the_user_asks_for_it(text: str, answered_by: str) -> None:
+    assert _ask(_router(), text) == answered_by
 
 
-def test_cloud_primary_is_persistent_authorization_for_normal_and_explicit_turns():
-    profile = _profile("cloud", "Claude Pro", "anthropic", "https://api.anthropic.com/v1")
-    runtime = _Runtime("anthropic", ["normal", "explicit"])
-    router = RoutedLLM(
-        profiles={"cloud": profile},
-        runtimes={"cloud": runtime},
-        selection=ProviderSelection("cloud"),
-    )
+@pytest.mark.parametrize(
+    ("text", "cloud_allowed", "reason"),
+    [("Use cloud for this", False, "disabled"), ("Ask OpenAI about this", True, "not configured")],
+)
+def test_a_cloud_request_that_cannot_be_met_asks_no_other_model(text: str, cloud_allowed: bool, reason: str) -> None:
+    router = _router(cloud_allowed=cloud_allowed)
 
-    assert router.generate_envelope(_envelope("answer normally")) == "normal"
-    assert router.generate_envelope(_envelope("ask Claude about this")) == "explicit"
-
-
-class _ToolRuntime(_Runtime):
-    """A runtime that implements the tool protocol, so supports_tool_calling() is True."""
-
-    def __init__(self, name: str, outcomes: list[ToolCallResult | Exception]) -> None:
-        super().__init__(name, [])
-        self.tool_outcomes = outcomes
-
-    def generate_with_tools(self, envelope, tools, **kwargs) -> ToolCallResult:
-        self.calls += 1
-        outcome = self.tool_outcomes.pop(0)
-        if isinstance(outcome, Exception):
-            raise outcome
-        return outcome
+    with pytest.raises(RuntimeError, match=reason):
+        _ask(router, text)
+    assert _asked(router) == []
 
 
-_TOOLS = (ToolDefinition("search-public-web", "Search", {"type": "object"}),)
+def test_a_cloud_model_chosen_as_the_main_model_answers_everything() -> None:
+    router = _router(primary="cloud", cloud_allowed=False)
+
+    assert [_ask(router, text) for text in ("answer this", "ask Claude about this", "use the cloud")] == ["cloud"] * 3
 
 
-def test_a_runtime_without_tool_support_is_skipped_and_the_chain_continues():
-    primary = _Runtime("local", [])  # inherits the raising LLMBase implementation
-    fallback = _Runtime("ollama", [])
-    cloud = _ToolRuntime("anthropic", [ToolCallResult(call=ToolCall("search-public-web", {}))])
-    router = _router(primary, fallback, cloud)
+def test_a_model_without_tools_hands_the_request_to_one_that_has_them() -> None:
+    envelope = PromptEnvelope((PromptSegment("user", "user_input", False, "look this up"),))
+    router = _router(_ToolRuntime("cloud"))
 
-    result = router.generate_with_tools(_envelope("look this up"), _TOOLS)
-
-    assert result.call == ToolCall("search-public-web", {})
-    assert [attempt.trigger for attempt in router.last_attempts] == [
-        "primary", "local_fallback", "failure_escalation",
-    ]
-    # The skip is recorded as a failed attempt, so the choice of provider stays visible.
-    assert [attempt.outcome for attempt in router.last_attempts] == ["failed", "failed", "succeeded"]
-
-
-def test_the_router_reports_no_tool_support_when_no_candidate_has_it():
-    router = _router(_Runtime("local", []), _Runtime("ollama", []), _Runtime("anthropic", []))
-    assert router.supports_tool_calling() is False
-
-
-def test_the_router_reports_tool_support_when_any_candidate_has_it():
-    router = _router(_Runtime("local", []), _Runtime("ollama", []), _ToolRuntime("anthropic", []))
-    assert router.supports_tool_calling() is True
-
-
-def test_a_tool_capable_primary_is_not_escalated():
-    primary = _ToolRuntime("local", [ToolCallResult(text="answered locally")])
-    cloud = _ToolRuntime("anthropic", [])
-    router = _router(primary, _Runtime("ollama", []), cloud)
-
-    result = router.generate_with_tools(_envelope("hello"), _TOOLS)
-
-    assert (result.text, result.call) == ("answered locally", None)
-    assert cloud.calls == 0
+    assert router.supports_tool_calling()
+    assert router.generate_with_tools(envelope, TOOLS).call == ToolCall("search-public-web", {})
+    assert [outcome for *_, outcome in _asked(router)] == ["failed", "failed", "succeeded"]
+    assert not _router(_ToolRuntime("cloud"), cloud_allowed=False).supports_tool_calling()

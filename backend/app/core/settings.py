@@ -80,11 +80,6 @@ def _env_float(name: str) -> float | None:
     return float(value)
 
 
-def _env_present(name: str) -> bool:
-    value = os.getenv(name)
-    return value is not None and value.strip() != ""
-
-
 def _env_str(name: str, default: str | None = None) -> str | None:
     value = os.getenv(name)
     if value is None or not value.strip():

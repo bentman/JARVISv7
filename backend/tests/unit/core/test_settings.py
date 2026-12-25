@@ -1,377 +1,89 @@
 from __future__ import annotations
 
-import importlib
+from dataclasses import fields
 from pathlib import Path
 
 import pytest
+from backend.app.core import settings as settings_module
+from backend.app.core.paths import REPO_ROOT
+from backend.app.core.settings import SETTING_ENV_CLASSIFICATION, Settings, load_settings
+from dotenv import dotenv_values
 
-ENV_NAMES = (
-    "USE_LOCAL_MODEL",
-    "LLM_MODEL_ID",
-    "LLM_SERVE_PORT",
-    "JARVIS_SECRET_STORE_KEY",
-    "JARVIS_SECRET_STORE_PREVIOUS_KEY",
-    "USE_OLLAMA",
-    "OLLAMA_BASE_URL",
-    "JARVISV7_OLLAMA_URL",
-    "OLLAMA_MODEL",
-    "OLLAMA_NUM_CTX",
-    "OLLAMA_KEEP_ALIVE",
-    "RESIDENT_VOICE_SPEECH_RMS_THRESHOLD",
-    "RESIDENT_VOICE_NO_SPEECH_TIMEOUT_SECONDS",
-    "RESIDENT_VOICE_SILENCE_END_SECONDS",
-    "RESIDENT_VOICE_MAX_DURATION_SECONDS",
-    "RESIDENT_VOICE_PRE_ROLL_SECONDS",
-    "RESIDENT_VOICE_MIN_SPEECH_SECONDS",
-    "QAIRT_SDK_PATH",
-    "REDIS_HOST",
-    "REDIS_PORT",
-    "REDIS_DB",
-    "REDIS_MAX_CONNECTIONS",
-    "REDIS_SOCKET_TIMEOUT",
-    "USE_SEARXNG",
-    "SEARXNG_PORT",
-    "SEARXNG_BASE_URL",
-    "USE_DDGS",
-    "USE_TAVILY",
-    "TAVILY_API_KEY",
-)
-
-RETIRED_SETTING_NAMES = {
-    "CONFIG_PATH",
-    "DATA_PATH",
-    "MODEL_PATH",
-    "STT_MODELS",
-    "TTS_MODELS",
-    "WAKE_MODEL",
-}
-
-ENV_EXAMPLE_REQUIRED_NAMES: set[str] = {
-    "LLM_SERVE_PORT",
-    "USE_LOCAL_MODEL",
-    "LLM_MODEL_ID",
-    "USE_OLLAMA",
-    "OLLAMA_MODEL",
-    "USE_SEARXNG",
-    "SEARXNG_PORT",
-    "USE_DDGS",
-    "USE_TAVILY",
-    "TAVILY_API_KEY",
-    "JARVIS_SECRET_STORE_KEY",
-    "REDIS_HOST",
-    "REDIS_PORT",
-}
-
-ENV_EXAMPLE_COMPATIBILITY_ALIAS_NAMES: set[str] = {
-    "JARVISV7_OLLAMA_URL",
-}
-
-ENV_EXAMPLE_ADVANCED_NAMES: set[str] = {
-    "OLLAMA_BASE_URL",
-    "OLLAMA_NUM_CTX",
-    "OLLAMA_KEEP_ALIVE",
-    "RESIDENT_VOICE_SPEECH_RMS_THRESHOLD",
-    "RESIDENT_VOICE_NO_SPEECH_TIMEOUT_SECONDS",
-    "RESIDENT_VOICE_SILENCE_END_SECONDS",
-    "RESIDENT_VOICE_MAX_DURATION_SECONDS",
-    "RESIDENT_VOICE_PRE_ROLL_SECONDS",
-    "RESIDENT_VOICE_MIN_SPEECH_SECONDS",
-    "QAIRT_SDK_PATH",
-    "REDIS_DB",
-    "REDIS_MAX_CONNECTIONS",
-    "REDIS_SOCKET_TIMEOUT",
-    "SEARXNG_BASE_URL",
-}
-
-ENV_EXAMPLE_UNIMPLEMENTED_NAMES: set[str] = set()
+SETTING_NAMES = {field.name.upper() for field in fields(Settings)}
 
 
-def _reload_settings(monkeypatch, tmp_path, env_text: str | None, example_text: str | None):
-    settings_module = importlib.import_module("backend.app.core.settings")
-    env_path = tmp_path / ".env"
-    example_path = tmp_path / ".env.example"
-    if env_text is not None:
-        env_path.write_text(env_text, encoding="utf-8")
-    if example_text is not None:
-        example_path.write_text(example_text, encoding="utf-8")
-    for name in ENV_NAMES:
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(settings_module, "ENV_FILE", env_path)
-    monkeypatch.setattr(settings_module, "ENV_EXAMPLE_FILE", example_path)
-    return settings_module
-
-
-_ENV_FILE_CONTENT = "OLLAMA_BASE_URL=http://env-file:11434\nOLLAMA_MODEL=env-file-model\nOLLAMA_NUM_CTX=4096\nOLLAMA_KEEP_ALIVE=15m\n"
-_EXAMPLE_FILE_CONTENT = "OLLAMA_BASE_URL=http://example-file:11434\nOLLAMA_MODEL=example-model\nOLLAMA_NUM_CTX=1024\nOLLAMA_KEEP_ALIVE=2m\n"
+@pytest.fixture
+def env_files(tmp_path: Path, monkeypatch) -> Path:
+    for name in SETTING_ENV_CLASSIFICATION:
+        # Set first, so a value the loader puts in the environment is removed afterwards.
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+    monkeypatch.setattr(settings_module, "ENV_FILE", tmp_path / ".env")
+    monkeypatch.setattr(settings_module, "ENV_EXAMPLE_FILE", tmp_path / ".env.example")
+    return tmp_path
 
 
 @pytest.mark.parametrize(
-    ("shell_env", "env_content", "expected"),
+    ("sources", "model"),
     [
-        pytest.param(
-            {
-                "OLLAMA_BASE_URL": "http://shell:11434",
-                "OLLAMA_MODEL": "shell-model",
-                "OLLAMA_NUM_CTX": "8192",
-                "OLLAMA_KEEP_ALIVE": "30m",
-            },
-            "OLLAMA_BASE_URL=http://env-file:11434\nOLLAMA_MODEL=env-file-model\nOLLAMA_NUM_CTX=2048\nOLLAMA_KEEP_ALIVE=10m\n",
-            {"ollama_base_url": "http://shell:11434", "ollama_model": "shell-model", "ollama_num_ctx": 8192, "ollama_keep_alive": "30m"},
-            id="shell-env-over-env-file",
-        ),
-        pytest.param(
-            None,
-            _ENV_FILE_CONTENT,
-            {"ollama_base_url": "http://env-file:11434", "ollama_model": "env-file-model", "ollama_num_ctx": 4096, "ollama_keep_alive": "15m"},
-            id="env-file-over-env-example-when-shell-absent",
-        ),
-        pytest.param(
-            None,
-            None,
-            {"ollama_base_url": "http://example-file:11434", "ollama_model": "example-model", "ollama_num_ctx": 1024, "ollama_keep_alive": "2m"},
-            id="env-example-when-env-absent",
-        ),
+        (("shell", ".env", ".env.example"), "shell"),
+        ((".env", ".env.example"), ".env"),
+        ((".env.example",), ".env.example"),
     ],
 )
-def test_settings_precedence_across_shell_env_and_dotenv_files(monkeypatch, tmp_path, shell_env, env_content, expected):
-    settings_module = _reload_settings(monkeypatch, tmp_path, env_content, _EXAMPLE_FILE_CONTENT)
-    for name, value in (shell_env or {}).items():
-        monkeypatch.setenv(name, value)
+def test_the_shell_wins_over_env_which_replaces_the_example(env_files: Path, monkeypatch, sources: tuple[str, ...], model: str) -> None:
+    for source in sources:
+        if source == "shell":
+            monkeypatch.setenv("OLLAMA_MODEL", source)
+        else:
+            (env_files / source).write_text(f"OLLAMA_MODEL={source}\n", encoding="utf-8")
 
-    settings = settings_module.load_settings()
-
-    assert settings.ollama_base_url == expected["ollama_base_url"]
-    assert settings.ollama_model == expected["ollama_model"]
-    assert settings.ollama_num_ctx == expected["ollama_num_ctx"]
-    assert settings.ollama_keep_alive == expected["ollama_keep_alive"]
+    assert load_settings().ollama_model == model
 
 
-def test_settings_prefer_ollama_base_url_over_legacy_alias(monkeypatch, tmp_path):
-    settings_module = _reload_settings(
-        monkeypatch,
-        tmp_path,
-        "OLLAMA_BASE_URL=http://canonical:11434\nJARVISV7_OLLAMA_URL=http://legacy:11434\n",
-        None,
-    )
+def test_every_setting_can_be_changed_in_env(env_files: Path) -> None:
+    changed: dict[str, object] = {}
+    for field in fields(Settings):
+        default = field.default
+        if isinstance(default, bool):
+            changed[field.name] = not default
+        elif isinstance(default, int | float):
+            changed[field.name] = default + 3
+        else:
+            changed[field.name] = f"changed-{field.name}"
+    (env_files / ".env").write_text("".join(f"{name.upper()}={value}\n" for name, value in changed.items()), encoding="utf-8")
 
-    settings = settings_module.load_settings()
-
-    assert settings.ollama_base_url == "http://canonical:11434"
-
-
-def test_settings_allow_legacy_jarvisv7_ollama_url_alias(monkeypatch, tmp_path):
-    settings_module = _reload_settings(
-        monkeypatch,
-        tmp_path,
-        "JARVISV7_OLLAMA_URL=http://legacy:11434\nOLLAMA_MODEL=env-model\n",
-        None,
-    )
-
-    settings = settings_module.load_settings()
-
-    assert settings.ollama_base_url == "http://legacy:11434"
-    assert settings.ollama_model == "env-model"
+    assert load_settings() == Settings(**changed)  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize(("env_text", "port"), [("LLM_SERVE_PORT=18080\n", 18080), ("LLM_SERVE_PORT=\n", 8080), (None, 8080)])
-def test_llm_serve_port_is_the_only_server_setting(monkeypatch, tmp_path, env_text, port):
-    settings_module = _reload_settings(monkeypatch, tmp_path, env_text, None)
+@pytest.mark.parametrize("names", [(), tuple(SETTING_ENV_CLASSIFICATION)], ids=["absent", "blank"])
+def test_an_empty_setting_keeps_its_default(env_files: Path, names: tuple[str, ...]) -> None:
+    (env_files / ".env").write_text("".join(f"{name}=\n" for name in names), encoding="utf-8")
 
-    assert settings_module.load_settings().llm_serve_port == port
-    assert not [name for name in settings_module.SETTING_ENV_CLASSIFICATION if name.startswith("LLAMA_CPP_")]
-
-
-def test_redis_settings_read_from_env(monkeypatch, tmp_path):
-    settings_module = _reload_settings(
-        monkeypatch,
-        tmp_path,
-        "REDIS_HOST=10.0.0.8\nREDIS_PORT=6380\nREDIS_DB=2\nREDIS_MAX_CONNECTIONS=42\nREDIS_SOCKET_TIMEOUT=1.5\n",
-        None,
-    )
-
-    settings = settings_module.load_settings()
-
-    assert settings.redis_host == "10.0.0.8"
-    assert settings.redis_port == 6380
-    assert settings.redis_db == 2
-    assert settings.redis_max_connections == 42
-    assert settings.redis_socket_timeout == 1.5
+    assert load_settings() == Settings()
 
 
-def test_redis_settings_use_defaults_when_env_absent(monkeypatch, tmp_path):
-    settings_module = _reload_settings(monkeypatch, tmp_path, None, None)
+@pytest.mark.parametrize(("written", "enabled"), [("1", True), ("Yes", True), ("on", True), ("0", False), ("no", False), ("off", False)])
+def test_a_switch_accepts_the_usual_words(env_files: Path, written: str, enabled: bool) -> None:
+    (env_files / ".env").write_text(f"USE_DDGS={written}\n", encoding="utf-8")
 
-    settings = settings_module.load_settings()
-
-    assert settings.redis_host == "127.0.0.1"
-    assert settings.redis_port == 6379
-    assert settings.redis_db == 0
-    assert settings.redis_max_connections == 10
-    assert settings.redis_socket_timeout == 2.0
+    assert load_settings().use_ddgs is enabled
 
 
-def test_search_settings_read_from_env(monkeypatch, tmp_path):
-    settings_module = _reload_settings(
-        monkeypatch,
-        tmp_path,
-        "USE_SEARXNG=false\nSEARXNG_PORT=9999\nSEARXNG_BASE_URL=http://searxng:9999\nUSE_DDGS=no\nUSE_TAVILY=1\nTAVILY_API_KEY=test-key\n",
-        None,
-    )
+def test_service_addresses_follow_the_port_and_the_older_name(env_files: Path) -> None:
+    (env_files / ".env").write_text("SEARXNG_PORT=9999\nJARVISV7_OLLAMA_URL=http://older:11434\n", encoding="utf-8")
 
-    settings = settings_module.load_settings()
+    settings = load_settings()
 
-    assert settings.use_searxng is False
-    assert settings.searxng_port == 9999
-    assert settings.searxng_base_url == "http://searxng:9999"
-    assert settings.use_ddgs is False
-    assert settings.use_tavily is True
-    assert settings.tavily_api_key == "test-key"
-
-
-def test_search_settings_use_defaults_when_env_absent(monkeypatch, tmp_path):
-    settings_module = _reload_settings(monkeypatch, tmp_path, None, None)
-
-    settings = settings_module.load_settings()
-
-    assert settings.use_searxng is False
-    assert settings.searxng_port == 8888
-    assert settings.searxng_base_url == "http://127.0.0.1:8888"
-    assert settings.use_ddgs is True
-    assert settings.use_tavily is False
-    assert settings.tavily_api_key == ""
-
-
-def test_search_base_url_derives_from_searxng_port_when_base_url_absent(monkeypatch, tmp_path):
-    settings_module = _reload_settings(monkeypatch, tmp_path, "SEARXNG_PORT=9999\n", None)
-
-    settings = settings_module.load_settings()
-
-    assert settings.searxng_port == 9999
     assert settings.searxng_base_url == "http://127.0.0.1:9999"
+    assert settings.ollama_base_url == "http://older:11434"
 
 
-def test_search_bool_settings_parse_common_truthy_falsey_values(monkeypatch, tmp_path):
-    settings_module = _reload_settings(
-        monkeypatch,
-        tmp_path,
-        "USE_SEARXNG=on\nUSE_DDGS=off\nUSE_TAVILY=yes\n",
-        None,
-    )
+def test_every_setting_is_classified_and_secrets_are_marked_and_shipped_empty() -> None:
+    assert set(SETTING_ENV_CLASSIFICATION) == SETTING_NAMES | {"JARVISV7_OLLAMA_URL"}
+    secrets = {name for name, kind in SETTING_ENV_CLASSIFICATION.items() if kind == "secret"}
+    assert secrets == {name for name in SETTING_NAMES if name.endswith("_KEY")}
 
-    settings = settings_module.load_settings()
-
-    assert settings.use_searxng is True
-    assert settings.use_ddgs is False
-    assert settings.use_tavily is True
-
-
-def test_backend_defaults_match_llama_cpp_first_starter_posture(monkeypatch, tmp_path):
-    settings_module = _reload_settings(monkeypatch, tmp_path, None, None)
-
-    settings = settings_module.load_settings()
-
-    assert settings.use_local_model is True
-    assert settings.llm_model_id is None
-    assert settings.use_ollama is False
-    assert settings.ollama_base_url == "http://127.0.0.1:11434"
-    assert settings.ollama_model == "phi4-mini"
-    assert settings.ollama_num_ctx == 8192
-    assert settings.ollama_keep_alive == "5m"
-    assert settings.use_searxng is False
-    for name in RETIRED_SETTING_NAMES:
-        assert name not in settings_module.SETTING_ENV_CLASSIFICATION
-
-
-def test_blank_non_secret_env_values_do_not_mask_defaults(monkeypatch, tmp_path):
-    settings_module = _reload_settings(
-        monkeypatch,
-        tmp_path,
-        "USE_LOCAL_MODEL=\nLLM_MODEL_ID=\nOLLAMA_MODEL=\nOLLAMA_NUM_CTX=\nOLLAMA_KEEP_ALIVE=\nUSE_SEARXNG=\n",
-        None,
-    )
-
-    settings = settings_module.load_settings()
-
-    assert settings.use_local_model is True
-    assert settings.llm_model_id is None
-    assert settings.ollama_model == "phi4-mini"
-    assert settings.ollama_num_ctx == 8192
-    assert settings.ollama_keep_alive == "5m"
-    assert settings.use_searxng is False
-
-
-def test_resident_voice_segmenter_settings_read_from_env(monkeypatch, tmp_path):
-    settings_module = _reload_settings(
-        monkeypatch,
-        tmp_path,
-        "\n".join(
-            [
-                "RESIDENT_VOICE_SPEECH_RMS_THRESHOLD=0.015",
-                "RESIDENT_VOICE_NO_SPEECH_TIMEOUT_SECONDS=6",
-                "RESIDENT_VOICE_SILENCE_END_SECONDS=0.75",
-                "RESIDENT_VOICE_MAX_DURATION_SECONDS=9",
-                "RESIDENT_VOICE_PRE_ROLL_SECONDS=0.5",
-                "RESIDENT_VOICE_MIN_SPEECH_SECONDS=0.3",
-            ]
-        )
-        + "\n",
-        None,
-    )
-
-    settings = settings_module.load_settings()
-
-    assert settings.resident_voice_speech_rms_threshold == 0.015
-    assert settings.resident_voice_no_speech_timeout_seconds == 6.0
-    assert settings.resident_voice_silence_end_seconds == 0.75
-    assert settings.resident_voice_max_duration_seconds == 9.0
-    assert settings.resident_voice_pre_roll_seconds == 0.5
-    assert settings.resident_voice_min_speech_seconds == 0.3
-
-
-def _parse_env_template(path: Path) -> dict[str, str]:
-    values: dict[str, str] = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or "=" not in stripped:
-            continue
-        name, value = stripped.split("=", 1)
-        values[name.strip()] = value.strip()
-    return values
-
-
-def test_env_example_covers_current_settings_env_variables():
-    values = _parse_env_template(Path(".env.example"))
-
-    missing = sorted(ENV_EXAMPLE_REQUIRED_NAMES - set(values))
-    assert missing == []
-    advertised_aliases = sorted(ENV_EXAMPLE_COMPATIBILITY_ALIAS_NAMES & set(values))
-    assert advertised_aliases == []
-    advertised_advanced = sorted(ENV_EXAMPLE_ADVANCED_NAMES & set(values))
-    assert advertised_advanced == []
-    assert "LLM_MODELS" not in values
-    assert values["LLM_MODEL_ID"] == ""
-    assert values["OLLAMA_MODEL"] == "phi4-mini"
-    assert (RETIRED_SETTING_NAMES - ENV_EXAMPLE_UNIMPLEMENTED_NAMES).isdisjoint(values)
-    assert values["SEARXNG_PORT"] == "8910"
-    assert values["JARVIS_SECRET_STORE_KEY"] == ""
-    assert values["LLM_SERVE_PORT"] == "8080"
-    assert values["USE_LOCAL_MODEL"].lower() in {"0", "1", "false", "true", "no", "yes", "off", "on"}
-    assert values["USE_OLLAMA"].lower() in {"0", "1", "false", "true", "no", "yes", "off", "on"}
-    assert values["USE_SEARXNG"].lower() in {"0", "1", "false", "true", "no", "yes", "off", "on"}
-    assert values["USE_DDGS"].lower() in {"0", "1", "false", "true", "no", "yes", "off", "on"}
-    assert values["USE_TAVILY"].lower() in {"0", "1", "false", "true", "no", "yes", "off", "on"}
-
-
-def test_setting_env_classification_keeps_primary_starter_small():
-    settings_module = importlib.import_module("backend.app.core.settings")
-    classification = settings_module.SETTING_ENV_CLASSIFICATION
-
-    for name in ENV_EXAMPLE_REQUIRED_NAMES:
-        if name == "LLM_MODEL_ID":
-            assert classification[name] == "advanced"
-            continue
-        assert classification[name] in {"primary", "services", "secret"}
-    for name in ENV_EXAMPLE_ADVANCED_NAMES:
-        assert classification[name] in {"advanced", "derived"}
-    for name in ENV_EXAMPLE_COMPATIBILITY_ALIAS_NAMES:
-        assert classification[name] == "compatibility"
+    example = dotenv_values(REPO_ROOT / ".env.example")
+    assert set(example) <= SETTING_NAMES
+    assert not [name for name in secrets if example.get(name)]

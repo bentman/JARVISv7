@@ -16,15 +16,20 @@ from backend.app.runtimes.llm.base import (
 from backend.app.runtimes.llm.provider_runtime import ProviderRequestError
 from backend.app.services.llm_provider_profiles import ProviderProfile, ProviderSelection
 
+# Only an instruction counts, not a question or remark that mentions a cloud provider.
+_INSTRUCTION = (
+    r"(?:^|(?<=[.!?])\s)\s*(?:user:\s*)?"
+    r"(?:(?:please|just|now|ok|okay|hey|jarvis|(?:can|could|would|will)\s+you|i(?:'d\s+like|\s+want)\s+you\s+to)\b[\s,]*)*"
+)
 _CLOUD_REQUEST = re.compile(
-    r"\b(?:use\s+(?:the\s+)?cloud|escalate\s+(?:this|that|the\s+request)|ask\s+(?:openai|claude|anthropic))\b",
-    re.IGNORECASE,
+    _INSTRUCTION + r"(?:use\s+(?:the\s+)?cloud(?=[.!?,]|\s+(?:for|to|and|instead|now|please|model|provider)\b|\s*$)"
+    r"|escalate\s+(?:this|that|the\s+request)\b|ask\s+(?:openai|claude|anthropic)\b)",
+    re.IGNORECASE | re.MULTILINE,
 )
 _NEGATED_CLOUD_REQUEST = re.compile(
     r"\b(?:do\s+not|don't|never|without)\b.{0,40}\b(?:cloud|escalat|openai|claude|anthropic)\b",
     re.IGNORECASE,
 )
-_QUOTED_DISCUSSION = re.compile(r"\b(?:say|quote|phrase|means?|example)\b.{0,40}\b(?:use cloud|escalate this|ask claude)\b", re.IGNORECASE)
 
 _Result = TypeVar("_Result")
 
@@ -171,7 +176,7 @@ class RoutedLLM(LLMBase):
 
     def _explicit_cloud_request(self, envelope: PromptEnvelope) -> bool:
         user_text = self._user_text(envelope)
-        if _NEGATED_CLOUD_REQUEST.search(user_text) or _QUOTED_DISCUSSION.search(user_text):
+        if _NEGATED_CLOUD_REQUEST.search(user_text):
             return False
         if _CLOUD_REQUEST.search(user_text):
             return True
@@ -182,8 +187,7 @@ class RoutedLLM(LLMBase):
             profile = self.profiles.get(profile_id or "")
             if not profile or not profile.cloud_eligible:
                 continue
-            name = re.escape(profile.name)
-            if re.search(rf"\b(?:use|ask|send\s+to)\s+(?:the\s+)?{name}\b", user_text, re.IGNORECASE):
+            if self._names_profile(profile, user_text):
                 return True
         return False
 
@@ -210,13 +214,17 @@ class RoutedLLM(LLMBase):
             raise RuntimeError("the requested cloud provider is not configured for this session")
 
         for profile in permitted:
-            name = re.escape(profile.name)
-            if re.search(rf"\b(?:use|ask|send\s+to)\s+(?:the\s+)?{name}\b", user_text, re.IGNORECASE):
+            if self._names_profile(profile, user_text):
                 return profile.profile_id
         if primary.cloud_eligible:
             return primary.profile_id
         assert self.selection.cloud_profile_id is not None
         return self.selection.cloud_profile_id
+
+    @staticmethod
+    def _names_profile(profile: ProviderProfile, user_text: str) -> bool:
+        request = _INSTRUCTION + rf"(?:use|ask|send\s+to)\s+(?:the\s+)?{re.escape(profile.name)}\b"
+        return re.search(request, user_text, re.IGNORECASE | re.MULTILINE) is not None
 
     @staticmethod
     def _user_text(envelope: PromptEnvelope) -> str:

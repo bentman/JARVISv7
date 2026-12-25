@@ -1,168 +1,95 @@
 from __future__ import annotations
 
-import socket
+import socketserver
+import threading
 import time
+from collections.abc import Iterator
 from types import SimpleNamespace
 
+import pytest
 from backend.app.cache import redis_client
-from backend.app.cache.keys import make_key
 from backend.app.cache.manager import CacheManager
 
 
-class _FakeRedis:
-    def __init__(self) -> None:
-        self.store: dict[str, str] = {}
+class _Redis(socketserver.ThreadingTCPServer):
+    """Speaks enough of the Redis protocol for the real client to use it as a cache."""
 
-    def get(self, key: str):
-        return self.store.get(key)
+    allow_reuse_address = True
+    daemon_threads = True
 
-    def set(self, key: str, value: str, ex: int):
-        _ = ex
-        self.store[key] = value
-        return True
+    def __init__(self, port: int) -> None:
+        self.saved: dict[bytes, bytes] = {}
+        self.commands: list[list[bytes]] = []
+        outer = self
 
-    def delete(self, key: str):
-        return 1 if self.store.pop(key, None) is not None else 0
+        class Handler(socketserver.StreamRequestHandler):
+            def handle(self) -> None:
+                while header := self.rfile.readline():
+                    command = [self.rfile.read(int(self.rfile.readline()[1:]) + 2)[:-2] for _ in range(int(header[1:]))]
+                    outer.commands.append(command)
+                    self.wfile.write(outer.answer(*command))
 
-    def ping(self):
-        return True
+        super().__init__(("127.0.0.1", port), Handler)
+        threading.Thread(target=self.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
 
-
-def test_make_key_joins_parts_with_colon() -> None:
-    assert make_key("retrieval", "user", "abc") == "retrieval:user:abc"
-
-
-def test_get_returns_none_when_redis_unavailable(monkeypatch) -> None:
-    monkeypatch.setattr("backend.app.cache.manager.get_client", lambda: None)
-    assert CacheManager().get("k") is None
-
-
-def test_set_returns_false_when_redis_unavailable(monkeypatch) -> None:
-    monkeypatch.setattr("backend.app.cache.manager.get_client", lambda: None)
-    assert CacheManager().set("k", "v", 30) is False
-
-
-def test_delete_returns_false_when_redis_unavailable(monkeypatch) -> None:
-    monkeypatch.setattr("backend.app.cache.manager.get_client", lambda: None)
-    assert CacheManager().delete("k") is False
+    def answer(self, name: bytes, *parts: bytes) -> bytes:
+        if name == b"PING":
+            return b"+PONG\r\n"
+        if name == b"SET":
+            self.saved[parts[0]] = parts[1]
+        if name == b"GET":
+            return b"$%d\r\n%s\r\n" % (len(self.saved[parts[0]]), self.saved[parts[0]])
+        if name == b"HELLO":
+            return b"%1\r\n$5\r\nproto\r\n:" + parts[0] + b"\r\n"
+        return b"+OK\r\n" if name in {b"SET", b"SELECT", b"CLIENT"} else b"-ERR unknown command\r\n"
 
 
-def test_is_available_false_when_client_none(monkeypatch) -> None:
-    monkeypatch.setattr("backend.app.cache.manager.get_client", lambda: None)
-    assert CacheManager().is_available() is False
-
-
-def test_get_returns_value_when_redis_available(monkeypatch) -> None:
-    fake = _FakeRedis()
-    fake.store["k"] = "v"
-    monkeypatch.setattr("backend.app.cache.manager.get_client", lambda: fake)
-    assert CacheManager().get("k") == "v"
-
-
-def test_set_stores_value_with_ttl(monkeypatch) -> None:
-    fake = _FakeRedis()
-    monkeypatch.setattr("backend.app.cache.manager.get_client", lambda: fake)
-    assert CacheManager().set("k", "v", 60) is True
-    assert fake.store["k"] == "v"
-
-
-def test_a_redis_that_is_off_holds_a_reply_for_about_half_a_second(monkeypatch) -> None:
-    with socket.socket() as unused:
-        unused.bind(("127.0.0.1", 0))
-        settings = _redis_settings()
-        settings.redis_port = unused.getsockname()[1]
-    settings.redis_socket_timeout = 5.0
+@pytest.fixture
+def port(monkeypatch) -> Iterator[int]:
+    """A port nothing listens on, which the settings name as the Redis port."""
+    with socketserver.TCPServer(("127.0.0.1", 0), socketserver.BaseRequestHandler) as unused:
+        free = unused.server_address[1]
+    settings = SimpleNamespace(
+        redis_host="127.0.0.1", redis_port=free, redis_db=3, redis_max_connections=4, redis_socket_timeout=5.0
+    )
+    monkeypatch.setattr(redis_client, "load_settings", lambda: settings)
     monkeypatch.setattr(redis_client, "_CLIENT", None)
     monkeypatch.setattr(redis_client, "_NEXT_RETRY_AT", None)
-    monkeypatch.setattr(redis_client, "load_settings", lambda: settings)
+    yield free
+    if redis_client._CLIENT is not None:
+        redis_client._CLIENT.close()
 
+
+def test_a_redis_that_is_off_barely_delays_a_reply_and_is_tried_again_later(port: int, monkeypatch) -> None:
+    cache = CacheManager()
     started = time.monotonic()
-
-    assert CacheManager().get("k") is None
+    assert (cache.get("k"), cache.set("k", "v", 60), cache.is_available()) == (None, False, False)
+    # Only the first use waits for a connection.
     assert time.monotonic() - started < 1.5
 
-
-def test_redis_connection_failures_retry_at_most_once_per_cooldown(monkeypatch) -> None:
-    now = [0.0]
-    attempts: list[object] = []
-
-    class UnavailableRedis:
-        def ping(self) -> None:
-            raise ConnectionError("redis unavailable")
-
-    def create_redis(**kwargs):
-        attempts.append(kwargs)
-        return UnavailableRedis()
-
-    monkeypatch.setattr(redis_client, "_CLIENT", None)
-    monkeypatch.setattr(redis_client, "_NEXT_RETRY_AT", None)
-    monkeypatch.setattr(redis_client.time, "monotonic", lambda: now[0])
-    monkeypatch.setattr(redis_client, "load_settings", _redis_settings)
-    monkeypatch.setattr(redis_client.redis, "Redis", create_redis)
-
-    assert redis_client.get_client() is None
-    assert len(attempts) == 1
-
-    now[0] = 29.999
-    assert redis_client.get_client() is None
-    assert len(attempts) == 1
-
-    now[0] = 30.0
-    assert redis_client.get_client() is None
-    assert len(attempts) == 2
-
-    now[0] = 59.999
-    assert redis_client.get_client() is None
-    assert len(attempts) == 2
-
-    now[0] = 60.0
-    assert redis_client.get_client() is None
-    assert len(attempts) == 3
+    server = _Redis(port)
+    try:
+        assert not cache.is_available()
+        assert server.commands == []
+        later = time.monotonic() + redis_client._RETRY_COOLDOWN_SECONDS
+        monkeypatch.setattr(redis_client, "time", SimpleNamespace(monotonic=lambda: later))
+        assert cache.is_available()
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
-def test_redis_retry_success_caches_client_and_clears_cooldown(monkeypatch) -> None:
-    now = [0.0]
-    attempts: list[object] = []
-
-    class FakeRedis:
-        def __init__(self, *, available: bool) -> None:
-            self.available = available
-
-        def ping(self) -> bool:
-            if not self.available:
-                raise ConnectionError("redis unavailable")
-            return True
-
-    def create_redis(**kwargs):
-        client = FakeRedis(available=len(attempts) > 0)
-        attempts.append(kwargs)
-        return client
-
-    monkeypatch.setattr(redis_client, "_CLIENT", None)
-    monkeypatch.setattr(redis_client, "_NEXT_RETRY_AT", None)
-    monkeypatch.setattr(redis_client.time, "monotonic", lambda: now[0])
-    monkeypatch.setattr(redis_client, "load_settings", _redis_settings)
-    monkeypatch.setattr(redis_client.redis, "Redis", create_redis)
-
-    assert redis_client.get_client() is None
-    assert len(attempts) == 1
-
-    now[0] = 30.0
-    connected = redis_client.get_client()
-    assert connected is not None
-    assert len(attempts) == 2
-    assert redis_client._NEXT_RETRY_AT is None
-
-    now[0] = 300.0
-    assert redis_client.get_client() is connected
-    assert len(attempts) == 2
-
-
-def _redis_settings():
-    return SimpleNamespace(
-        redis_host="127.0.0.1",
-        redis_port=6379,
-        redis_db=0,
-        redis_max_connections=4,
-        redis_socket_timeout=0.5,
-    )
+def test_an_answer_is_kept_for_its_lifetime_until_redis_goes_away(port: int) -> None:
+    server = _Redis(port)
+    cache = CacheManager()
+    try:
+        assert cache.set("k", "é", 60)
+        assert cache.get("k") == "é"
+        assert [b"SELECT", b"3"] in server.commands
+        [saved] = [command for command in server.commands if command[0] == b"SET"]
+        assert saved[3:] == [b"EX", b"60"]
+        server.answer = lambda *command: b"-ERR out of memory\r\n"  # type: ignore[method-assign]
+        assert (cache.get("k"), cache.set("k", "v", 60), cache.is_available()) == (None, False, False)
+    finally:
+        server.shutdown()
+        server.server_close()

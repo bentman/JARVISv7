@@ -10,7 +10,6 @@ import httpx
 import pytest
 from backend.app.cognition.prompt_envelope import PromptEnvelope, PromptSegment
 from backend.app.cognition.search_policy import SearchPlan
-from backend.app.routing.runtime_selector import NullLLMRuntime
 from backend.app.runtimes.llm.base import LLMBase, ToolCall, ToolDefinition
 from backend.app.runtimes.llm.local_runtime import GenieXLLM, LlamaCppLLM
 from backend.app.runtimes.llm.ollama_runtime import OllamaLLM
@@ -313,11 +312,6 @@ def test_ollama_is_used_only_when_enabled_and_running(server: _Server) -> None:
     assert "404" in enabled.reason
     server.replies["/api/tags"] = {"models": []}
     assert enabled.is_available() is True
-
-
-def test_asking_without_a_runtime_says_why_there_is_none() -> None:
-    with pytest.raises(RuntimeError, match="no runtime"):
-        NullLLMRuntime("no runtime").generate_envelope(_USER)
 
 
 def _geniex_reply(*deltas, prompt_tokens=20):

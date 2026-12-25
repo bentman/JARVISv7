@@ -2,10 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from backend.app.runtimes.llm.base import LLMBase
-from backend.app.runtimes.llm.local_runtime import LlamaCppLLM
-from backend.app.runtimes.llm.ollama_runtime import OllamaLLM
-
 
 @dataclass(frozen=True, slots=True)
 class SelectionTrace:
@@ -18,52 +14,3 @@ class SelectionTrace:
     base_url: str | None = None
     selected_reason: str | None = None
     degraded_reason: str | None = None
-
-
-class NullLLMRuntime(LLMBase):
-    def __init__(self, reason: str) -> None:
-        self.reason = reason
-
-    def runtime_name(self) -> str:
-        return "null"
-
-    def is_available(self) -> bool:
-        return False
-
-    def generate(self, prompt: str, **kwargs: object) -> str:
-        raise RuntimeError(self.reason)
-
-
-def select_llm(
-    local: LlamaCppLLM | None = None,
-    ollama: OllamaLLM | None = None,
-) -> tuple[LLMBase, SelectionTrace]:
-    local_runtime = local or LlamaCppLLM()
-    if local_runtime.is_available():
-        return local_runtime, _local_trace(local_runtime, "local llama.cpp available")
-    local_degraded_reason = getattr(local_runtime, "reason", "local llama.cpp unavailable")
-
-    ollama_runtime = ollama or OllamaLLM()
-    if ollama_runtime.is_available():
-        return ollama_runtime, SelectionTrace(
-            "ollama",
-            ollama_runtime.reason,
-            degraded_reason=local_degraded_reason,
-        )
-
-    reason = f"no LLM runtime available; local={local_degraded_reason}; ollama={ollama_runtime.reason}"
-    return NullLLMRuntime(reason), SelectionTrace("null", reason)
-
-
-def _local_trace(local: LlamaCppLLM, reason: str) -> SelectionTrace:
-    return SelectionTrace(
-        runtime_name=local.runtime_name(),
-        reason=reason,
-        model_id=getattr(local, "model", None),
-        route=getattr(local, "route", None),
-        serve_profile_id=getattr(local, "serve_profile_id", None),
-        accelerator=getattr(local, "accelerator", None),
-        base_url=getattr(local, "base_url", None),
-        selected_reason=getattr(local, "selected_reason", None),
-        degraded_reason=getattr(local, "reason", None),
-    )

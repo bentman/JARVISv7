@@ -23,15 +23,6 @@ class CacheManager:
         except Exception:
             return False
 
-    def delete(self, key: str) -> bool:
-        client = get_client()
-        if client is None:
-            return False
-        try:
-            return bool(client.delete(key))
-        except Exception:
-            return False
-
     def is_available(self) -> bool:
         client = get_client()
         if client is None:
