@@ -3,118 +3,74 @@ from __future__ import annotations
 import json
 
 from backend.app.artifacts.turn_artifact import TurnArtifact
-from backend.app.cognition.memory_extraction import (
-    EXTRACTION_MAX_TOKENS,
-    MAX_EXTRACTION_TURNS,
-    MAX_TURN_FIELD_CHARS,
-    MemoryCandidateExtractor,
-)
+from backend.app.cognition.memory_extraction import MAX_TURN_FIELD_CHARS, MemoryCandidateExtractor
+from backend.app.cognition.prompt_chat_renderer import render_chat_prompt
 from backend.app.cognition.prompt_envelope import PromptEnvelope
 from backend.app.memory.curation_contract import (
     MAX_CANDIDATES,
-    MAX_MODEL_EVIDENCE_REFS,
     MAX_MODEL_EXCERPT_CHARS,
-    MAX_MODEL_OUTPUT_CHARS,
     MAX_MODEL_TEXT_CHARS,
     MAX_MODEL_TURN_ID_CHARS,
 )
 from backend.app.runtimes.llm.base import LLMBase
 
 
-class FakeEnvelopeLLM(LLMBase):
+class ScriptedLLM(LLMBase):
     def __init__(self, output: str) -> None:
         self.output = output
-        self.envelope: PromptEnvelope | None = None
+        self.envelopes: list[PromptEnvelope] = []
 
     def generate(self, prompt: str, **kwargs: object) -> str:
-        raise AssertionError("extractor must use generate_envelope")
+        raise AssertionError("extraction must keep trusted and untrusted text apart")
 
     def generate_envelope(self, envelope: PromptEnvelope, **kwargs: object) -> str:
-        self.envelope = envelope
+        self.envelopes.append(envelope)
         return self.output
 
     def is_available(self) -> bool:
         return True
 
     def runtime_name(self) -> str:
-        return "fake"
+        return "scripted"
 
 
-def test_extractor_uses_trusted_contract_untrusted_bounded_evidence() -> None:
-    llm = FakeEnvelopeLLM('{"candidates":[]}')
-    turns = tuple(
-        TurnArtifact(
-            turn_id=f"turn-{index}",
-            session_id="session-1",
-            input_modality="text",
-            final_state="IDLE",
-            transcript="x" * 600,
-            response_text="response",
-        )
-        for index in range(14)
+def _turn(index: int, transcript: str, failure: str | None = None) -> TurnArtifact:
+    return TurnArtifact(
+        turn_id=f"turn-{index}", session_id="session-1", input_modality="text", final_state="IDLE",
+        transcript=transcript, response_text="Noted.", failure_reason=failure,
     )
 
-    result = MemoryCandidateExtractor(llm).extract(
-        session_id="session-1",
-        turns=turns,
-    )
 
-    assert result.proposals == ()
-    assert len(result.persisted_turns) == MAX_EXTRACTION_TURNS
-    assert result.persisted_turns[0].turn_id == "turn-12"
-    assert len(result.persisted_turns[0].transcript or "") == MAX_TURN_FIELD_CHARS
-    assert llm.envelope is not None
-    assert llm.envelope.generation == {"max_tokens": EXTRACTION_MAX_TOKENS}
-    assert [(segment.authority, segment.trusted) for segment in llm.envelope.segments] == [
-        ("application", True),
-        ("output", True),
-        ("session", False),
-        ("user", False),
+def test_memories_are_proposed_from_the_end_of_the_session_as_untrusted_text() -> None:
+    evidence = {"source_turn_id": "turn-3", "source_field": "transcript", "excerpt": "I prefer tea"}
+    llm = ScriptedLLM(json.dumps({"candidates": [{"text": "Prefers tea.", "evidence_refs": [evidence]}]}))
+    turns = (_turn(1, "an older remark"), _turn(2, "x" * 600, "model stopped"), _turn(3, "I prefer tea"))
+
+    result = MemoryCandidateExtractor(llm).extract(session_id="session-1", turns=turns)
+
+    assert [proposal.text for proposal in result.proposals] == ["Prefers tea."]
+    assert [(turn.turn_id, turn.transcript) for turn in result.persisted_turns] == [
+        ("turn-2", "x" * MAX_TURN_FIELD_CHARS),
+        ("turn-3", "I prefer tea"),
     ]
-    session_payload = json.loads(llm.envelope.segments[2].text)
-    assert session_payload["turns"][0]["turn_id"] == "turn-12"
-    instruction = llm.envelope.segments[0].text
-    assert "stable first-person preferences" in instruction
-    assert "would remain useful across sessions" in instruction
-    assert "Do not summarize ordinary conversation" in instruction
-    assert "uncertain inferences" in instruction
-    contract = llm.envelope.segments[1].text
-    assert "text (1..96 chars), evidence_refs" in contract
-    assert "kind" not in contract
-    assert "claim_key" not in contract
-    assert "relation" not in contract
-    assert "confidence" not in contract
-    assert "importance" not in contract
-    assert "source_field (transcript)" in contract
-    assert "response_text" not in contract
+    [envelope] = llm.envelopes
+    assert [part.authority for part in envelope.segments if part.trusted] == ["application", "output"]
+    prompt = render_chat_prompt(envelope)
+    assert "I prefer tea" in prompt.user_text and "I prefer tea" not in prompt.system_text
+    session = json.loads(next(part.text for part in envelope.segments if part.authority == "session"))
+    assert [(turn["turn_id"], turn["failed"]) for turn in session["turns"]] == [("turn-2", True), ("turn-3", False)]
 
 
-def test_extraction_budget_covers_maximum_valid_bounded_output() -> None:
-    candidate = {
-        "text": "x" * MAX_MODEL_TEXT_CHARS,
-        "evidence_refs": [
-            {
-                "source_turn_id": "t" * MAX_MODEL_TURN_ID_CHARS,
-                "source_field": "transcript",
-                "excerpt": "e" * MAX_MODEL_EXCERPT_CHARS,
-            }
-        ]
-        * MAX_MODEL_EVIDENCE_REFS,
-    }
-    raw_output = json.dumps(
-        {"candidates": [candidate] * MAX_CANDIDATES},
-        separators=(",", ":"),
-    )
-    raw_output += " " * (MAX_MODEL_OUTPUT_CHARS - len(raw_output))
-    assert len(raw_output) == MAX_MODEL_OUTPUT_CHARS
+def test_the_model_is_told_the_limits_its_answer_is_checked_against() -> None:
+    llm = ScriptedLLM('{"candidates":[]}')
 
-    llm = FakeEnvelopeLLM(raw_output)
-    result = MemoryCandidateExtractor(llm).extract(
-        session_id="session-1",
-        turns=(),
-    )
+    MemoryCandidateExtractor(llm).extract(session_id="session-1", turns=())
 
-    assert len(result.proposals) == MAX_CANDIDATES
-    assert len(raw_output) <= EXTRACTION_MAX_TOKENS
-    assert llm.envelope is not None
-    assert llm.envelope.generation == {"max_tokens": EXTRACTION_MAX_TOKENS}
+    contract = render_chat_prompt(llm.envelopes[0]).system_text
+    for limit in (
+        f"0..{MAX_CANDIDATES} objects",
+        f"text (1..{MAX_MODEL_TEXT_CHARS} chars)",
+        f"source_turn_id (1..{MAX_MODEL_TURN_ID_CHARS} chars)",
+        f"1..{MAX_MODEL_EXCERPT_CHARS} char substring",
+    ):
+        assert limit in contract

@@ -7,13 +7,13 @@ from backend.app.personality.policy import PersonalityPolicy
 
 Modality = Literal["text", "voice"]
 
-_GENERIC_ACK_RE = re.compile(r"^(?:sure|okay|ok|certainly|absolutely)[,.!\s]+", re.IGNORECASE)
+_GENERIC_ACK_RE = re.compile(r"^(?:sure|okay|ok|certainly|absolutely)[,.!]+\s+(?=\S)", re.IGNORECASE)
 
 
 def apply_personality_style_guard(text: str, policy: PersonalityPolicy, *, modality: Modality) -> str:
-    cleaned = " ".join(text.split())
+    cleaned = text.strip()
     if _prefers_trimmed_acknowledgment(policy, modality):
-        cleaned = _GENERIC_ACK_RE.sub("", cleaned).lstrip()
+        cleaned = _GENERIC_ACK_RE.sub("", cleaned)
     return cleaned
 
 

@@ -118,7 +118,7 @@ class ContinuityPacketBuilder:
 def _bounded(value: str | None, max_chars: int) -> str | None:
     if not value:
         return None
-    text = value.strip()
+    text = " ".join(value.split())
     if len(text) <= max_chars:
         return text
     return text[: max_chars - 1].rstrip() + "..."

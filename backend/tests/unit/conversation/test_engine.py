@@ -235,7 +235,7 @@ def _hello_world() -> tuple[np.ndarray, int]:
 
 def test_a_text_turn_answers_in_the_persona_and_keeps_its_formatting(tmp_path):
     manager = _manager(tmp_path)
-    llm = FakeLLM("Sure, here is `some code` and **bold text**.")
+    llm = FakeLLM("Sure, here is **a list**:\n\n- one\n  - `two`")
 
     result = _engine(llm=llm, session_manager=manager).run_text_turn("hello world")
 
@@ -343,7 +343,7 @@ def test_a_follow_up_sees_the_last_exchange_and_bounded_working_memory(tmp_path)
     engine = _engine(session_manager=manager, llm=llm, write_policy=WritePolicy(max_working_memory_entries=2))
 
     for number in ("one", "two", "three", "four"):
-        llm.response = f"answer {number}"
+        llm.response = f"answer\n\n{number}"
         engine.run_text_turn(f"question {number}")
 
     first, last = llm.prompts[0], llm.prompts[3]

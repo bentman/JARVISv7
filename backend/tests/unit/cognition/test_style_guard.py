@@ -1,26 +1,25 @@
 from __future__ import annotations
 
-from backend.app.cognition.style_guard import apply_personality_style_guard
-from backend.app.personality.loader import load_default_personality, load_personality_profile
+import pytest
+from backend.app.cognition.style_guard import Modality, apply_personality_style_guard
+from backend.app.personality.loader import load_personality_profile
 from backend.app.personality.policy import compile_personality_policy
 
 
-def test_style_guard_is_deterministic():
-    policy = compile_personality_policy(load_default_personality())
+@pytest.mark.parametrize("modality", ["text", "voice"])
+@pytest.mark.parametrize(
+    ("profile", "reply", "shown"),
+    [
+        ("default", "Sure, ready now.", "Sure, ready now."),
+        ("concise", "Sure, ready now.", "ready now."),
+        ("concise", "Okay.\n\n- one\n- two", "- one\n- two"),
+        ("concise", "Sure!", "Sure!"),
+        ("concise", "Absolutely not.", "Absolutely not."),
+    ],
+)
+def test_only_a_no_intro_personality_drops_an_opening_pleasantry(
+    profile: str, modality: Modality, reply: str, shown: str
+) -> None:
+    policy = compile_personality_policy(load_personality_profile(profile))
 
-    first = apply_personality_style_guard("Sure, ready now.", policy, modality="voice")
-    second = apply_personality_style_guard("Sure, ready now.", policy, modality="voice")
-
-    assert first == second
-
-
-def test_style_guard_trims_generic_voice_acknowledgment_for_concise_no_intro_profile():
-    policy = compile_personality_policy(load_personality_profile("concise"))
-
-    assert apply_personality_style_guard("Sure, ready now.", policy, modality="voice") == "ready now."
-
-
-def test_style_guard_preserves_text_acknowledgment_for_default_profile():
-    policy = compile_personality_policy(load_default_personality())
-
-    assert apply_personality_style_guard("Sure, ready now.", policy, modality="text") == "Sure, ready now."
+    assert apply_personality_style_guard(reply, policy, modality=modality) == shown
