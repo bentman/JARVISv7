@@ -1,138 +1,60 @@
 from __future__ import annotations
 
-import ast
 import json
-from dataclasses import dataclass
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from backend.app.core.capabilities import CapabilityFlags, HardwareProfile
+from backend.app.core.paths import REPO_ROOT
 from backend.app.services.startup_context import ProfileContext, StartupContext
 from scripts import bootstrap
 
-
-@dataclass(slots=True)
-class _Report:
-    profile: HardwareProfile
-    flags: CapabilityFlags
+STEPS = ["profile", "provision", "ensure_models", "preflight", "validate_profile", "desktop"]
 
 
-def _fake_report() -> _Report:
-    return _Report(
-        profile=HardwareProfile(arch="amd64", os_name="windows"),
-        flags=CapabilityFlags(supports_local_stt=True),
-    )
+def test_setup_starts_on_a_python_with_no_packages() -> None:
+    """`-S` hides the installed packages; the first two steps are what install them."""
+    code = "from scripts import bootstrap, provision; bootstrap._load_profile_context(); provision.main(['explain'])"
+    result = subprocess.run([sys.executable, "-S", "-c", code], cwd=REPO_ROOT, capture_output=True, text=True, check=False)
+
+    assert result.returncode == 0, result.stderr
+    assert "hw-cpu-base: " in result.stdout
 
 
-def _fake_preflight() -> SimpleNamespace:
-    return SimpleNamespace(
-        tokens=["import:onnxruntime"],
-        dll_discovery_log=[],
-        probe_errors={},
-    )
+@pytest.mark.parametrize("failing", [None, *STEPS])
+def test_setup_stops_at_the_step_that_failed(
+    context: StartupContext, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], failing: str | None
+) -> None:
+    def profile() -> ProfileContext:
+        if failing == "profile":
+            raise RuntimeError("no hardware report")
+        return ProfileContext(report=context.report, profile=context.profile, extras=context.extras)
 
+    def run(command: list[str], **_kwargs: object) -> SimpleNamespace:
+        step = {"provision.py": "provision", "ensure_models.py": "ensure_models"}.get(
+            Path(command[1]).name, "validate_profile"
+        )
+        return SimpleNamespace(returncode=5 if step == failing else 0)
 
-def _fake_preflight_helpers():
-    return (
-        lambda profile, extras: _fake_preflight(),
-        lambda preflight, profile: ("cpu", True, "stt ready"),
-        lambda preflight, profile: ("cpu", True, "tts ready"),
-        lambda preflight, profile: ("ollama", True, "llm ready"),
-        lambda preflight, profile: ("cpu", True, "wake ready"),
-    )
-
-
-def _fake_profile_context() -> ProfileContext:
-    report = _fake_report()
-    return ProfileContext(report=report, profile=report.profile, extras=["hw-cpu-base"])  # type: ignore[arg-type]
-
-
-def _fake_startup_context() -> StartupContext:
-    profile_context = _fake_profile_context()
-    return StartupContext(
-        report=profile_context.report,
-        profile=profile_context.profile,
-        extras=profile_context.extras,
-        preflight=_fake_preflight(),  # type: ignore[arg-type]
-        readiness={
-            "stt": ("cpu", True, "stt ready"),
-            "tts": ("cpu", True, "tts ready"),
-            "llm": ("ollama", True, "llm ready"),
-            "wake": ("cpu", True, "wake ready"),
-        },
-    )
-
-
-def test_bootstrap_has_no_dependency_bearing_checkpoint4_top_level_imports() -> None:
-    source = Path(bootstrap.__file__).read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    top_level_imports = {
-        node.module
-        for node in tree.body
-        if isinstance(node, ast.ImportFrom) and node.module is not None
-    }
-
-    assert "backend.app.hardware.preflight" not in top_level_imports
-    assert "backend.app.hardware.readiness" not in top_level_imports
-    assert "select_llm_model" not in source
-    assert "scripts/ensure_models.py" in source
-
-
-def test_bootstrap_halts_on_profiler_failure(monkeypatch, capsys) -> None:
+    if failing == "preflight":
+        context.preflight.probe_errors["onnxruntime"] = "import failed"
+    monkeypatch.setattr(bootstrap, "_load_profile_context", profile)
+    monkeypatch.setattr(bootstrap, "_complete_startup_context", lambda _context: context)
+    monkeypatch.setattr(bootstrap.subprocess, "run", run)
     monkeypatch.setattr(
-        bootstrap,
-        "_load_profile_context",
-        lambda: (_ for _ in ()).throw(RuntimeError("boom")),
+        bootstrap, "_setup_desktop", lambda dry_run: (5, False, "npm failed") if failing == "desktop" else (0, True, "ready")
     )
 
-    exit_code = bootstrap.main(["--dry-run"])
-    output = capsys.readouterr().out
+    code = bootstrap.main([])
 
-    assert exit_code == 1
-    assert "[CHECKPOINT 1/6] profile -> FAIL" in output
-    assert "boom" in output
-
-
-def test_bootstrap_halts_on_provision_failure_with_checkpoint_reason(monkeypatch, capsys) -> None:
-    monkeypatch.setattr(bootstrap, "_load_profile_context", _fake_profile_context)
-    monkeypatch.setattr(bootstrap, "_complete_startup_context", lambda context: _fake_startup_context())
-    monkeypatch.setattr(
-        bootstrap.subprocess,
-        "run",
-        lambda command, **kwargs: SimpleNamespace(
-            returncode=1 if "provision.py" in " ".join(command) else 0
-        ),
-    )
-
-    exit_code = bootstrap.main([])
-    output = capsys.readouterr().out
-
-    assert exit_code == 1
-    assert "[CHECKPOINT 2/6] provision -> FAIL" in output
-
-
-def test_bootstrap_checkpoint_numbering_is_stable(monkeypatch, capsys) -> None:
-    monkeypatch.setattr(bootstrap, "_load_profile_context", _fake_profile_context)
-    monkeypatch.setattr(bootstrap, "_complete_startup_context", lambda context: _fake_startup_context())
-    monkeypatch.setattr(
-        bootstrap.subprocess,
-        "run",
-        lambda command, **kwargs: SimpleNamespace(returncode=0),
-    )
-    monkeypatch.setattr(bootstrap, "_setup_desktop", lambda dry_run: (0, True, "ready"))
-
-    exit_code = bootstrap.main([])
-    output = capsys.readouterr().out.splitlines()
-
-    assert exit_code == 0
-    assert [line.split("]")[0] for line in output if line.startswith("[CHECKPOINT")] == [
-        "[CHECKPOINT 1/6",
-        "[CHECKPOINT 2/6",
-        "[CHECKPOINT 3/6",
-        "[CHECKPOINT 4/6",
-        "[CHECKPOINT 5/6",
-        "[CHECKPOINT 6/6",
+    assert code == (0 if failing is None else 1 if failing in ("profile", "preflight") else 5)
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("[CHECKPOINT")]
+    reached = STEPS if failing is None else STEPS[: STEPS.index(failing) + 1]
+    assert [line.split(" (")[0] for line in lines] == [
+        f"[CHECKPOINT {number}/6] {step} -> {'FAIL' if step == failing else 'PASS'}"
+        for number, step in enumerate(reached, start=1)
     ]
 
 

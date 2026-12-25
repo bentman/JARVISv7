@@ -1,345 +1,179 @@
 from __future__ import annotations
 
+import re
+import sys
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
-from backend.app.core.capabilities import HardwareProfile
+from backend.app.core.capabilities import CapabilityFlags, FullCapabilityReport, HardwareProfile
 from backend.app.core.settings import Settings
 from backend.app.hardware.llama_runtime import LlamaRuntimeError
 from scripts import provision
 
+NVIDIA = {"gpu_available": True, "gpu_vendor": "nvidia", "cuda_available": True}
+WINDOWS_CUDA = HardwareProfile(os_name="windows", arch="amd64", **NVIDIA)
+LINUX_CUDA = HardwareProfile(os_name="linux", arch="amd64", **NVIDIA)
+LINUX_ARM = HardwareProfile(os_name="linux", arch="arm64")
+SNAPDRAGON = HardwareProfile(os_name="windows", arch="arm64", npu_available=True, npu_vendor="qualcomm")
+
 
 @pytest.fixture(autouse=True)
-def _llm_server_present(monkeypatch: pytest.MonkeyPatch) -> None:
+def _nothing_is_installed_for_real(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(provision, "load_settings", lambda: Settings(use_local_model=True))
     monkeypatch.setattr(provision, "_installed_llm_server", lambda *_args: "present")
-    monkeypatch.setattr(
-        provision, "_run_server_install", lambda *_args: pytest.fail("a present server must not be installed")
-    )
+    monkeypatch.setattr(provision, "_run_pip_install", lambda *_args: pytest.fail("packages must not be installed"))
+    monkeypatch.setattr(provision, "_run_server_install", lambda *_args: pytest.fail("a server must not be installed"))
 
 
-def _profile(arch: str) -> HardwareProfile:
-    return HardwareProfile(arch=arch)
+def _detect(monkeypatch: pytest.MonkeyPatch, profile: HardwareProfile) -> None:
+    report = FullCapabilityReport(profile=profile, flags=CapabilityFlags())
+    monkeypatch.setattr(provision, "_load_profiler", lambda: lambda: report)
 
 
-def _arm64_qnn_profile() -> HardwareProfile:
-    return HardwareProfile(arch="arm64", npu_available=True, npu_vendor="qualcomm")
+@pytest.mark.parametrize(
+    ("profile", "runtimes"),
+    [
+        (replace(WINDOWS_CUDA, cuda_available=False, gpu_available=False, gpu_vendor=None), {"onnxruntime"}),
+        (WINDOWS_CUDA, {"onnxruntime_gpu"}),
+        (LINUX_CUDA, {"onnxruntime"}),
+        (LINUX_ARM, {"onnxruntime"}),
+        (SNAPDRAGON, {"onnxruntime", "onnxruntime_qnn"}),
+    ],
+    ids=["windows cpu", "windows cuda", "linux cuda", "linux arm", "snapdragon"],
+)
+def test_each_host_gets_speech_packages_and_one_matching_runtime(profile: HardwareProfile, runtimes: set[str]) -> None:
+    names = provision._expected_distribution_names(profile)
+
+    assert {name for name in names if name.startswith("onnxruntime")} == runtimes
+    assert {"onnx_asr", "kokoro_onnx", "sounddevice", "fastapi"} <= names
 
 
-def _linux_cuda_profile() -> HardwareProfile:
-    return HardwareProfile(
-        os_name="linux",
-        arch="amd64",
-        gpu_available=True,
-        gpu_vendor="nvidia",
-        cuda_available=True,
-    )
-
-
-def _windows_cuda_profile() -> HardwareProfile:
-    return HardwareProfile(
-        os_name="windows",
-        arch="amd64",
-        gpu_available=True,
-        gpu_vendor="nvidia",
-        cuda_available=True,
-    )
-
-
-def _report_for(profile: HardwareProfile):
-    return type("R", (), {"profile": profile, "flags": None})()
-
-
-def test_dry_run_prints_plan_and_does_not_install(monkeypatch, capsys) -> None:
-    monkeypatch.setattr(provision, "_load_profiler", lambda: lambda: _report_for(_profile("amd64")))
-    monkeypatch.setattr(
-        provision,
-        "_run_pip_install",
-        lambda command: (_ for _ in ()).throw(AssertionError("install called")),
-    )
-
-    exit_code = provision.main(["dry-run"])
-    output = capsys.readouterr().out
-
-    assert exit_code == 0
-    assert "pip install -e" in output
-    assert "hw-x64-base" in output
-
-
-def test_linux_cuda_dry_run_keeps_cpu_ort_voice_extra(monkeypatch, capsys) -> None:
-    profile = _linux_cuda_profile()
-    monkeypatch.setattr(provision, "_load_profiler", lambda: lambda: _report_for(profile))
-
-    exit_code = provision.main(["dry-run"])
-    output = capsys.readouterr().out
-    names = {
-        provision._normalize_requirement_name(requirement)
-        for requirement in provision._selected_requirement_specs(profile)
-    }
-
-    assert exit_code == 0
-    assert "hw-x64-ort-cpu" in output
-    assert "hw-gpu-nvidia-cuda" in output
-    assert "onnxruntime" in names
-    assert "onnxruntime_gpu" not in names
-
-
-def test_explain_prints_reasons_for_each_extra(monkeypatch, capsys) -> None:
-    monkeypatch.setattr(provision, "_load_profiler", lambda: lambda: _report_for(_profile("arm64")))
-
-    exit_code = provision.main(["explain"])
-    output = capsys.readouterr().out
-
-    assert exit_code == 0
-    assert "hw-arm64-base" in output
-    assert "arch=arm64" in output
-
-
-def test_install_composes_correct_pip_command_from_resolver(monkeypatch, capsys) -> None:
-    monkeypatch.setattr(provision, "_load_profiler", lambda: lambda: _report_for(_profile("amd64")))
-    monkeypatch.setattr(provision, "_run_pip_install", lambda command: 0)
-
-    exit_code = provision.main(["install", "--dry-run"])
-    output = capsys.readouterr().out
-
-    assert exit_code == 0
-    assert provision._build_pip_install_command(["hw-cpu-base", "hw-x64-base", "hw-x64-ort-cpu"]) == [
-        provision.sys.executable,
-        "-m",
-        "pip",
-        "install",
-        "-e",
-        ".[hw-cpu-base,hw-x64-base,hw-x64-ort-cpu]",
-    ]
-    assert "pip install -e" in output
-
-
-def test_lock_emits_requirements_txt_with_generated_marker_comment(
-    monkeypatch,
-    tmp_path,
-    capsys,
+def test_the_plan_is_shown_without_installing_and_a_failed_install_stops_setup(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    _detect(monkeypatch, LINUX_ARM)
+    command = f"{sys.executable} -m pip install -e .[hw-cpu-base,hw-arm64-base"
+
+    for arguments in (["dry-run"], ["install", "--dry-run"], ["--dry-run", "install"], ["explain"]):
+        assert provision.main(arguments) == 0
+        output = capsys.readouterr().out
+        assert ("hw-arm64-base: arch=arm64" in output) == (arguments[0] in ("dry-run", "explain"))
+        assert (command in output) == ("llm_server=present" in output) == (arguments != ["explain"])
+
+    monkeypatch.setattr(provision, "_run_pip_install", lambda _command: 7)
+    assert provision.main(["install"]) == 7
+    assert "llm_server" not in capsys.readouterr().out
+
+
+def test_lock_writes_the_base_requirements(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     target = tmp_path / "requirements.txt"
     monkeypatch.setattr(provision, "REQUIREMENTS_PATH", target)
-    monkeypatch.setattr(provision, "_load_profiler", lambda: lambda: _report_for(_profile("amd64")))
-    monkeypatch.setattr(provision, "_read_base_requirements", lambda: ["fastapi>=0.110"])
+    _detect(monkeypatch, LINUX_ARM)
 
-    for dry_run in (["lock", "--dry-run"], ["--dry-run", "lock"]):
-        assert provision.main(dry_run) == 0
+    for arguments in (["lock", "--dry-run"], ["--dry-run", "lock"]):
+        assert provision.main(arguments) == 0
         assert not target.exists()
 
-    exit_code = provision.main(["lock"])
+    assert provision.main(["lock"]) == 0
+    lines = target.read_text(encoding="utf-8").splitlines()
+    assert lines[0].startswith("# Generated by scripts/provision.py lock")
+    assert lines[3:] == provision._read_base_requirements()
+
+
+@pytest.mark.parametrize(
+    ("installed", "pip_check", "message"),
+    [
+        ({}, (0, "No broken requirements found."), None),
+        ({"python-dotenv": None}, (0, ""), "missing=['python_dotenv']"),
+        ({"pinned.package": "2.0.0"}, (0, ""), "version_mismatches=[('pinned_package', '1.0.0', '2.0.0')]"),
+        ({}, (1, "kokoro-onnx requires onnxruntime"), "pip_check=FAIL\nkokoro-onnx requires onnxruntime"),
+    ],
+    ids=["complete", "missing package", "wrong pinned version", "conflict"],
+)
+def test_verify_names_what_is_wrong_with_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    installed: dict[str, str | None],
+    pip_check: tuple[int, str],
+    message: str | None,
+) -> None:
+    _detect(monkeypatch, SNAPDRAGON)
+    requirements = [*provision._read_base_requirements(), "pinned.package[extra]==1.0.0"]
+    monkeypatch.setattr(provision, "_read_base_requirements", lambda: requirements)
+    present: dict[str, str | None] = {
+        re.split(r"[\[<>=;! ]", requirement)[0]: "1.0.0" for requirement in provision._selected_requirement_specs(SNAPDRAGON)
+    }
+    present.update(installed)
+    monkeypatch.setattr(
+        provision.importlib.metadata,
+        "distributions",
+        lambda: [SimpleNamespace(metadata={"Name": name}, version=version) for name, version in present.items() if version],
+    )
+    monkeypatch.setattr(provision, "_run_pip_check", lambda: pip_check)
+
+    assert provision.main(["verify"]) == int(message is not None)
     output = capsys.readouterr().out
-
-    assert exit_code == 0
-    assert target.exists()
-    assert target.read_text(encoding="utf-8").startswith("# Generated by scripts/provision.py lock")
-    assert "fastapi>=0.110" in target.read_text(encoding="utf-8")
-    assert "wrote" in output
-
-
-def test_base_requirements_keep_sounddevice_without_soundfile() -> None:
-    base_requirements = provision._read_base_requirements()
-    requirement_names = {provision._normalize_requirement_name(req) for req in base_requirements}
-
-    assert "sounddevice" in requirement_names
-    assert "soundfile" not in requirement_names
-
-
-def test_linux_arm64_resolves_cpu_ort_without_gpu_ort() -> None:
-    requirements = provision._selected_requirement_specs(
-        HardwareProfile(os_name="linux", arch="arm64")
-    )
-    names = {provision._normalize_requirement_name(requirement) for requirement in requirements}
-
-    assert {"onnxruntime", "onnx_asr", "kokoro_onnx"} <= names
-    assert "onnxruntime_gpu" not in names
-
-
-def test_linux_cuda_selected_requirements_keep_cpu_ort_without_gpu_ort() -> None:
-    requirements = provision._selected_requirement_specs(_linux_cuda_profile())
-    names = {provision._normalize_requirement_name(requirement) for requirement in requirements}
-
-    assert "onnxruntime" in names
-    assert "kokoro_onnx" in names
-    assert "onnxruntime_gpu" not in names
-
-
-def test_windows_cuda_selected_requirements_keep_gpu_ort() -> None:
-    requirements = provision._selected_requirement_specs(_windows_cuda_profile())
-    names = {provision._normalize_requirement_name(requirement) for requirement in requirements}
-
-    assert "onnxruntime_gpu" in names
-    assert "onnxruntime" not in names
-
-
-def test_verify_reports_drift_when_installed_set_differs(monkeypatch, capsys) -> None:
-    monkeypatch.setattr(provision, "_load_profiler", lambda: lambda: _report_for(_profile("amd64")))
-    monkeypatch.setattr(provision, "_installed_distribution_versions", lambda: {"fastapi": "1.0", "uvicorn": "1.0"})
-    monkeypatch.setattr(provision, "_run_pip_check", lambda: (0, "No broken requirements found."))
-
-    exit_code = provision.main(["verify"])
-    output = capsys.readouterr().out
-
-    assert exit_code == 1
-    assert "missing" in output
-
-
-def test_verify_reports_version_drift_for_exact_pins(monkeypatch, capsys) -> None:
-    monkeypatch.setattr(provision, "_load_profiler", lambda: lambda: _report_for(_profile("amd64")))
-    monkeypatch.setattr(
-        provision,
-        "_expected_distribution_names",
-        lambda profile: {"example_exact"},
-    )
-    monkeypatch.setattr(
-        provision,
-        "_expected_exact_distribution_versions",
-        lambda profile: {
-            "example_exact": "1.0.0",
-        },
-    )
-    monkeypatch.setattr(
-        provision,
-        "_installed_distribution_versions",
-        lambda: {"example_exact": "2.0.0"},
-    )
-    monkeypatch.setattr(provision, "_run_pip_check", lambda: (0, "No broken requirements found."))
-
-    exit_code = provision.main(["verify"])
-    output = capsys.readouterr().out
-
-    assert exit_code == 1
-    assert "version_mismatches" in output
-    assert "example_exact" in output
-
-
-def test_verify_reports_pip_check_failure(monkeypatch, capsys) -> None:
-    monkeypatch.setattr(provision, "_load_profiler", lambda: lambda: _report_for(_profile("amd64")))
-    monkeypatch.setattr(provision, "_expected_distribution_names", lambda profile: set())
-    monkeypatch.setattr(provision, "_expected_exact_distribution_versions", lambda profile: {})
-    monkeypatch.setattr(provision, "_installed_distribution_versions", lambda: {})
-    monkeypatch.setattr(
-        provision,
-        "_run_pip_check",
-        lambda: (1, "kokoro-onnx 0.5.0 requires onnxruntime, which is not installed."),
-    )
-
-    exit_code = provision.main(["verify"])
-    output = capsys.readouterr().out
-
-    assert exit_code == 1
-    assert "pip_check=FAIL" in output
-    assert "kokoro-onnx" in output
-
-
-def test_verify_accepts_linux_cuda_selected_dependency_set(monkeypatch, capsys) -> None:
-    profile = _linux_cuda_profile()
-    expected_names = provision._expected_distribution_names(profile)
-    expected_versions = provision._expected_exact_distribution_versions(profile)
-
-    monkeypatch.setattr(provision, "_load_profiler", lambda: lambda: _report_for(profile))
-    monkeypatch.setattr(
-        provision,
-        "_installed_distribution_versions",
-        lambda: {name: expected_versions.get(name, "1.0.0") for name in expected_names},
-    )
-    monkeypatch.setattr(provision, "_run_pip_check", lambda: (0, "No broken requirements found."))
-
-    exit_code = provision.main(["verify"])
-    output = capsys.readouterr().out
-
-    assert exit_code == 0
-    assert "onnxruntime" in output
-    assert "onnxruntime_gpu" not in output
-    assert "missing" not in output
-
-
-def test_verify_accepts_paired_onnxruntime_with_arm64_qnn(monkeypatch, capsys) -> None:
-    monkeypatch.setattr(provision, "_load_profiler", lambda: lambda: _report_for(_arm64_qnn_profile()))
-    monkeypatch.setattr(
-        provision,
-        "_expected_distribution_names",
-        lambda profile: {"onnxruntime", "onnxruntime_qnn"},
-    )
-    monkeypatch.setattr(
-        provision,
-        "_expected_exact_distribution_versions",
-        lambda profile: {},
-    )
-    monkeypatch.setattr(
-        provision,
-        "_installed_distribution_versions",
-        lambda: {"onnxruntime": "1.24.4", "onnxruntime_qnn": "2.3.0"},
-    )
-    monkeypatch.setattr(provision, "_run_pip_check", lambda: (0, "No broken requirements found."))
-
-    exit_code = provision.main(["verify"])
-    output = capsys.readouterr().out
-
-    assert exit_code == 0
-    assert "conflicts" not in output
-    assert "present=['onnxruntime', 'onnxruntime_qnn']" in output
-
-
-def test_verify_normalizes_hyphen_underscore_and_dot_names(monkeypatch, capsys) -> None:
-    monkeypatch.setattr(provision, "_load_profiler", lambda: lambda: _report_for(_profile("arm64")))
-    monkeypatch.setattr(
-        provision,
-        "_expected_distribution_names",
-        lambda profile: {"pytest_cov", "huggingface_hub", "python_dotenv"},
-    )
-    monkeypatch.setattr(
-        provision,
-        "_installed_distribution_versions",
-        lambda: {"pytest_cov": "1.0", "huggingface_hub": "1.0", "python_dotenv": "1.0"},
-    )
-    monkeypatch.setattr(provision, "_run_pip_check", lambda: (0, "No broken requirements found."))
-
-    exit_code = provision.main(["verify"])
-    output = capsys.readouterr().out
-
-    assert exit_code == 0
-    assert "missing" not in output
+    if message is None:
+        assert "missing" not in output and "mismatches" not in output and "pip_check=PASS" in output
+    else:
+        assert message in output
 
 
 @pytest.mark.parametrize(
     ("profile", "installable", "exit_code", "installs"),
     [
-        (_windows_cuda_profile(), {"llama"}, 0, [("powershell", False)]),
-        (_linux_cuda_profile(), {"llama"}, 0, [("sh", False)]),
-        (HardwareProfile(os_name="linux", arch="arm64"), {"llama"}, 0, [("sh", True)]),
-        (HardwareProfile(os_name="windows", arch="amd64", gpu_vendor="amd", gpu_available=True), {"llama"}, 0, [("powershell", True)]),
-        (replace(_arm64_qnn_profile(), os_name="windows"), {"geniex", "llama"}, 0, [("winget", None)]),
-        (replace(_arm64_qnn_profile(), os_name="windows"), {"llama"}, 0, [("winget", None), ("powershell", True)]),
+        (WINDOWS_CUDA, {"llama"}, 0, [("powershell", False)]),
+        (LINUX_CUDA, {"llama"}, 0, [("sh", False)]),
+        (LINUX_ARM, {"llama"}, 0, [("sh", True)]),
+        (replace(WINDOWS_CUDA, gpu_vendor="amd", cuda_available=False), {"llama"}, 0, [("powershell", True)]),
+        (SNAPDRAGON, {"geniex", "llama"}, 0, [("winget", None)]),
+        (SNAPDRAGON, {"llama"}, 0, [("winget", None), ("powershell", True)]),
         (HardwareProfile(os_name="windows", arch="amd64"), set(), 1, [("powershell", True)]),
     ],
 )
 def test_install_adds_the_hosts_missing_llm_server(
-    monkeypatch, profile: HardwareProfile, installable: set[str], exit_code: int, installs: list[tuple[str, bool | None]]
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    profile: HardwareProfile,
+    installable: set[str],
+    exit_code: int,
+    installs: list[tuple[str, bool | None]],
 ) -> None:
     """The second value of each install says whether the llama.app installer is kept off CUDA."""
     present: set[str] = set()
     calls: list[tuple[str, bool | None]] = []
 
-    def installed(_profile, command):
+    def installed(_profile: HardwareProfile, command: str) -> str:
         if command not in present:
             raise LlamaRuntimeError(f"{command} is not installed")
         return command
 
-    def install(argv, environment):
+    def install(argv: list[str], environment: dict[str, str]) -> int:
         command = "geniex" if argv[0] == "winget" else "llama"
         calls.append((argv[0], environment.get("SKIP_CUDA") == "1" if command == "llama" else None))
         present.update({command} & installable)
         return 0
 
-    monkeypatch.setattr(provision, "_load_profiler", lambda: lambda: _report_for(profile))
+    _detect(monkeypatch, profile)
     monkeypatch.setattr(provision, "_run_pip_install", lambda _command: 0)
     monkeypatch.setattr(provision, "_installed_llm_server", installed)
     monkeypatch.setattr(provision, "_run_server_install", install)
 
-    for dry_run in (["install", "--dry-run"], ["--dry-run", "install"]):
-        assert provision.main(dry_run) == 0
+    for arguments in (["install", "--dry-run"], ["--dry-run", "install"]):
+        assert provision.main(arguments) == 0
         assert calls == []
+        # The plan names what is missing and the command that would add it.
+        output = capsys.readouterr().out
+        assert "is not installed" in output and installs[0][0] in output
     assert provision.main(["install"]) == exit_code
     assert calls == installs
+    if exit_code == 0:
+        # Running setup again does not repeat an install that worked.
+        assert provision.main(["install"]) == 0
+        assert calls.count(installs[-1]) == 1
+
+    monkeypatch.setattr(provision, "load_settings", lambda: Settings(use_local_model=False))
+    calls.clear()
+    assert provision.main(["install"]) == 0
+    assert calls == []

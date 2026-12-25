@@ -26,7 +26,6 @@ from backend.app.services.startup_context import (
 REPORTS_DIR = APP_REPO_ROOT / "reports"
 DIAGNOSTICS_DIR = REPORTS_DIR / "diagnostics"
 VALIDATION_DIR = REPORTS_DIR / "validation"
-BENCHMARKS_DIR = REPORTS_DIR / "benchmarks"
 CACHE_DIR = APP_REPO_ROOT / "cache" / "validate_backend"
 
 
@@ -97,8 +96,8 @@ class _RegressionSuiteSummary:
 
 def _relative_report_path(path: Path) -> str:
     if path.is_absolute():
-        return str(path.relative_to(APP_REPO_ROOT)).replace("/", "\\")
-    return str(path).replace("/", "\\")
+        return str(path.relative_to(APP_REPO_ROOT))
+    return str(path)
 
 
 def _regression_temp_xml_path() -> Path:
@@ -231,9 +230,7 @@ def _pytest_available() -> bool:
     return importlib.util.find_spec("pytest") is not None
 
 
-def _build_pytest_command(
-    targets: list[str], marker_expr: str | None = None, keyword_expr: str | None = None,
-) -> list[str]:
+def _build_pytest_command(targets: list[str], marker_expr: str | None = None) -> list[str]:
     command = [
         sys.executable,
         "-m",
@@ -242,8 +239,6 @@ def _build_pytest_command(
     ]
     if marker_expr:
         command.extend(["-m", marker_expr])
-    if keyword_expr:
-        command.extend(["-k", keyword_expr])
     command.extend(targets)
     return command
 
@@ -251,7 +246,6 @@ def _build_pytest_command(
 def _run_pytest(
     targets: list[str],
     marker_expr: str | None = None,
-    keyword_expr: str | None = None,
     junit_xml: Path | None = None,
     log_file=None,
     dry_run: bool = False,
@@ -260,7 +254,7 @@ def _run_pytest(
         print("pytest is not installed in backend/.venv")
         return 3
 
-    command = _build_pytest_command(targets, marker_expr=marker_expr, keyword_expr=keyword_expr)
+    command = _build_pytest_command(targets, marker_expr=marker_expr)
     if junit_xml is not None:
         command.extend(["--junitxml", str(junit_xml)])
     if dry_run:
@@ -321,7 +315,6 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         target.add_argument("--verbose", action="store_true")
         target.add_argument("--dry-run", action="store_true")
         target.add_argument("--trace-to")
-        target.add_argument("--profile", action="store_true")
 
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -332,10 +325,6 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     runtime = subparsers.add_parser("runtime", parents=[shared])
     runtime.add_argument("--families")
     runtime.add_argument("--devices")
-    runtime.add_argument(
-        "--mock", action="store_true",
-        help="run mock-based runtime tests instead of live tests",
-    )
 
     subparsers.add_parser("regression", parents=[shared])
     subparsers.add_parser("matrix", parents=[shared])
@@ -366,12 +355,6 @@ def _command_runtime(args: argparse.Namespace, dry_run: bool = False) -> int:
 
 
 def _run_runtime_tests(args: argparse.Namespace, **options) -> int:
-    if getattr(args, "mock", False):
-        return _run_pytest(
-            ["backend/tests/runtime"],
-            keyword_expr="governed or fallback or mock",
-            **options,
-        )
     marker_expr = _runtime_marker_expr(args.families, args.devices)
     return _run_pytest(["backend/tests/runtime"], marker_expr=marker_expr, **options)
 
@@ -589,8 +572,6 @@ def main(argv: list[str] | None = None) -> int:
         return _command_matrix()
     if args.command == "all":
         return _command_all()
-    if args.command == "ci":
-        return _command_ci()
     raise ValueError(f"unsupported command: {args.command}")
 
 

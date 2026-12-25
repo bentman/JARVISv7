@@ -32,7 +32,6 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--trace-to")
-    parser.add_argument("--profile", action="store_true")
     return parser.parse_args(argv)
 
 

@@ -27,6 +27,12 @@ from backend.app.services.local_llm_sidecar import LocalLLMSidecarService
 from backend.app.services.startup_context import load_startup_context, readiness_summary
 
 TEXT_DIAGNOSTIC_PROMPT = "Briefly confirm the JARVIS text path is operational."
+FAILURE_LABELS = {
+    "stt": "STT_UNAVAILABLE",
+    "llm": "LLM_UNAVAILABLE",
+    "tts": "TTS_UNAVAILABLE",
+    "playback": "AUDIO_DEVICE_ERROR",
+}
 
 
 @dataclass(slots=True)
@@ -261,7 +267,8 @@ def _run_voice_turns(
                 if _is_model_missing(result.failure_reason):
                     print(f"MODEL_MISSING {result.failure_reason}", file=out)
                 else:
-                    print(f"STT_UNAVAILABLE {result.failure_reason}", file=out)
+                    label = FAILURE_LABELS.get(result.failure_phase or "", "TURN_FAILED")
+                    print(f"{label} {result.failure_reason}", file=out)
                 return 1
         return 0
     finally:

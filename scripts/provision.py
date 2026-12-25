@@ -250,7 +250,6 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         target.add_argument("--verbose", action="store_true")
         target.add_argument("--dry-run", action="store_true")
         target.add_argument("--trace-to")
-        target.add_argument("--profile", action="store_true")
 
     subparsers = parser.add_subparsers(dest="command", required=True)
 

@@ -47,7 +47,6 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--trace-to")
-    parser.add_argument("--profile", action="store_true")
     parser.add_argument("--verify-only", action="store_true")
     parser.add_argument("--family", choices=ALL_FAMILIES)
     parser.add_argument("--model")
@@ -345,14 +344,17 @@ def _download_urls(entry: ModelEntry, dry_run: bool) -> list[str]:
             if dry_run:
                 acquired.append(file_name)
                 continue
+            # Any non-empty target counts as ready, so an interrupted download must not leave one.
+            partial = target.with_name(f"{target.name}.partial")
             with client.stream("GET", url) as response:
                 response.raise_for_status()
-                with target.open("wb") as stream:
+                with partial.open("wb") as stream:
                     for chunk in response.iter_bytes():
                         if chunk:
                             stream.write(chunk)
-            if target.stat().st_size <= 0:
+            if partial.stat().st_size <= 0:
                 raise RuntimeError(f"downloaded zero-byte file: {target}")
+            partial.replace(target)
             acquired.append(file_name)
     return acquired
 

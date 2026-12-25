@@ -1,290 +1,173 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
-from backend.app.conversation.engine import TurnResult
-from backend.app.conversation.states import ConversationState
-from backend.app.core.capabilities import CapabilityFlags, HardwareProfile
-from backend.app.hardware.preflight import PreflightResult
+import pytest
+from backend.app.routing.runtime_selector import SelectionTrace
+from backend.app.runtimes.llm.base import LLMBase
+from backend.app.services.startup_context import StartupContext
+from backend.app.services.voice_service import AudioCaptureError
 from scripts import run_jarvis
 
 
-@dataclass(slots=True)
-class _Report:
-    profile: HardwareProfile
-    flags: CapabilityFlags
-
-
-class _FakeLLM:
-    reason = "available"
+class _STT:
+    device = "cpu"
 
     def is_available(self) -> bool:
         return True
 
+    def transcribe(self, audio: np.ndarray, sample_rate: int) -> str:
+        return f"heard {audio.size} samples at {sample_rate}"
 
-class _UnavailableLLM:
-    reason = "ollama unavailable: connection refused"
+
+class _TTS:
+    device = "cpu"
 
     def is_available(self) -> bool:
         return False
 
 
-class _FakeEngine:
-    def __init__(self, llm=None) -> None:
-        self.llm = llm or _FakeLLM()
+class _LLM(LLMBase):
+    device = "cpu"
+    reason = "server refused the connection"
+    available = True
+    answers = True
+
+    def runtime_name(self) -> str:
+        return "small-llm"
+
+    def is_available(self) -> bool:
+        return self.available
+
+    def generate(self, prompt: str, **kwargs: object) -> str:
+        if not self.answers:
+            raise RuntimeError("the model stopped")
+        return "a short answer"
 
 
-def _fake_report() -> _Report:
-    return _Report(
-        profile=HardwareProfile(
-            arch="amd64",
-            os_name="windows",
-            profile_id="profile-test",
-            profiled_at="2026-04-27T00:00:00Z",
-        ),
-        flags=CapabilityFlags(
-            supports_local_stt=True,
-            supports_local_tts=True,
-            supports_local_llm=True,
-            supports_wake_word=True,
-        ),
-    )
+class _Sidecar:
+    stopped = 0
+
+    def stop(self) -> None:
+        self.stopped += 1
 
 
-def _fake_preflight() -> PreflightResult:
-    return PreflightResult(
-        tokens=["import:onnxruntime", "import:kokoro_onnx"],
-        dll_discovery_log=[],
-        probe_errors={},
-    )
+@pytest.fixture
+def llm() -> _LLM:
+    return _LLM()
 
 
-def _fake_result(turn_id: str = "turn-1") -> TurnResult:
-    return TurnResult(
-        turn_id=turn_id,
-        session_id="session-1",
-        transcript="hello",
-        response_text="ready",
-        final_state=ConversationState.IDLE,
-    )
+@pytest.fixture
+def sidecar(context: StartupContext, llm: _LLM, monkeypatch: pytest.MonkeyPatch) -> _Sidecar:
+    """Runs the real turn engine with stand-ins only for the microphone, speech, and the language model."""
+    server = _Sidecar()
+    trace = SelectionTrace("small-llm", "selected", model_id="small-model")
+
+    def prepare(profile: object, preflight: object, *, flags: object) -> SimpleNamespace:
+        assert (profile, preflight, flags) == (context.profile, context.preflight, context.report.flags)
+        return SimpleNamespace(runtime=llm, sidecar=server, trace=trace)
+
+    monkeypatch.setattr(run_jarvis, "load_startup_context", lambda: context)
+    monkeypatch.setattr(run_jarvis, "select_stt_runtime", lambda preflight, profile: _STT())
+    monkeypatch.setattr(run_jarvis, "select_tts_runtime", lambda preflight, profile: _TTS())
+    monkeypatch.setattr(run_jarvis, "prepare_llm_providers", prepare)
+    monkeypatch.setattr(run_jarvis.voice_service, "capture_audio", lambda duration_s: (np.zeros(160), 16000))
+    return server
 
 
-def _patch_startup(monkeypatch, *, stt_ready: bool = True) -> None:
-    report = _fake_report()
-    monkeypatch.setattr(
-        run_jarvis,
-        "load_startup_context",
-        lambda: SimpleNamespace(
-            report=report,
-            profile=report.profile,
-            extras=["hw-cpu-base"],
-            preflight=_fake_preflight(),
-            readiness={
-                "stt": ("cpu", stt_ready, "stt reason"),
-                "tts": ("cpu", True, "tts reason"),
-                "llm": ("cpu", True, "llm reason"),
-                "wake": ("cpu", True, "wake reason"),
-            },
-        ),
-    )
+@pytest.mark.parametrize("option", ["--dry-run", "--profile"])
+def test_the_startup_plan_is_shown_without_starting_anything(
+    context: StartupContext, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], option: str
+) -> None:
+    monkeypatch.setattr(run_jarvis, "load_startup_context", lambda: context)
+    monkeypatch.setattr(run_jarvis, "prepare_llm_providers", lambda *args, **kwargs: pytest.fail("a model was started"))
 
+    assert run_jarvis.main([option]) == 0
 
-def test_dry_run_prints_fingerprint_first_and_startup_plan_exits_zero(monkeypatch, capsys) -> None:
-    _patch_startup(monkeypatch)
-    calls = []
-    monkeypatch.setattr(run_jarvis.turn_service, "run_text_turn", lambda *args, **kwargs: calls.append(True))
-
-    exit_code = run_jarvis.main(["--dry-run"])
-    output = capsys.readouterr().out.splitlines()
-
-    assert exit_code == 0
-    assert output[0].startswith("[fingerprint]")
-    assert "JARVISv7 diagnostic startup" in output[1]
-    assert any("readiness stt" in line for line in output)
-    assert calls == []
-
-
-def test_profile_prints_fingerprint_first_and_readiness_summary_exits_zero(monkeypatch, capsys) -> None:
-    _patch_startup(monkeypatch)
-
-    exit_code = run_jarvis.main(["--profile"])
-    output = capsys.readouterr().out.splitlines()
-
-    assert exit_code == 0
-    assert output[0].startswith("[fingerprint]")
-    assert any("profile_id=profile-test" in line for line in output)
-    assert any("preflight tokens=2" in line for line in output)
-    assert sum(1 for line in output if line.startswith("readiness ")) == 4
-
-
-def test_text_only_turns_one_delegates_through_text_service(monkeypatch, capsys) -> None:
-    _patch_startup(monkeypatch)
-    calls = []
-    monkeypatch.setattr(run_jarvis, "_build_engine", lambda context: _FakeEngine())
-
-    def fake_run_text_turn(text, *, engine):
-        calls.append((text, engine))
-        return _fake_result()
-
-    monkeypatch.setattr(run_jarvis.turn_service, "run_text_turn", fake_run_text_turn)
-
-    exit_code = run_jarvis.main(["--text-only", "--turns", "1"])
     output = capsys.readouterr().out
-
-    assert exit_code == 0
-    assert len(calls) == 1
-    assert "final_state=IDLE" in output
-
-
-def test_build_engine_uses_backend_provider_preparation_helper(monkeypatch) -> None:
-    context = run_jarvis.StartupContext(
-        report=_fake_report(),  # type: ignore[arg-type]
-        profile=_fake_report().profile,
-        extras=["hw-cpu-base"],
-        preflight=_fake_preflight(),
-        readiness={
-            "stt": ("cpu", True, "stt ready"),
-            "tts": ("cpu", True, "tts ready"),
-            "llm": ("cpu", True, "llm ready"),
-            "wake": ("cpu", True, "wake ready"),
-        },
-    )
-    selected_runtime = _FakeLLM()
-    prepare_calls = []
-
-    class CapturedEngine:
-        def __init__(self, *, stt, tts, llm, personality):
-            self.stt = stt
-            self.tts = tts
-            self.llm = llm
-            self.personality = personality
-
-    monkeypatch.setattr(run_jarvis, "select_stt_runtime", lambda preflight, profile: object())
-    monkeypatch.setattr(run_jarvis, "select_tts_runtime", lambda preflight, profile: object())
-    monkeypatch.setattr(run_jarvis, "load_default_personality", lambda: object())
-    monkeypatch.setattr(run_jarvis, "TurnEngine", CapturedEngine)
-
-    def fake_prepare(profile, preflight, *, flags):
-        prepare_calls.append((profile, preflight, flags))
-        return SimpleNamespace(runtime=selected_runtime, sidecar="sidecar", trace="trace")
-
-    monkeypatch.setattr(run_jarvis, "prepare_llm_providers", fake_prepare)
-
-    engine = run_jarvis._build_engine(context)
-
-    assert engine.llm is selected_runtime
-    assert context.local_llm_sidecar == "sidecar"
-    assert context.llm_trace == "trace"
-    assert prepare_calls == [(context.profile, context.preflight, context.report.flags)]
-    assert not hasattr(run_jarvis, "_start_local_llm_if_configured")
-    assert not hasattr(run_jarvis, "_wait_for_llama_cpp_ready")
+    assert output.startswith("[fingerprint]")
+    for part in ("profile_id=profile-test", "supports_local_stt=True", "extra hw-cpu-base", "preflight tokens=1"):
+        assert part in output
+    for family in ("stt", "tts", "llm", "wake"):
+        assert f"readiness {family} " in output
 
 
-def test_text_only_turns_two_executes_two_turns(monkeypatch, capsys) -> None:
-    _patch_startup(monkeypatch)
-    calls = []
-    monkeypatch.setattr(run_jarvis, "_build_engine", lambda context: _FakeEngine())
+def test_text_turns_are_answered_traced_and_the_model_server_stopped(
+    sidecar: _Sidecar, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    assert run_jarvis.main(["--text-only", "--turns", "2", "--trace-to", str(tmp_path)]) == 0
 
-    def fake_run_text_turn(text, *, engine):
-        calls.append(text)
-        return _fake_result(f"turn-{len(calls)}")
-
-    monkeypatch.setattr(run_jarvis.turn_service, "run_text_turn", fake_run_text_turn)
-
-    exit_code = run_jarvis.main(["--text-only", "--turns", "2"])
-    capsys.readouterr()
-
-    assert exit_code == 0
-    assert len(calls) == 2
-
-
-def test_voice_only_uses_capture_audio_and_voice_service(monkeypatch, capsys) -> None:
-    _patch_startup(monkeypatch)
-    monkeypatch.setattr(run_jarvis, "_build_engine", lambda context: _FakeEngine())
-    monkeypatch.setattr(
-        run_jarvis.voice_service,
-        "capture_audio",
-        lambda duration_s: (np.zeros(160, dtype=np.float32), 16000),
-    )
-    calls = []
-
-    def fake_run_voice_turn(audio, sample_rate, *, engine):
-        calls.append((audio, sample_rate, engine))
-        return _fake_result()
-
-    monkeypatch.setattr(run_jarvis.turn_service, "run_voice_turn", fake_run_voice_turn)
-
-    exit_code = run_jarvis.main(["--voice-only"])
-    capsys.readouterr()
-
-    assert exit_code == 0
-    assert len(calls) == 1
-    assert calls[0][1] == 16000
-
-
-def test_voice_only_reports_audio_device_error_when_capture_raises(monkeypatch, capsys) -> None:
-    _patch_startup(monkeypatch)
-    monkeypatch.setattr(run_jarvis, "_build_engine", lambda context: _FakeEngine())
-
-    def raise_capture(duration_s):
-        raise run_jarvis.voice_service.AudioCaptureError("audio capture failed: unavailable")
-
-    monkeypatch.setattr(run_jarvis.voice_service, "capture_audio", raise_capture)
-
-    exit_code = run_jarvis.main(["--voice-only"])
     output = capsys.readouterr().out
+    assert "llm_selected runtime=small-llm" in output
+    assert output.count("final_state=IDLE") == output.count("response_text=a short answer") == 2
+    traces = [path.read_text(encoding="utf-8") for path in tmp_path.glob("*/*.txt")]
+    assert len(traces) == 2
+    assert all("response_text=a short answer" in trace for trace in traces)
+    assert sidecar.stopped == 1
 
-    assert exit_code == 1
-    assert "AUDIO_DEVICE_ERROR audio capture failed: unavailable" in output
 
+def test_a_voice_turn_goes_from_the_microphone_to_an_answer(
+    sidecar: _Sidecar, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    assert run_jarvis.main(["--voice-only", "--trace-to", str(tmp_path)]) == 0
 
-def test_stt_unavailable_reports_named_failure(monkeypatch, capsys) -> None:
-    _patch_startup(monkeypatch, stt_ready=False)
-
-    exit_code = run_jarvis.main(["--voice-only"])
     output = capsys.readouterr().out
-
-    assert exit_code == 1
-    assert "STT_UNAVAILABLE stt reason" in output
-
-
-def test_llm_unavailable_reports_named_failure(monkeypatch, capsys) -> None:
-    _patch_startup(monkeypatch)
-    monkeypatch.setattr(run_jarvis, "_build_engine", lambda context: _FakeEngine(_UnavailableLLM()))
-
-    exit_code = run_jarvis.main(["--text-only"])
-    output = capsys.readouterr().out
-
-    assert exit_code == 1
-    assert "LLM_UNAVAILABLE ollama unavailable: connection refused" in output
+    assert "transcript=heard 160 samples at 16000" in output
+    assert "response_text=a short answer" in output
+    assert "TTS_UNAVAILABLE" in output
+    assert len(list(tmp_path.glob("*/*.txt"))) == 1
+    assert sidecar.stopped == 1
 
 
-def test_trace_to_writes_trace_through_trace_writer(monkeypatch, capsys, tmp_path) -> None:
-    _patch_startup(monkeypatch)
-    monkeypatch.setattr(run_jarvis, "_build_engine", lambda context: _FakeEngine())
-    monkeypatch.setattr(run_jarvis, "_timestamp_slug", lambda: "20260427000000")
-    monkeypatch.setattr(
-        run_jarvis.turn_service,
-        "run_text_turn",
-        lambda text, *, engine: _fake_result("turn-trace"),
-    )
+@pytest.mark.parametrize(
+    ("mode", "broken", "message", "started"),
+    [
+        ("--voice-only", "speech", "STT_UNAVAILABLE speech model missing", 0),
+        ("--voice-only", "microphone", "AUDIO_DEVICE_ERROR no microphone", 1),
+        ("--voice-only", "model", "LLM_UNAVAILABLE server refused the connection", 1),
+        ("--text-only", "model", "LLM_UNAVAILABLE server refused the connection", 1),
+        ("--voice-only", "hearing", "STT_UNAVAILABLE hearing stopped", 1),
+        ("--voice-only", "answer", "LLM_UNAVAILABLE the model stopped", 1),
+        ("--voice-only", "speaking", "TTS_UNAVAILABLE speaking stopped", 1),
+        ("--text-only", "answer", "LLM_UNAVAILABLE the model stopped", 1),
+        ("--text-only", "hardware check", "READINESS_UNVERIFIED onnxruntime: import failed", 0),
+    ],
+)
+def test_a_failure_is_named_and_the_model_server_stopped(
+    context: StartupContext,
+    sidecar: _Sidecar,
+    llm: _LLM,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    mode: str,
+    broken: str,
+    message: str,
+    started: int,
+) -> None:
+    def no_microphone(duration_s: float) -> None:
+        raise AudioCaptureError("no microphone")
 
-    exit_code = run_jarvis.main(["--text-only", "--trace-to", str(tmp_path)])
-    capsys.readouterr()
+    def stop(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError(f"{broken} stopped")
 
-    assert exit_code == 0
-    trace_path = tmp_path / "20260427000000" / "turn-trace.txt"
-    assert trace_path.exists()
-    assert "turn_id=turn-trace" in trace_path.read_text(encoding="utf-8")
+    if broken == "speech":
+        context.readiness["stt"] = ("cpu", False, "speech model missing")
+    elif broken == "microphone":
+        monkeypatch.setattr(run_jarvis.voice_service, "capture_audio", no_microphone)
+    elif broken == "hearing":
+        monkeypatch.setattr(_STT, "transcribe", stop)
+    elif broken == "speaking":
+        monkeypatch.setattr(_TTS, "is_available", lambda self: True)
+        monkeypatch.setattr(_TTS, "synthesize", stop, raising=False)
+    elif broken == "model":
+        llm.available = False
+    elif broken == "answer":
+        llm.answers = False
+    else:
+        context.preflight.probe_errors["onnxruntime"] = "import failed"
 
-
-def test_verbose_dry_run_keeps_fingerprint_first(monkeypatch, capsys) -> None:
-    _patch_startup(monkeypatch)
-
-    exit_code = run_jarvis.main(["--verbose", "--dry-run"])
-    output = capsys.readouterr().out.splitlines()
-
-    assert exit_code == 0
-    assert output[0].startswith("[fingerprint]")
+    assert run_jarvis.main([mode]) == 1
+    assert message in capsys.readouterr().out
+    assert sidecar.stopped == started
