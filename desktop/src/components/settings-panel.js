@@ -6,7 +6,6 @@ import { disclosure, renderPanelHeader, section as panelSection } from "./ui/pan
 
 // Operator words for the settings this panel knows; anything else shows the backend's description.
 const FIELD_LABELS = {
-  JARVIS_LANGUAGE: "Assistant language",
   SEARXNG_PORT: "Port",
   SEARXNG_BASE_URL: "Server address",
   TAVILY_API_KEY: "API key",
@@ -233,7 +232,7 @@ function renderSearchServices(fields) {
 }
 
 function settingsHeader() {
-  return renderPanelHeader("Settings", { purpose: "Language, look, and where JARVIS searches the web." });
+  return renderPanelHeader("Settings", { purpose: "How JARVIS looks and where it searches the web." });
 }
 
 function renderMessage(containerEl, text, kind = "panel-help") {
@@ -253,22 +252,13 @@ function renderPanel(containerEl, fields) {
   serviceSettings = [];
 
   const byKey = new Map(loadedFields.map((field) => [field.key, field]));
-  const placed = new Set(["JARVIS_LANGUAGE"]);
+  const placed = new Set();
   for (const service of SEARCH_SERVICES) {
     // Settings of a service without its toggle fall through to their backend section.
     if (byKey.has(service.toggle)) for (const key of [service.toggle, ...service.keys]) placed.add(key);
   }
 
   const form = document.createElement("form");
-  const language = byKey.get("JARVIS_LANGUAGE");
-  if (language) {
-    const section = panelSection("Language");
-    const columns = document.createElement("div");
-    columns.className = "panel-columns";
-    columns.appendChild(renderField(language));
-    section.appendChild(columns);
-    form.appendChild(section);
-  }
   form.appendChild(createAppearanceControls());
   if (SEARCH_SERVICES.some((service) => byKey.has(service.toggle))) form.appendChild(renderSearchServices(byKey));
   for (const group of groupedFields(loadedFields.filter((field) => !placed.has(field.key)))) {

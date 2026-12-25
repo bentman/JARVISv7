@@ -367,13 +367,13 @@ test("Advanced Controls must open one dialog, switch categories through the rail
 });
 
 test("Advanced Controls must count what waits on the operator and restart once for saved changes", async () => {
-  const fields = [{ key: "JARVIS_LANGUAGE", section: "App Defaults", description: "Primary assistant language.", value: "english", editable: true }];
+  const fields = [{ key: "SEARXNG_PORT", section: "Optional Services", description: "SearXNG service port.", value: "8910", editable: true }];
   const app = await started({
     responses: {
       get_pending_actions: { pending: [{ proposal_id: "p-1" }, { proposal_id: "p-2" }] },
       list_memories: { records: [{ fact_id: "m-1" }], results_truncated: true },
       get_operator_config: { fields },
-      write_operator_config: { written: ["JARVIS_LANGUAGE"], rejected: [] },
+      write_operator_config: { written: ["SEARXNG_PORT"], rejected: [] },
     },
   });
   try {
@@ -386,11 +386,11 @@ test("Advanced Controls must count what waits on the operator and restart once f
 
     app.document.querySelector('#advanced-panel-rail button[data-category="settings"]').click();
     const save = () => app.document.querySelector('#settings-panel [data-focus-key="settings:save"]');
-    const language = () => app.document.querySelector('#settings-panel [name="JARVIS_LANGUAGE"]');
+    const port = () => app.document.querySelector('#settings-panel [name="SEARXNG_PORT"]');
     await app.until(() => save(), "the settings form");
     assert.equal(save().disabled, true, "there must be nothing to save before a change");
-    language().value = "french";
-    language().dispatchEvent(new app.window.Event("input"));
+    port().value = "8911";
+    port().dispatchEvent(new app.window.Event("input"));
     assert.equal(save().disabled, false);
     save().click();
     await app.until(() => !bar.hidden, "the restart notice");

@@ -19,7 +19,6 @@ class OperatorFieldSpec:
 
 
 OPERATOR_FIELD_SPECS: tuple[OperatorFieldSpec, ...] = (
-    OperatorFieldSpec("JARVIS_LANGUAGE", "Primary assistant language.", section="App Defaults"),
     OperatorFieldSpec("USE_SEARXNG", "Enable SearXNG search escalation.", section="Optional Services"),
     OperatorFieldSpec("USE_DDGS", "Enable DDGS search fallback.", section="Optional Services"),
     OperatorFieldSpec("USE_TAVILY", "Enable Tavily search fallback.", section="Optional Services"),

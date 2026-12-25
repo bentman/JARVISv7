@@ -4,7 +4,6 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from backend.app.core.settings import load_settings
 from backend.app.hardware.qnn_provider import create_qnn_session
 from backend.app.models.catalog import get_model_entry, get_model_path
 from backend.app.runtimes.stt.base import STTBase
@@ -135,21 +134,6 @@ class QnnWhisperRuntime(STTBase):
             self._whisper_config.return_dict = False
             self._whisper_config.tie_word_embeddings = False
             self._whisper_config.mask_neg = -100.0
-
-    def _decode_config(self) -> dict[str, Any]:
-        decode = self._model_config.get("decode", {})
-        if not isinstance(decode, dict):
-            decode = {}
-        language = str(decode.get("language") or load_settings().jarvis_language).strip()
-        task = str(decode.get("task") or "transcribe").strip()
-        predict_timestamps = bool(decode.get("predict_timestamps", False))
-        max_new_tokens = int(decode.get("max_new_tokens") or 196)
-        return {
-            "language": language,
-            "task": task,
-            "predict_timestamps": predict_timestamps,
-            "max_new_tokens": max(1, min(max_new_tokens, 196)),
-        }
 
     def _find_model_file(self, filename: str) -> Path:
         """Find required model file by name (handles nested directories)."""

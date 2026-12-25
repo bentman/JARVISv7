@@ -17,10 +17,6 @@ from backend.app.runtimes.llm.base import (
 from backend.app.runtimes.llm.json_grammar import schema_grammar
 from backend.app.services.local_llm_sidecar import LocalLLMSidecarStatus
 
-_ORIGINAL_GET = httpx.get
-_ORIGINAL_POST = httpx.post
-
-
 _HEALTH_PATHS = ("/health", "/healthz")
 # llama.cpp compiles offered tool schemas into a sampling grammar and rejects the whole
 # request when a repetition bound reaches its limit. The application still validates the
@@ -230,8 +226,7 @@ class LlamaCppLLM(LLMBase):
         return True
 
     def _post_chat_completion(self, payload: dict[str, Any]) -> Any:
-        post_func = httpx.post if httpx.post is not _ORIGINAL_POST else self.client.post
-        response = post_func(
+        response = self.client.post(
             f"{self.api_base_url}/chat/completions",
             json=payload,
             timeout=self.timeout + len(json.dumps(payload)) // _SLOWEST_PROMPT_CHARACTERS_PER_SECOND,
@@ -241,8 +236,7 @@ class LlamaCppLLM(LLMBase):
 
     def _probe_models_endpoint(self) -> str | None:
         try:
-            get_func = httpx.get if httpx.get is not _ORIGINAL_GET else self.client.get
-            response = get_func(f"{self.api_base_url}/models", timeout=10.0)
+            response = self.client.get(f"{self.api_base_url}/models", timeout=10.0)
             response.raise_for_status()
             data = response.json()
         except Exception as exc:
@@ -253,10 +247,9 @@ class LlamaCppLLM(LLMBase):
 
     def _probe_health_endpoint(self) -> str | None:
         last_reason = "health endpoint unavailable"
-        get_func = httpx.get if httpx.get is not _ORIGINAL_GET else self.client.get
         for path in _HEALTH_PATHS:
             try:
-                response = get_func(f"{server_origin(self.base_url)}{path}", timeout=10.0)
+                response = self.client.get(f"{server_origin(self.base_url)}{path}", timeout=10.0)
                 response.raise_for_status()
             except Exception as exc:
                 last_reason = f"{path} unavailable: {exc}"

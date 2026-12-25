@@ -1534,7 +1534,6 @@ def test_operator_config_returns_allowlisted_fields_and_masks_secret(tmp_path: P
     assert response.status_code == 200
     fields = {field["key"]: field for field in payload["fields"]}
     assert set(fields) == {spec.key for spec in config_route.OPERATOR_FIELD_SPECS}
-    assert fields["JARVIS_LANGUAGE"]["section"] == "App Defaults"
     assert fields["USE_SEARXNG"]["section"] == "Optional Services"
     assert fields["SEARXNG_PORT"]["section"] == "Optional Services"
     assert fields["SEARXNG_PORT"]["advanced"] is False

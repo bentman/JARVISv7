@@ -9,7 +9,6 @@ ENV_FILE = REPO_ROOT / ".env"
 ENV_EXAMPLE_FILE = REPO_ROOT / ".env.example"
 
 SETTING_ENV_CLASSIFICATION: dict[str, str] = {
-    "JARVIS_LANGUAGE": "primary",
     "USE_LOCAL_MODEL": "primary",
     "LLM_MODEL_ID": "advanced",
     "LLM_SERVE_PORT": "services",
@@ -97,7 +96,6 @@ def _env_str(name: str, default: str | None = None) -> str | None:
 class Settings:
     """Static, environment-independent defaults. Use load_settings() to read .env/.env.example."""
 
-    jarvis_language: str = "english"
     use_local_model: bool = True
     llm_model_id: str | None = None
     llm_serve_port: int = 8080
@@ -137,7 +135,6 @@ def load_settings() -> Settings:
     ollama_base_url = _env_str("OLLAMA_BASE_URL") or _env_str("JARVISV7_OLLAMA_URL") or "http://127.0.0.1:11434"
 
     return Settings(
-        jarvis_language=_env_str("JARVIS_LANGUAGE", "english") or "english",
         use_local_model=_env_bool("USE_LOCAL_MODEL", True),
         llm_model_id=_env_str("LLM_MODEL_ID"),
         llm_serve_port=_env_int("LLM_SERVE_PORT") or 8080,

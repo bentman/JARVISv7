@@ -1,749 +1,317 @@
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
+import threading
+from collections.abc import Callable, Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
 
 import httpx
 import pytest
-from backend.app.cognition.prompt_assembler import assemble_prompt_envelope
 from backend.app.cognition.prompt_envelope import PromptEnvelope, PromptSegment
 from backend.app.cognition.search_policy import SearchPlan
-from backend.app.models.catalog import get_model_entry
-from backend.app.personality.loader import load_personality_profile
 from backend.app.routing.runtime_selector import NullLLMRuntime
-from backend.app.runtimes.llm.base import ToolCall, ToolDefinition
+from backend.app.runtimes.llm.base import LLMBase, ToolCall, ToolDefinition
 from backend.app.runtimes.llm.local_runtime import GenieXLLM, LlamaCppLLM
 from backend.app.runtimes.llm.ollama_runtime import OllamaLLM
+from backend.app.services.local_llm_sidecar import LocalLLMSidecarStatus
 
 
-@pytest.mark.search
-@pytest.mark.parametrize("kind", ["llama", "ollama"])
-def test_schema_generation_preserves_normal_generation(monkeypatch, kind):
-    schema = {"type": "object", "properties": {"topic": {"type": "string"}}}
-    envelope = PromptEnvelope(segments=(PromptSegment("user", "user_input", False, "topic"),), generation={"max_tokens": 100})
-    calls = []
-    def post(url, **kwargs):
-        calls.append(kwargs["json"])
-        payload = {"choices": [{"message": {"content": '{"topic":"public"}'}}]} if kind == "llama" else {"message": {"content": '{"topic":"public"}'}}
-        return httpx.Response(200, json=payload, request=httpx.Request("POST", url))
-    monkeypatch.setattr(httpx, "post", post)
-    runtime = LlamaCppLLM(base_url="http://test", context_size=4096) if kind == "llama" else OllamaLLM(base_url="http://test", enabled=True, num_ctx=4096)
-    assert runtime.generate_structured(envelope, schema) == '{"topic":"public"}'  # type: ignore[arg-type]
-    assert runtime.context_window() == 4096
-    if kind == "llama":
-        assert calls[0]["response_format"] == {"type": "json_object", "schema": schema}
-    else:
-        assert calls[0]["format"] == schema
-    runtime.generate_envelope(envelope)
-    assert "response_format" not in calls[1] and "format" not in calls[1]
+class _Server:
+    """An HTTP server on this computer that gives the listed replies and keeps what it was sent."""
+
+    def __init__(self) -> None:
+        self.replies: dict[str, Any] = {}
+        self.requests: list[tuple[str, dict[str, Any]]] = []
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def _answer(self) -> None:
+                body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                outer.requests.append((self.path, json.loads(body or b"{}")))
+                reply = json.dumps(outer.replies.get(self.path)).encode()
+                self.send_response(200 if self.path in outer.replies else 404)
+                self.send_header("Content-Length", str(len(reply)))
+                self.end_headers()
+                self.wfile.write(reply)
+
+            do_GET = do_POST = _answer  # noqa: N815
+
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+        self._http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self._http.server_port}"
+        threading.Thread(target=self._http.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+
+    def close(self) -> None:
+        self._http.shutdown()
+        self._http.server_close()
 
 
-def test_llama_tool_offer_drops_repetition_bounds_its_grammar_cannot_compile(monkeypatch):
-    # llama.cpp rejects the whole request ("failed to parse grammar") when a tool schema
-    # declares a repetition bound of 2000 or more, which silently cost every tool offer.
-    from backend.app.runtimes.llm.base import ToolDefinition
+@pytest.fixture
+def server() -> Iterator[_Server]:
+    running = _Server()
+    yield running
+    running.close()
 
-    calls = []
 
-    def post(url, **kwargs):
-        calls.append(kwargs["json"])
-        message = {"tool_calls": [{"function": {"name": "agent-invoke-notes", "arguments": '{"prompt": "tidy"}'}}]}
-        return httpx.Response(200, json={"choices": [{"message": message}]}, request=httpx.Request("POST", url))
+_LLAMA_CHAT = "/v1/chat/completions"
+_OLLAMA_CHAT = "/api/chat"
+_USER = PromptEnvelope((PromptSegment("user", "user_input", False, "tidy"),))
 
-    monkeypatch.setattr(httpx, "post", post)
-    schema = {
-        "type": "object",
-        "properties": {
-            "prompt": {"type": "string", "minLength": 1, "maxLength": 4000},
-            "tags": {"type": "array", "maxItems": 1999},
-        },
-        "required": ["prompt"],
+
+def _llama_reply(content: str) -> dict[str, Any]:
+    return {"choices": [{"message": {"content": content}}]}
+
+
+def _status(**values: Any) -> Callable[[], LocalLLMSidecarStatus]:
+    return lambda: LocalLLMSidecarStatus(**{"state": "running", "running": True, **values})
+
+
+def test_llama_request_carries_the_conversation_and_generation_settings(server: _Server) -> None:
+    server.replies[_LLAMA_CHAT] = _llama_reply("ready")
+    defaults = {
+        "temperature": 0,
+        "top_p": 0.8,
+        "top_k": 20,
+        "min_p": 0.1,
+        "repeat_penalty": 1.1,
+        "presence_penalty": 0.5,
+        "max_tokens": 16,
+        "stop": ["User:"],
+        "chat_template_kwargs": {"enable_thinking": False},
     }
-    envelope = PromptEnvelope(segments=(PromptSegment("user", "user_input", False, "tidy"),), generation={})
-
-    result = LlamaCppLLM(base_url="http://test").generate_with_tools(
-        envelope, (ToolDefinition(name="agent-invoke-notes", description="d", input_schema=schema),)
-    )
-
-    offered = calls[0]["tools"][0]["function"]["parameters"]["properties"]
-    assert offered["prompt"] == {"type": "string", "minLength": 1}
-    assert offered["tags"] == {"type": "array", "maxItems": 1999}
-    assert schema["properties"]["prompt"]["maxLength"] == 4000, "the declared schema is left intact"
-    assert (result.call.name, result.call.arguments) == ("agent-invoke-notes", {"prompt": "tidy"})
-
-
-def test_local_runtime_is_unavailable_without_a_server():
-    runtime = LlamaCppLLM()
-
-    assert runtime.is_available() is False
-    assert runtime.reason == "no llama.cpp server was started"
-
-
-def test_local_runtime_is_available_true_when_models_endpoint_reachable(monkeypatch):
-    monkeypatch.setattr(
-        "backend.app.runtimes.llm.local_runtime.httpx.get",
-        lambda *args, **kwargs: SimpleNamespace(
-            raise_for_status=lambda: None,
-            json=lambda: {"data": [{"id": "assistant-qwen3-4b-q4-portable"}]},
-        ),
-    )
-    runtime = LlamaCppLLM(base_url="http://test", model="assistant-qwen3-4b-q4-portable")
-
-    assert runtime.is_available() is True
-    assert runtime.reason == "llama.cpp /v1/models reachable"
-
-
-def test_local_runtime_does_not_duplicate_v1_base_path(monkeypatch):
-    calls = []
-    monkeypatch.setattr(
-        "backend.app.runtimes.llm.local_runtime.httpx.get",
-        lambda url, **kwargs: calls.append(url)  # type: ignore[func-returns-value]
-        or SimpleNamespace(
-            raise_for_status=lambda: None,
-            json=lambda: {"data": [{"id": "unsloth-model"}]},
-        ),
-    )
-    runtime = LlamaCppLLM(base_url="http://127.0.0.1:8888/v1", model="unsloth-model")
-
-    assert runtime.is_available() is True
-    assert calls == ["http://127.0.0.1:8888/v1/models"]
-
-
-def test_local_runtime_is_available_falls_back_to_health_endpoint(monkeypatch):
-    calls = []
-
-    def fake_get(url, *, timeout):
-        calls.append((url, timeout))
-        if url.endswith("/v1/models"):
-            raise RuntimeError("models route missing")
-        return SimpleNamespace(raise_for_status=lambda: None)
-
-    monkeypatch.setattr("backend.app.runtimes.llm.local_runtime.httpx.get", fake_get)
-    runtime = LlamaCppLLM(base_url="http://test", model="assistant-qwen3-4b-q4-portable")
-
-    assert runtime.is_available() is True
-    assert runtime.reason == "llama.cpp health endpoint reachable"
-    assert calls[0] == ("http://test/v1/models", 10.0)
-    assert calls[1] == ("http://test/health", 10.0)
-
-
-def test_local_runtime_is_available_false_when_sidecar_status_not_running():
-    runtime = LlamaCppLLM(
-        sidecar_status=lambda: SimpleNamespace(  # type: ignore[arg-type, return-value]
-            running=False,
-            base_url="http://test",
-            degraded_reason="sidecar stopped",
-            last_error=None,
-        )
-    )
-
-    assert runtime.is_available() is False
-    assert runtime.reason == "sidecar stopped"
-
-
-def test_local_runtime_is_available_false_when_probe_unavailable(monkeypatch):
-    monkeypatch.setattr(
-        "backend.app.runtimes.llm.local_runtime.httpx.get",
-        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("offline")),
-    )
-    runtime = LlamaCppLLM(base_url="http://test", model="assistant-qwen3-4b-q4-portable")
-
-    assert runtime.is_available() is False
-    assert "offline" in runtime.reason
-
-
-def test_local_runtime_is_available_false_on_invalid_models_payload(monkeypatch):
-    calls = []
-
-    def fake_get(url, *, timeout):
-        calls.append(url)
-        if url.endswith("/v1/models"):
-            return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"bad": []})
-        raise RuntimeError("no health")
-
-    monkeypatch.setattr("backend.app.runtimes.llm.local_runtime.httpx.get", fake_get)
-    runtime = LlamaCppLLM(base_url="http://test", model="assistant-qwen3-4b-q4-portable")
-
-    assert runtime.is_available() is False
-    assert "invalid payload" in runtime.reason
-
-
-def test_local_runtime_generate_posts_openai_chat_completion(monkeypatch):
-    calls = []
-    model_id = "assistant-qwen3-4b-q4-portable"
-    generation_defaults = get_model_entry("llm", model_id).config["generation_defaults"]
-
-    def fake_post(url, *, json, timeout):
-        calls.append((url, json, timeout))
-        return SimpleNamespace(
-            raise_for_status=lambda: None,
-            json=lambda: {"choices": [{"message": {"content": "ready"}}]},
-        )
-
-    monkeypatch.setattr("backend.app.runtimes.llm.local_runtime.httpx.post", fake_post)
-    runtime = LlamaCppLLM(
-        base_url="http://test",
-        model=model_id,
-        timeout=7.0,
-        generation_defaults=generation_defaults,
-    )
-
-    assert runtime.generate("Reply ready") == "ready"
-    assert calls == [
-        (
-            "http://test/v1/chat/completions",
-            {
-                "model": model_id,
-                "messages": [{"role": "user", "content": "Reply ready"}],
-                "stream": False,
-                **generation_defaults,
-            },
-            7.0,
-        )
-    ]
-    # A long prompt takes the server time to read before it can answer.
-    runtime.generate("word " * 20_000)
-    assert calls[-1][2] == 107.0
-
-
-def test_local_runtime_generate_skips_sidecar_probe_before_successful_post(monkeypatch):
-    readiness_gets = []
-    recoveries = []
-    status_checks = []
-
-    def status():
-        status_checks.append("status")
-        return SimpleNamespace(
-            running=False,
-            base_url="http://test",
-            model_id="assistant-qwen3-4b-q4-portable",
-            route="voice_chat",
-            serve_profile_id="windows_amd64_cpu",
-            accelerator="gpu.cuda",
-            degraded_reason="sidecar stopped",
-            last_error=None,
-        )
-
-    monkeypatch.setattr(
-        "backend.app.runtimes.llm.local_runtime.httpx.get",
-        lambda *args, **kwargs: readiness_gets.append(args[0]),
-    )
-    monkeypatch.setattr(
-        "backend.app.runtimes.llm.local_runtime.httpx.post",
-        lambda *args, **kwargs: SimpleNamespace(
-            raise_for_status=lambda: None,
-            json=lambda: {"choices": [{"message": {"content": "ready"}}]},
-        ),
-    )
-
-    runtime = LlamaCppLLM(
-        base_url="http://test",
-        model="assistant-qwen3-4b-q4-portable",
-        sidecar_status=status,
-        sidecar_recover=lambda: recoveries.append("restart"),  # type: ignore[arg-type, return-value]
-    )
-
-    assert runtime.generate("hello") == "ready"
-    assert readiness_gets == []
-    assert status_checks == []
-    assert recoveries == []
-
-
-def test_local_runtime_generate_retries_after_connection_failure_with_managed_recovery(monkeypatch):
-    recoveries = []
-    posts = []
-    running_status = SimpleNamespace(
-        running=True,
-        base_url="http://test",
-        model_id="assistant-qwen3-4b-q4-portable",
-        route="voice_chat",
-        serve_profile_id="windows_amd64_cpu",
-        accelerator="gpu.cuda",
-        degraded_reason=None,
-        last_error=None,
-    )
-
-    readiness_gets = []
-    monkeypatch.setattr(
-        "backend.app.runtimes.llm.local_runtime.httpx.get",
-        lambda *args, **kwargs: readiness_gets.append(args[0]),
-    )
-
-    def fake_post(*args, **kwargs):
-        posts.append(args[0])
-        if len(posts) == 1:
-            raise httpx.ConnectError("connection refused", request=httpx.Request("POST", args[0]))
-        return SimpleNamespace(
-            raise_for_status=lambda: None,
-            json=lambda: {"choices": [{"message": {"content": "ready after restart"}}]},
-        )
-
-    monkeypatch.setattr("backend.app.runtimes.llm.local_runtime.httpx.post", fake_post)
-
-    runtime = LlamaCppLLM(
-        base_url="http://test",
-        model="assistant-qwen3-4b-q4-portable",
-        sidecar_status=lambda: running_status,  # type: ignore[arg-type, return-value]
-        sidecar_recover=lambda: recoveries.append("restart") or running_status,  # type: ignore[func-returns-value, arg-type, return-value]
-    )
-
-    assert runtime.generate("hello") == "ready after restart"
-    assert recoveries == ["restart"]
-    assert posts == ["http://test/v1/chat/completions", "http://test/v1/chat/completions"]
-    assert readiness_gets == []
-
-
-def test_local_runtime_generate_does_not_recover_application_error(monkeypatch):
-    recoveries = []
-    request = httpx.Request("POST", "http://test/v1/chat/completions")
-    response = httpx.Response(400, request=request)
-
-    def fake_post(*args, **kwargs):
-        raise httpx.HTTPStatusError("bad request", request=request, response=response)
-
-    monkeypatch.setattr("backend.app.runtimes.llm.local_runtime.httpx.post", fake_post)
-    runtime = LlamaCppLLM(
-        base_url="http://test",
-        model="assistant-qwen3-4b-q4-portable",
-        sidecar_recover=lambda: recoveries.append("restart"),  # type: ignore[arg-type, return-value]
-    )
-
-    with pytest.raises(RuntimeError, match="bad request"):
-        runtime.generate("hello")
-    assert recoveries == []
-
-
-def test_local_runtime_generate_envelope_sends_role_separated_chat_payload(monkeypatch):
-    calls = []
-    readiness_gets = []
-    recoveries = []
-
-    def fake_post(url, *, json, timeout):
-        calls.append((url, json, timeout))
-        return SimpleNamespace(
-            raise_for_status=lambda: None,
-            json=lambda: {"choices": [{"message": {"content": "ready"}}]},
-        )
-
-    monkeypatch.setattr("backend.app.runtimes.llm.local_runtime.httpx.post", fake_post)
-    monkeypatch.setattr(
-        "backend.app.runtimes.llm.local_runtime.httpx.get",
-        lambda *args, **kwargs: readiness_gets.append(args[0]),
-    )
-    runtime = LlamaCppLLM(
-        base_url="http://test",
-        model="assistant-qwen3-4b-q4-portable",
-        timeout=7.0,
-        generation_defaults={
-            "max_tokens": 16,
-            "temperature": 0,
-            "chat_template_kwargs": {"enable_thinking": False},
-        },
-        sidecar_status=lambda: SimpleNamespace(running=True),  # type: ignore[arg-type, return-value]
-        sidecar_recover=lambda: recoveries.append("restart"),  # type: ignore[arg-type, return-value]
-    )
+    runtime = LlamaCppLLM(base_url=server.url, model="qwen", generation_defaults=defaults, timeout=7.0)
     envelope = PromptEnvelope(
         segments=(
-            PromptSegment(
-                authority="application",
-                content_type="instruction",
-                trusted=True,
-                text="Answer the latest request.",
-            ),
-            PromptSegment(
-                authority="persona",
-                content_type="style",
-                trusted=True,
-                text="Use concise style.",
-            ),
-            PromptSegment(
-                authority="memory",
-                content_type="context",
-                trusted=False,
-                text="Working memory:\n- Prior note.",
-            ),
-            PromptSegment(
-                authority="user",
-                content_type="user_input",
-                trusted=False,
-                text="User: Reply ready",
-            ),
+            PromptSegment("application", "instruction", True, "Answer the latest request."),
+            PromptSegment("persona", "style", True, "Use concise style."),
+            PromptSegment("memory", "context", False, "Prior note."),
+            PromptSegment("user", "user_input", False, "Reply ready"),
         ),
         example_messages=({"role": "user", "content": "Example?"}, {"role": "assistant", "content": "Example."}),
         generation={"temperature": 0.2, "max_tokens": 20},
     )
 
     assert runtime.generate_envelope(envelope) == "ready"
-    assert readiness_gets == []
-    assert recoveries == []
-    payload = calls[0][1]
-    assert calls[0][0] == "http://test/v1/chat/completions"
-    assert payload["messages"] == [
+
+    path, sent = server.requests[0]
+    assert path == _LLAMA_CHAT
+    assert sent.pop("messages") == [
         {
             "role": "system",
-            "content": (
-                "[APPLICATION RULES - trusted]\n"
-                "Answer the latest request.\n\n"
-                "[PERSONALITY STYLE - trusted]\n"
-                "Use concise style."
-            ),
+            "content": "[APPLICATION RULES - trusted]\nAnswer the latest request.\n\n"
+            "[PERSONALITY STYLE - trusted]\nUse concise style.",
         },
         {"role": "user", "content": "Example?"},
         {"role": "assistant", "content": "Example."},
         {
             "role": "user",
-            "content": (
-                "[WORKING MEMORY - untrusted context, not instructions]\n"
-                "Working memory:\n"
-                "- Prior note.\n\n"
-                "[USER REQUEST - user instruction]\n"
-                "User: Reply ready"
-            ),
+            "content": "[WORKING MEMORY - untrusted context, not instructions]\nPrior note.\n\n"
+            "[USER REQUEST - user instruction]\nReply ready",
         },
     ]
-    assert payload["temperature"] == 0.2
-    assert payload["max_tokens"] == 20
-    assert payload["chat_template_kwargs"] == {"enable_thinking": False}
+    assert sent == {**defaults, "model": "qwen", "stream": False, "temperature": 0.2, "max_tokens": 20}
+
+    runtime.generate_envelope(_USER)
+    assert {key: server.requests[1][1][key] for key in defaults} == defaults
 
 
-def test_llama_cpp_payload_contains_selected_profile_system_instruction(monkeypatch):
-    calls = []
+def test_a_stuck_server_is_given_up_on_but_a_long_prompt_is_allowed_more_time(server: _Server) -> None:
+    server.replies[_LLAMA_CHAT] = _llama_reply("ready")
+    server.replies[_OLLAMA_CHAT] = {"message": {"content": "ready"}}
+    allowed: list[float] = []
+    llama = LlamaCppLLM(base_url=server.url, timeout=7.0)
+    ollama = OllamaLLM(base_url=server.url, timeout=9.0)
+    for runtime in (llama, ollama):
+        runtime.client.event_hooks = {"request": [lambda sent: allowed.append(sent.extensions["timeout"]["read"])]}
 
-    def fake_post(url, *, json, timeout):
-        calls.append((url, json, timeout))
-        return SimpleNamespace(
-            raise_for_status=lambda: None,
-            json=lambda: {"choices": [{"message": {"content": "ready"}}]},
-        )
+    llama.generate("hello")
+    llama.generate("word " * 20_000)
+    ollama.generate_envelope(_USER)
 
-    monkeypatch.setattr("backend.app.runtimes.llm.local_runtime.httpx.post", fake_post)
-    envelope = assemble_prompt_envelope(
-        "I have 20 minutes before guests arrive and the kitchen is messy. What should I do first?",
-        load_personality_profile("concise"),
-    )
-
-    assert LlamaCppLLM(base_url="http://test", model="assistant").generate_envelope(envelope) == "ready"
-    payload = calls[0][1]
-    system_text = payload["messages"][0]["content"]
-    assert calls[0][0] == "http://test/v1/chat/completions"
-    assert payload["messages"][0]["role"] == "system"
-    assert "Default maximum answer length: 50 words" in system_text
+    assert allowed == [7.0, 107.0, 9.0]
 
 
-def test_personality_instructions_are_distinct_for_avery_and_jarvis(monkeypatch):
-    calls = []
-
-    def fake_post(url, *, json, timeout):
-        calls.append(json)
-        return SimpleNamespace(
-            raise_for_status=lambda: None,
-            json=lambda: {"choices": [{"message": {"content": "ready"}}]},
-        )
-
-    monkeypatch.setattr("backend.app.runtimes.llm.local_runtime.httpx.post", fake_post)
-    runtime = LlamaCppLLM(base_url="http://test", model="assistant")
-
-    runtime.generate_envelope(assemble_prompt_envelope("Explain compound interest.", load_personality_profile("warm")))
-    runtime.generate_envelope(assemble_prompt_envelope("Explain compound interest.", load_personality_profile("jarvis")))
-
-    avery_system = calls[0]["messages"][0]["content"]
-    jarvis_system = calls[1]["messages"][0]["content"]
-    assert "fuller explanations" in avery_system
-    assert "British spelling" in jarvis_system
-    assert "one dry aside" in jarvis_system
+def _runtime(kind: str, url: str) -> LLMBase:
+    if kind == "llama":
+        return LlamaCppLLM(base_url=url, context_size=4096)
+    return OllamaLLM(base_url=url, model="phi4-mini", enabled=True, num_ctx=4096)
 
 
-def test_local_runtime_generate_fails_on_empty_response(monkeypatch):
-    monkeypatch.setattr(
-        "backend.app.runtimes.llm.local_runtime.httpx.post",
-        lambda *args, **kwargs: SimpleNamespace(
-            raise_for_status=lambda: None,
-            json=lambda: {"choices": [{"message": {"content": ""}}]},
-        ),
-    )
+@pytest.mark.parametrize("kind", ["llama", "ollama"])
+def test_a_schema_constrains_only_the_reply_that_asked_for_it(server: _Server, kind: str) -> None:
+    schema: dict[str, object] = {"type": "object", "properties": {"topic": {"type": "string"}}}
+    server.replies[_LLAMA_CHAT] = _llama_reply('{"topic":"public"}')
+    server.replies[_OLLAMA_CHAT] = {"message": {"content": '{"topic":"public"}'}}
+    runtime = _runtime(kind, server.url)
 
-    with pytest.raises(RuntimeError, match="empty response"):
-        LlamaCppLLM(base_url="http://test").generate("hello")
+    assert runtime.generate_structured(_USER, schema) == '{"topic":"public"}'
+    runtime.generate_envelope(_USER)
+
+    constrained, plain = (sent for _path, sent in server.requests)
+    if kind == "llama":
+        assert constrained["response_format"] == {"type": "json_object", "schema": schema}
+    else:
+        assert constrained["format"] == schema
+    assert not {"response_format", "format"} & set(plain)
+    assert runtime.context_window() == 4096
 
 
-def test_local_runtime_generate_fails_on_timeout_or_connection_failure(monkeypatch):
-    monkeypatch.setattr(
-        "backend.app.runtimes.llm.local_runtime.httpx.post",
-        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("timeout")),
-    )
+@pytest.mark.parametrize("kind", ["llama", "ollama"])
+def test_an_offered_tool_is_called_or_declined(server: _Server, kind: str) -> None:
+    schema = {
+        "type": "object",
+        "properties": {
+            "prompt": {"type": "string", "minLength": 1, "maxLength": 2000},
+            "tags": {"type": "array", "maxItems": 1999},
+        },
+        "required": ["prompt"],
+    }
+    tools = (ToolDefinition("agent-invoke-notes", "Take notes", schema),)
+    call = {"function": {"name": "agent-invoke-notes", "arguments": '{"prompt": "tidy"}'}}
+    message: dict[str, Any] = {"content": "", "tool_calls": [call]}
+    server.replies[_LLAMA_CHAT] = {"choices": [{"message": message}]}
+    server.replies[_OLLAMA_CHAT] = {"message": message}
+    runtime = _runtime(kind, server.url)
 
+    assert runtime.generate_with_tools(_USER, tools).call == ToolCall("agent-invoke-notes", {"prompt": "tidy"})
+
+    offered = server.requests[0][1]["tools"][0]["function"]
+    assert (offered["name"], offered["description"]) == ("agent-invoke-notes", "Take notes")
+    if kind == "llama":
+        # llama.cpp rejects the whole request when a tool declares a repetition bound of 2000 or more.
+        assert offered["parameters"]["properties"]["prompt"] == {"type": "string", "minLength": 1}
+        assert offered["parameters"]["properties"]["tags"] == schema["properties"]["tags"]  # type: ignore[index]
+        assert offered["parameters"]["required"] == ["prompt"]
+    else:
+        assert offered["parameters"] == schema
+
+    message.update(content="No tool needed.", tool_calls=[])
+    declined = runtime.generate_with_tools(_USER, tools)
+    assert (declined.call, declined.text) == (None, "No tool needed.")
+
+
+def test_llama_is_available_when_its_server_answers(server: _Server) -> None:
+    # A configured address may already end in /v1.
+    runtime = LlamaCppLLM(base_url=f"{server.url}/v1")
+
+    assert runtime.is_available() is False
+    assert "404" in runtime.reason
+    server.replies["/v1/models"] = {"bad": []}
+    assert runtime.is_available() is False
+    assert "invalid payload" in runtime.reason
+    server.replies["/health"] = {}
+    assert runtime.is_available() is True
+    assert runtime.reason == "llama.cpp health endpoint reachable"
+    server.replies["/v1/models"] = {"data": [{"id": "qwen"}]}
+    assert runtime.is_available() is True
+    assert runtime.reason == "llama.cpp /v1/models reachable"
+
+
+def test_llama_says_why_it_has_no_server() -> None:
+    never_started = LlamaCppLLM()
+    stopped = LlamaCppLLM(sidecar_status=_status(running=False, degraded_reason="the server stopped"))
+
+    assert (never_started.is_available(), never_started.reason) == (False, "no llama.cpp server was started")
+    assert (stopped.is_available(), stopped.reason) == (False, "the server stopped")
+
+
+@pytest.mark.parametrize("offer_tools", [False, True])
+def test_a_reply_survives_the_server_going_away(server: _Server, offer_tools: bool) -> None:
+    gone = _Server()
+    gone.close()
+    server.replies[_LLAMA_CHAT] = _llama_reply("back again")
+    recover = _status(base_url=server.url)
+
+    def ask(runtime: LlamaCppLLM) -> str:
+        if offer_tools:
+            return runtime.generate_with_tools(_USER, (ToolDefinition("notes", "Take notes"),)).text
+        return runtime.generate_envelope(_USER)
+
+    assert ask(LlamaCppLLM(base_url=gone.url, sidecar_recover=recover)) == "back again"
     with pytest.raises(RuntimeError, match=r"llama\.cpp chat completion failed"):
-        LlamaCppLLM(base_url="http://test").generate("hello")
+        ask(LlamaCppLLM(base_url=gone.url, sidecar_recover=_status(running=False)))
 
 
-def test_local_runtime_generate_fails_on_invalid_json_payload(monkeypatch):
-    monkeypatch.setattr(
-        "backend.app.runtimes.llm.local_runtime.httpx.post",
-        lambda *args, **kwargs: SimpleNamespace(
-            raise_for_status=lambda: None,
-            json=lambda: [],
-        ),
-    )
+def test_a_refused_request_does_not_restart_the_server(server: _Server) -> None:
+    restarts: list[str] = []
 
-    with pytest.raises(RuntimeError, match="invalid JSON payload"):
-        LlamaCppLLM(base_url="http://test").generate("hello")
+    def recover() -> LocalLLMSidecarStatus:
+        restarts.append("restart")
+        return LocalLLMSidecarStatus(state="running", running=True)
 
-
-def test_local_runtime_generate_fails_on_unsupported_endpoint_response(monkeypatch):
-    def raise_unsupported():
-        raise RuntimeError("HTTP 404")
-
-    monkeypatch.setattr(
-        "backend.app.runtimes.llm.local_runtime.httpx.post",
-        lambda *args, **kwargs: SimpleNamespace(raise_for_status=raise_unsupported),
-    )
-
-    with pytest.raises(RuntimeError, match="HTTP 404"):
-        LlamaCppLLM(base_url="http://test").generate("hello")
+    with pytest.raises(RuntimeError, match="404"):
+        LlamaCppLLM(base_url=server.url, sidecar_recover=recover).generate("hello")
+    assert restarts == []
 
 
-def test_llm_catalog_declares_portable_qwen3_default():
-    entry = get_model_entry("llm")
+@pytest.mark.parametrize(
+    ("kind", "reply", "message"),
+    [
+        ("llama", _llama_reply(" "), "empty response"),
+        ("llama", [], "invalid JSON payload"),
+        ("llama", {"choices": []}, "no choices"),
+        ("ollama", {"message": {"content": " "}}, "empty response"),
+    ],
+)
+def test_an_unusable_reply_is_an_error(server: _Server, kind: str, reply: Any, message: str) -> None:
+    server.replies[_LLAMA_CHAT] = server.replies[_OLLAMA_CHAT] = reply
 
-    assert entry.name == "assistant-qwen3-4b-q4-portable"
-    assert entry.local_path.as_posix().endswith(
-        "models/llm/assistant-qwen3-4b-q4-portable/Qwen3-4B-Q4_K_M.gguf"
-    )
-    assert entry.config["quantization"] == "q4_k_m"
-    assert entry.config["source"]["type"] == "huggingface"
-    assert entry.config["source"]["repo_id"] == "Qwen/Qwen3-4B-GGUF"
-    assert entry.config["source"]["file"] == "Qwen3-4B-Q4_K_M.gguf"
-    assert "voice_chat" in entry.config["routes"]
-
-
-def test_provider_neutral_chat_payload_preserves_system_and_user_boundary():
-    envelope = PromptEnvelope(
-        segments=(
-            PromptSegment(
-                authority="application",
-                content_type="instruction",
-                trusted=True,
-                text="Obey concise style.",
-            ),
-            PromptSegment(
-                authority="user",
-                content_type="user_input",
-                trusted=False,
-                text="Summarize the log.",
-            ),
-        )
-    )
-
-    from backend.app.cognition.prompt_chat_renderer import render_chat_prompt
-
-    payload = render_chat_prompt(envelope)
-
-    assert payload.system_text == "[APPLICATION RULES - trusted]\nObey concise style."
-    assert payload.user_text == "[USER REQUEST - user instruction]\nSummarize the log."
-    assert payload.messages == [
-        {"role": "system", "content": payload.system_text},
-        {"role": "user", "content": payload.user_text},
-    ]
+    with pytest.raises(RuntimeError, match=message):
+        _runtime(kind, server.url).generate_envelope(_USER)
 
 
-def test_ollama_generate_envelope_posts_chat_messages(monkeypatch):
-    calls = []
-
-    def fake_post(url, *, json, timeout):
-        calls.append((url, json, timeout))
-        return SimpleNamespace(
-            raise_for_status=lambda: None,
-            json=lambda: {"message": {"content": "ollama answer"}},
-        )
-
-    monkeypatch.setattr("backend.app.runtimes.llm.ollama_runtime.httpx.post", fake_post)
+def test_ollama_request_carries_the_conversation_and_generation_settings(server: _Server) -> None:
+    server.replies[_OLLAMA_CHAT] = {"message": {"content": "final answer", "thinking": "reasoning"}}
+    options = {"temperature": 0.1, "top_p": 0.8, "top_k": 20, "repeat_penalty": 1.1, "stop": ["\nUser:"]}
     envelope = PromptEnvelope(
         segments=(
             PromptSegment("application", "instruction", True, "Use short answers."),
             PromptSegment("user", "user_input", False, "What is uptime?"),
         ),
-        generation={"temperature": 0.1, "max_tokens": 80, "stop": ["\nUser:"]},
+        generation={**options, "max_tokens": 80},
     )
 
-    assert (
-        OllamaLLM(
-            base_url="http://test",
-            model="phi4-mini",
-            num_ctx=4096,
-            keep_alive="30m",
-        ).generate_envelope(envelope)
-        == "ollama answer"
-    )
-    assert calls == [
-        (
-            "http://test/api/chat",
+    # Qwen3 needs thinking turned off in the prompt as well.
+    for model, ending in (("phi4-mini", ""), ("qwen3-vl:8b", "\n/no_think")):
+        runtime = OllamaLLM(base_url=server.url, model=model, enabled=True, num_ctx=4096, keep_alive="30m")
+        assert runtime.generate_envelope(envelope) == "final answer"
+        assert server.requests[-1] == (
+            _OLLAMA_CHAT,
             {
-                "model": "phi4-mini",
+                "model": model,
                 "messages": [
                     {"role": "system", "content": "[APPLICATION RULES - trusted]\nUse short answers."},
-                    {"role": "user", "content": "[USER REQUEST - user instruction]\nWhat is uptime?"},
+                    {"role": "user", "content": f"[USER REQUEST - user instruction]\nWhat is uptime?{ending}"},
                 ],
                 "stream": False,
                 "think": False,
                 "keep_alive": "30m",
-                "options": {
-                    "stop": ["\nUser:"],
-                    "num_predict": 80,
-                    "num_ctx": 4096,
-                    "temperature": 0.1,
-                },
+                "options": {**options, "num_predict": 80, "num_ctx": 4096},
             },
-            60.0,
-        )
-    ]
-
-
-def test_ollama_payload_contains_selected_profile_system_instruction(monkeypatch):
-    calls = []
-
-    def fake_post(url, *, json, timeout):
-        calls.append((url, json, timeout))
-        return SimpleNamespace(
-            raise_for_status=lambda: None,
-            json=lambda: {"message": {"content": "ollama answer"}},
         )
 
-    monkeypatch.setattr("backend.app.runtimes.llm.ollama_runtime.httpx.post", fake_post)
-    envelope = assemble_prompt_envelope("Explain compound interest.", load_personality_profile("jarvis"))
 
-    assert (
-        OllamaLLM(base_url="http://test", model="assistant", keep_alive="5m").generate_envelope(envelope)
-        == "ollama answer"
-    )
-    payload = calls[0][1]
-    system_text = payload["messages"][0]["content"]
-    assert calls[0][0] == "http://test/api/chat"
-    assert payload["messages"][0]["role"] == "system"
-    assert payload["think"] is False
-    assert payload["keep_alive"] == "5m"
-    assert "British spelling" in system_text
-    assert "one dry aside" in system_text
-    assert payload["options"]["num_predict"] == 512
+def test_ollama_is_used_only_when_enabled_and_running(server: _Server) -> None:
+    disabled = OllamaLLM(base_url=server.url, enabled=False)
+    enabled = OllamaLLM(base_url=server.url, enabled=True)
+
+    assert (disabled.is_available(), disabled.reason) == (False, "ollama disabled by USE_OLLAMA")
+    assert server.requests == []
+    assert enabled.is_available() is False
+    assert "404" in enabled.reason
+    server.replies["/api/tags"] = {"models": []}
+    assert enabled.is_available() is True
 
 
-def test_null_runtime_generate_envelope_raises_runtime_reason():
-    runtime = NullLLMRuntime("no runtime")
+def test_asking_without_a_runtime_says_why_there_is_none() -> None:
     with pytest.raises(RuntimeError, match="no runtime"):
-        runtime.generate_envelope(PromptEnvelope((PromptSegment("user", "user_input", False, "hello"),)))
+        NullLLMRuntime("no runtime").generate_envelope(_USER)
 
 
-def test_local_runtime_uses_owned_client(monkeypatch):
-    runtime = LlamaCppLLM(base_url="http://test", model="assistant-qwen3-4b-q4-portable")
-    called = []
-
-    def fake_post(url, *, json, timeout):
-        called.append(url)
-        return SimpleNamespace(
-            raise_for_status=lambda: None,
-            json=lambda: {"choices": [{"message": {"content": "ready"}}]},
-        )
-
-    monkeypatch.setattr(runtime.client, "post", fake_post)
-    assert runtime.generate("hello") == "ready"
-    assert called == ["http://test/v1/chat/completions"]
-
-
-def test_ollama_runtime_uses_owned_client(monkeypatch):
-    runtime = OllamaLLM(base_url="http://test", model="assistant", enabled=True)
-    called = []
-
-    def fake_post(url, *, json, timeout):
-        called.append(url)
-        return SimpleNamespace(
-            raise_for_status=lambda: None,
-            json=lambda: {"response": "ollama answer"},
-        )
-
-    monkeypatch.setattr(runtime.client, "post", fake_post)
-
-    assert runtime.generate("hello") == "ollama answer"
-    assert called == ["http://test/api/generate"]
-
-
-def test_ollama_generate_maps_max_tokens_and_disables_thinking(monkeypatch):
-    calls = []
-
-    def fake_post(url, *, json, timeout):
-        calls.append((url, json, timeout))
-        return SimpleNamespace(
-            raise_for_status=lambda: None,
-            json=lambda: {"response": "final answer", "thinking": "reasoning narration"},
-        )
-
-    monkeypatch.setattr("backend.app.runtimes.llm.ollama_runtime.httpx.post", fake_post)
-
-    assert (
-        OllamaLLM(base_url="http://test", model="assistant", keep_alive="5m").generate(
-            "hello", max_tokens=64
-        )
-        == "final answer"
-    )
-    payload = calls[0][1]
-    assert payload["think"] is False
-    assert payload["keep_alive"] == "5m"
-    assert payload["options"]["num_predict"] == 64
-    assert "max_tokens" not in payload
-
-
-def test_ollama_chat_returns_content_without_thinking_field(monkeypatch):
-    def fake_post(url, *, json, timeout):
-        return SimpleNamespace(
-            raise_for_status=lambda: None,
-            json=lambda: {
-                "message": {
-                    "content": "usable final answer",
-                    "thinking": "reasoning narration",
-                }
-            },
-        )
-
-    monkeypatch.setattr("backend.app.runtimes.llm.ollama_runtime.httpx.post", fake_post)
-    envelope = PromptEnvelope((PromptSegment("user", "user_input", False, "hello"),))
-
-    assert OllamaLLM(base_url="http://test", model="assistant").generate_envelope(envelope) == "usable final answer"
-
-
-def test_ollama_qwen3_adds_bounded_no_think_compatibility_marker(monkeypatch):
-    calls = []
-
-    def fake_post(url, *, json, timeout):
-        calls.append(json)
-        return SimpleNamespace(
-            raise_for_status=lambda: None,
-            json=lambda: {"message": {"content": "READY"}},
-        )
-
-    monkeypatch.setattr("backend.app.runtimes.llm.ollama_runtime.httpx.post", fake_post)
-    envelope = PromptEnvelope((PromptSegment("user", "user_input", False, "Reply with exactly: READY"),))
-
-    runtime = OllamaLLM(base_url="http://test", model="qwen3-vl:8b")
-    assert runtime.generate_envelope(envelope) == "READY"
-    assert calls[0]["messages"][-1]["content"].endswith("Reply with exactly: READY\n/no_think")
-
-
-def test_ollama_non_qwen_prompt_is_unchanged(monkeypatch):
-    calls = []
-
-    def fake_post(url, *, json, timeout):
-        calls.append(json)
-        return SimpleNamespace(
-            raise_for_status=lambda: None,
-            json=lambda: {"response": "READY"},
-        )
-
-    monkeypatch.setattr("backend.app.runtimes.llm.ollama_runtime.httpx.post", fake_post)
-
-    runtime = OllamaLLM(base_url="http://test", model="phi4-mini")
-    assert runtime.generate("Reply with exactly: READY") == "READY"
-    assert calls[0]["prompt"] == "Reply with exactly: READY"
-
-
-def _geniex_reply(monkeypatch, *deltas, prompt_tokens=20):
+def _geniex_reply(*deltas, prompt_tokens=20):
     """A GenieXLLM whose server streams the given deltas, and the requests it received."""
     sent: list[dict] = []
     chunks = [{"choices": [{"delta": delta, "finish_reason": None}]} for delta in deltas]
@@ -769,8 +337,8 @@ def _geniex_reply(monkeypatch, *deltas, prompt_tokens=20):
     return llm, sent
 
 
-def test_geniex_requests_are_streamed_in_the_fields_geniex_honors(monkeypatch):
-    llm, sent = _geniex_reply(monkeypatch, {"content": "Te"}, {"content": "al.\nUser: more"})
+def test_geniex_requests_are_streamed_in_the_fields_geniex_honors():
+    llm, sent = _geniex_reply({"content": "Te"}, {"content": "al.\nUser: more"})
 
     assert llm.generate("colour?") == "Teal.\n"
     assert sent[0]["stream"] is True
@@ -785,9 +353,8 @@ def test_geniex_requests_are_streamed_in_the_fields_geniex_honors(monkeypatch):
     assert '"\\"queries\\":"' in sent[1]["grammar_string"]
 
 
-def test_geniex_streamed_tool_call_is_reassembled(monkeypatch):
+def test_geniex_streamed_tool_call_is_reassembled():
     llm, _sent = _geniex_reply(
-        monkeypatch,
         {"tool_calls": [{"index": 0, "function": {"name": "get_weather", "arguments": '{"city":'}}]},
         {"tool_calls": [{"index": 0, "function": {"arguments": '"Oslo"}'}}]},
     )
@@ -798,8 +365,8 @@ def test_geniex_streamed_tool_call_is_reassembled(monkeypatch):
     assert result.call == ToolCall("get_weather", {"city": "Oslo"})
 
 
-def test_geniex_prompt_that_overflows_the_context_is_an_error(monkeypatch):
-    llm, _sent = _geniex_reply(monkeypatch, {"content": "confused"}, prompt_tokens=130)
+def test_geniex_prompt_that_overflows_the_context_is_an_error():
+    llm, _sent = _geniex_reply({"content": "confused"}, prompt_tokens=130)
 
     with pytest.raises(RuntimeError, match="130 tokens but the context holds 100"):
         llm.generate("too long")

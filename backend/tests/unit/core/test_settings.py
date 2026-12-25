@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 
 ENV_NAMES = (
-    "JARVIS_LANGUAGE",
     "USE_LOCAL_MODEL",
     "LLM_MODEL_ID",
     "LLM_SERVE_PORT",
@@ -49,7 +48,6 @@ RETIRED_SETTING_NAMES = {
 
 ENV_EXAMPLE_REQUIRED_NAMES: set[str] = {
     "LLM_SERVE_PORT",
-    "JARVIS_LANGUAGE",
     "USE_LOCAL_MODEL",
     "LLM_MODEL_ID",
     "USE_OLLAMA",
@@ -113,12 +111,11 @@ _EXAMPLE_FILE_CONTENT = "OLLAMA_BASE_URL=http://example-file:11434\nOLLAMA_MODEL
         pytest.param(
             {
                 "OLLAMA_BASE_URL": "http://shell:11434",
-                "JARVIS_LANGUAGE": "pl",
                 "OLLAMA_MODEL": "shell-model",
                 "OLLAMA_NUM_CTX": "8192",
                 "OLLAMA_KEEP_ALIVE": "30m",
             },
-            "JARVIS_LANGUAGE=fr\nOLLAMA_BASE_URL=http://env-file:11434\nOLLAMA_MODEL=env-file-model\nOLLAMA_NUM_CTX=2048\nOLLAMA_KEEP_ALIVE=10m\n",
+            "OLLAMA_BASE_URL=http://env-file:11434\nOLLAMA_MODEL=env-file-model\nOLLAMA_NUM_CTX=2048\nOLLAMA_KEEP_ALIVE=10m\n",
             {"ollama_base_url": "http://shell:11434", "ollama_model": "shell-model", "ollama_num_ctx": 8192, "ollama_keep_alive": "30m"},
             id="shell-env-over-env-file",
         ),
@@ -147,8 +144,6 @@ def test_settings_precedence_across_shell_env_and_dotenv_files(monkeypatch, tmp_
     assert settings.ollama_model == expected["ollama_model"]
     assert settings.ollama_num_ctx == expected["ollama_num_ctx"]
     assert settings.ollama_keep_alive == expected["ollama_keep_alive"]
-    if shell_env and "JARVIS_LANGUAGE" in shell_env:
-        assert settings.jarvis_language == shell_env["JARVIS_LANGUAGE"]
 
 
 def test_settings_prefer_ollama_base_url_over_legacy_alias(monkeypatch, tmp_path):
@@ -354,7 +349,6 @@ def test_env_example_covers_current_settings_env_variables():
     advertised_advanced = sorted(ENV_EXAMPLE_ADVANCED_NAMES & set(values))
     assert advertised_advanced == []
     assert "LLM_MODELS" not in values
-    assert values["JARVIS_LANGUAGE"] == "english"
     assert values["LLM_MODEL_ID"] == ""
     assert values["OLLAMA_MODEL"] == "phi4-mini"
     assert (RETIRED_SETTING_NAMES - ENV_EXAMPLE_UNIMPLEMENTED_NAMES).isdisjoint(values)

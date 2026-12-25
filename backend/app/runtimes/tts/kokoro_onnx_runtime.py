@@ -9,7 +9,6 @@ from backend.app.models.catalog import get_model_path
 from backend.app.runtimes.tts.base import TTSBase
 
 KOKORO_SAMPLE_RATE = 24000
-PROVIDER_OVERRIDE_MISSING_REASON = "provider-override-missing"
 
 
 def _provider_for_device(device: str) -> str | None:
