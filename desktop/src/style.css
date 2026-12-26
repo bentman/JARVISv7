@@ -833,10 +833,6 @@ dd {
   overflow-wrap: anywhere;
 }
 
-.status-value[data-status="positive"] {
-  color: var(--color-ready);
-}
-
 .wake-monitor-heading {
   display: flex;
   align-items: center;
@@ -1557,7 +1553,6 @@ button.chip:hover:not(:disabled) {
   overflow: hidden;
 }
 
-.panel-split-list,
 .panel-split-detail {
   display: flex;
   flex-direction: column;
@@ -1567,17 +1562,11 @@ button.chip:hover:not(:disabled) {
   overflow-y: auto;
 }
 
-.panel-split-list {
-  background: var(--color-bg-soft);
-  border-right: var(--border-width) solid var(--color-border);
-}
-
 .panel-split-detail {
   gap: var(--space-4);
   padding: var(--space-4);
 }
 
-.panel-split-list > *,
 .panel-split-detail > * {
   flex: none;
 }
@@ -2297,11 +2286,5 @@ legend {
 
   .advanced-panel-detail .panel-split {
     flex-basis: auto;
-  }
-
-  .panel-split-list {
-    max-height: 45vh;
-    border-right: 0;
-    border-bottom: var(--border-width) solid var(--color-border);
   }
 }

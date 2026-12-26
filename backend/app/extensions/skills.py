@@ -91,12 +91,6 @@ def operator_skills_directory(base_dir: Path | None = None) -> Path:
     return skills_directory(base_dir)
 
 
-def _skill_dir(skill_id: str, base_dir: Path | None = None) -> Path:
-    if skill_id != skill_id.strip() or any(token in skill_id for token in ("/", "\\", "..")):
-        raise ValueError(f"unsafe skill id: {skill_id}")
-    return operator_skills_directory(base_dir) / skill_id
-
-
 def _relative_paths(value: Any, field_name: str) -> tuple[str, ...]:
     if value is None:
         return ()

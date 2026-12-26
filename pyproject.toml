@@ -182,12 +182,8 @@ markers = [
   "qnn: requires readiness-proven QNN execution provider",
   # Surface
   "live: requires live hardware (mic / speaker / GPU / NPU); not CI-safe without audio",
-  "slow: runtime greater than 5 seconds",
   # External services
   "requires_llama_cpp: requires a running llama.cpp OpenAI-compatible endpoint",
-  "requires_redis: requires a running Redis instance",
-  "requires_searxng: requires a running SearXNG instance",
-  "requires_docker: requires docker / docker-compose",
   "requires_qairt: requires Qualcomm QAIRT SDK installed and on PATH",
   # Family
   "stt: speech-to-text runtime tests",

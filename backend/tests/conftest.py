@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 from functools import lru_cache
 from types import SimpleNamespace
 
@@ -65,10 +64,6 @@ SKIP_UNLESS_ARM64 = _profile_report().profile.arch != "arm64"
 SKIP_UNLESS_CUDA = not _has_token("ep:CUDAExecutionProvider") or _has_token("dll:cudnn:MISSING")
 SKIP_UNLESS_DIRECTML = not _has_token("ep:DmlExecutionProvider")
 SKIP_UNLESS_QNN = not _has_token("ep:QNNExecutionProvider")
-SKIP_UNLESS_REDIS = shutil.which("redis-server") is None
-SKIP_UNLESS_SEARXNG = shutil.which("searxng") is None
-SKIP_UNLESS_DOCKER = shutil.which("docker") is None
-SKIP_UNLESS_QAIRT = not bool(_settings().qairt_sdk_path)
 SKIP_UNLESS_LIVE = os.getenv("JARVISV7_LIVE_TESTS", "").strip().lower() not in {"1", "true", "yes", "on"}
 LLAMA_CPP_READY_PROMPT = "Reply with exactly the single lowercase word: ready"
 _THINK_BLOCK = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)

@@ -25,7 +25,6 @@ use backend::{
     forget_extension_oauth as backend_forget_extension_oauth,
     disconnect_extension as backend_disconnect_extension,
     list_agents as backend_list_agents,
-    get_agent as backend_get_agent,
     invoke_agent as backend_invoke_agent,
     list_agent_runs as backend_list_agent_runs,
     list_agent_tools as backend_list_agent_tools,
@@ -59,8 +58,7 @@ use backend::{
     set_resident_voice_tts_voice as backend_set_resident_voice_tts_voice,
     start_resident_voice_stream as backend_start_resident_voice_stream,
     start_wake_monitor as backend_start_wake_monitor,
-    stop_resident_voice_stream as backend_stop_resident_voice_stream,
-    stop_wake_monitor as backend_stop_wake_monitor, submit_text_turn,
+    submit_text_turn,
     toggle_wake_monitor as backend_toggle_wake_monitor,
     wait_healthy,
     write_operator_config as backend_write_operator_config, BackendProcessManager,
@@ -279,12 +277,6 @@ fn start_resident_voice_stream(state: State<'_, DesktopState>) -> Result<String,
 }
 
 #[tauri::command]
-fn stop_resident_voice_stream(state: State<'_, DesktopState>) -> Result<String, String> {
-    let base_url = backend_base_url(&state)?;
-    backend_stop_resident_voice_stream(&state.http_client, &base_url)
-}
-
-#[tauri::command]
 fn set_resident_voice_mode(mode: String, state: State<'_, DesktopState>) -> Result<String, String> {
     let trimmed = mode.trim();
     if trimmed.is_empty() {
@@ -311,12 +303,6 @@ fn set_resident_voice_tts_voice(
 fn start_wake_monitor(state: State<'_, DesktopState>) -> Result<String, String> {
     let base_url = backend_base_url(&state)?;
     backend_start_wake_monitor(&state.http_client, &base_url)
-}
-
-#[tauri::command]
-fn stop_wake_monitor(state: State<'_, DesktopState>) -> Result<String, String> {
-    let base_url = backend_base_url(&state)?;
-    backend_stop_wake_monitor(&state.http_client, &base_url)
 }
 
 #[tauri::command]
@@ -804,12 +790,6 @@ fn list_agents(state: State<'_, DesktopState>) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn get_agent(profile_id: String, state: State<'_, DesktopState>) -> Result<String, String> {
-    let base_url = backend_base_url(&state)?;
-    backend_get_agent(&state.http_client, &base_url, &profile_id)
-}
-
-#[tauri::command]
 async fn invoke_agent(profile_id: String, prompt: String, state: State<'_, DesktopState>) -> Result<String, String> {
     // A run can wait on a permission or input answer from the operator; like invoke_extension it
     // must not hold Tauri's blocking pool that answering and cancelling also need.
@@ -1033,7 +1013,6 @@ pub fn run() {
             invoke_resident_ptt,
             get_wake_status,
             start_wake_monitor,
-            stop_wake_monitor,
             toggle_wake_monitor,
             get_operator_config,
             write_operator_config,
@@ -1079,7 +1058,6 @@ pub fn run() {
             forget_extension_oauth,
             disconnect_extension,
             list_agents,
-            get_agent,
             invoke_agent,
             list_agent_runs,
             list_agent_tools,
@@ -1089,7 +1067,6 @@ pub fn run() {
             delete_agent,
             get_resident_voice_status,
             start_resident_voice_stream,
-            stop_resident_voice_stream,
             set_resident_voice_mode,
             set_resident_voice_tts_voice,
             submit_text

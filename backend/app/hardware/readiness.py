@@ -65,7 +65,7 @@ def derive_stt_device_readiness(
     if _has_token(preflight, "import:onnxruntime"):
         return ("cpu", True, _reason_for_cpu(preflight, "import:onnxruntime"))
 
-    return ("cpu", False, "import:onnxruntime:MISSING; cpu unavailable in slice_a")
+    return ("cpu", False, "import:onnxruntime:MISSING; cpu unavailable")
 
 
 def derive_tts_device_readiness(
@@ -98,7 +98,7 @@ def derive_tts_device_readiness(
 
     if _has_token(preflight, "import:kokoro_onnx"):
         return ("cpu", True, _reason_for_cpu(preflight, "import:kokoro_onnx"))
-    return ("cpu", False, "import:kokoro_onnx:MISSING; cpu unavailable in slice_a")
+    return ("cpu", False, "import:kokoro_onnx:MISSING; cpu unavailable")
 
 
 def derive_llm_device_readiness(

@@ -1261,13 +1261,9 @@ def build_extension_handlers(
         if service is None:
             raise CapabilityServiceError(503, "unavailable", "extension catalog is unavailable")
         # Session teardown for a disabled/retired extension lives inside
-        # ExtensionService.set_state itself (its own `session_closer`), not here - the
-        # operator-facing POST /extensions/{id}/state route calls that same method
-        # directly, bypassing this handler entirely, so teardown wired only at this
-        # layer previously left that route's own disable path not actually closing
-        # anything (confirmed directly: reverting to handler-only wiring reproduces
-        # the route's disable leaving the process alive while the capability-handler
-        # path still passes).
+        # ExtensionService.set_state itself (its own `session_closer`), not here: the
+        # operator-facing POST /extensions/{id}/state route calls that method directly,
+        # bypassing this handler.
         return asdict(
             service.set_state(
                 extension_id=arguments["extension_id"],

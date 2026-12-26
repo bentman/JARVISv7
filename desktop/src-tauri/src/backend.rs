@@ -541,10 +541,6 @@ pub fn start_resident_voice_stream(client: &Client, base_url: &str) -> Result<St
     post_resident_voice_action(client, base_url, "/status/resident-voice/start")
 }
 
-pub fn stop_resident_voice_stream(client: &Client, base_url: &str) -> Result<String, String> {
-    post_resident_voice_action(client, base_url, "/status/resident-voice/stop")
-}
-
 pub fn set_resident_voice_mode(
     client: &Client,
     base_url: &str,
@@ -627,10 +623,6 @@ fn post_wake_action(client: &Client, base_url: &str, path: &str) -> Result<Strin
 
 pub fn start_wake_monitor(client: &Client, base_url: &str) -> Result<String, String> {
     post_wake_action(client, base_url, "/status/wake/start")
-}
-
-pub fn stop_wake_monitor(client: &Client, base_url: &str) -> Result<String, String> {
-    post_wake_action(client, base_url, "/status/wake/stop")
 }
 
 pub fn toggle_wake_monitor(client: &Client, base_url: &str) -> Result<String, String> {
@@ -1241,15 +1233,6 @@ pub fn list_agents(client: &Client, base_url: &str) -> Result<String, String> {
     let operation = "GET /agents";
     let response = client
         .get(format!("{base_url}/agents"))
-        .send()
-        .map_err(|error| api_transport_error(operation, error))?;
-    api_response(operation, response)
-}
-
-pub fn get_agent(client: &Client, base_url: &str, profile_id: &str) -> Result<String, String> {
-    let operation = "GET /agents/{profile_id}";
-    let response = client
-        .get(format!("{base_url}/agents/{profile_id}"))
         .send()
         .map_err(|error| api_transport_error(operation, error))?;
     api_response(operation, response)

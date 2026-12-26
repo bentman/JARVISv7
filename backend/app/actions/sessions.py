@@ -265,10 +265,9 @@ class SessionManager:
         of assuming a bounded wait that gave up still means the resource is gone.
 
         The connection stays registered under `connection_id` - not evicted - until
-        teardown is confirmed: a probe reproduced popping it unconditionally here
-        making a *second* call falsely report success (nothing left registered to fail
-        against) while the resource was still alive, and making `is_open` falsely
-        report the connection as gone in the meantime. A caller that wants another
+        teardown is confirmed: popping it first would let a second call report success
+        (nothing left registered to fail against) while the resource is still alive, and
+        make `is_open` report the connection as gone. A caller that wants another
         attempt calls `close` again against the same, still-registered connection,
         which retries - or, for a family with no independently-more-forceful path
         beyond the one attempt already made (see `_close`), reports unconfirmed again
@@ -362,10 +361,8 @@ class SessionManager:
             # `_close` itself already reports `False` for every failure path it knows
             # about - reaching here means something outside that contract went wrong
             # (this outer safety-net timeout itself, or an unexpected exception `_close`
-            # did not catch). Either way, the connection is gone from the registry
-            # regardless, but teardown of the underlying resource is not confirmed - a
-            # probe reproduced this exact branch previously being swallowed and treated
-            # as success by every caller upstream.
+            # did not catch). Teardown of the underlying resource is not confirmed, so
+            # it must not be reported to callers as success.
             return False
 
     async def _close(self, connection_id: str, connection: _Connection[R]) -> bool:
@@ -377,12 +374,9 @@ class SessionManager:
         # by drain_seconds; if the lock is not free by then, _force_close cancels
         # whatever is running and terminates unconditionally.
         #
-        # Returns whether teardown is actually confirmed, not merely attempted - a
-        # probe reproduced this mechanism returning as if it had succeeded while the
-        # resource was still alive, because every path below used to discard the
-        # outcome once it stopped waiting rather than reporting it. `False` means the
-        # resource may still be running; callers that need a guarantee before reporting
-        # their own success (Disconnect, Disable) must check it instead of assuming.
+        # Returns whether teardown is actually confirmed, not merely attempted. `False`
+        # means the resource may still be running; callers that need a guarantee before
+        # reporting their own success (Disconnect, Disable) must check it.
         try:
             await asyncio.wait_for(connection.lock.acquire(), timeout=self._drain_seconds)
         except BaseException:
@@ -398,19 +392,14 @@ class SessionManager:
                 # escalation, and there is no lower-level kill beneath it this mechanism
                 # can reach - McpSdkPeer does not expose the subprocess handle).
                 if connection.teardown_attempted:
-                    # A second call while the first attempt already ran cannot help -
-                    # confirmed directly: it is either a no-op (the resource's own
-                    # internal state was already consumed by the first call, so the
-                    # second sees nothing left to close and would look like a clean
-                    # success without confirming anything new) or, if made joinable via
-                    # asyncio.shield so a second call waits on the same underlying work,
-                    # corrupts anyio's own task-bound cancel-scope bookkeeping
-                    # (`RuntimeError: Attempted to exit cancel scope in a different task
-                    # than it was entered in`), also confirmed directly. A probe
-                    # reproduced this exact no-op reporting success on a second call
-                    # before this check existed. Reported as still unconfirmed instead
-                    # of retried - the resource stays retained, not dropped, since
-                    # nothing here has established it is actually gone.
+                    # A second call cannot help: it is either a no-op (the first call
+                    # already consumed the resource's internal state, so it would look
+                    # like a clean success without confirming anything) or, if made
+                    # joinable via asyncio.shield, corrupts anyio's task-bound
+                    # cancel-scope bookkeeping (`RuntimeError: Attempted to exit cancel
+                    # scope in a different task than it was entered in`). Report it as
+                    # unconfirmed; the resource stays retained, since nothing here has
+                    # established it is gone.
                     return False
                 connection.teardown_attempted = True
                 close_task = asyncio.ensure_future(connection.handlers.close(resource))
@@ -535,13 +524,10 @@ def _task_failed(task: asyncio.Task[Any]) -> bool:
 
 
 def _is_confirmed_kill_cancel_scope_error(exc: BaseException | None) -> bool:
-    """Whether `exc` is anyio's own benign cancel-scope bookkeeping error - confirmed by
-    direct reproduction to occur only after a real kill already completed, when closing
-    a stdio connection from a different task than opened it (see `_close`'s own
-    docstring on the `close is terminate` branch). Any other exception is not something
-    this mechanism has ever confirmed still means the resource died, so it must not be
-    treated the same way - a test's own unrelated bug (a `NameError` in a handler,
-    surfacing through this exact branch) reproduced silent, wrong success before this
-    check existed to distinguish it from the one specific error that is actually safe.
+    """Whether `exc` is anyio's own benign cancel-scope bookkeeping error, which occurs only
+    after a real kill already completed, when closing a stdio connection from a different
+    task than opened it (see `_close`'s own docstring on the `close is terminate` branch).
+    No other exception means the resource died, so none may be treated the same way: a bug
+    in a handler surfacing through this branch must not read as success.
     """
     return isinstance(exc, RuntimeError) and "cancel scope" in str(exc)

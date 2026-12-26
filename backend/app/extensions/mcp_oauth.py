@@ -10,7 +10,6 @@ import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -146,41 +145,6 @@ class McpOAuthFlow:
             body["resource"] = self._config.resource
         data = self._post_token(body)
         return self._parse_token(data)
-
-    def _run_local_callback(self, port: int, timeout: int = 300) -> tuple[str, str]:
-        result: dict[str, str] = {}
-
-        class Handler(BaseHTTPRequestHandler):
-            def do_GET(self) -> None:
-                parsed = urllib.parse.urlparse(self.path)
-                params = urllib.parse.parse_qs(parsed.query)
-                code = params.get("code", [""])[0]
-                state = params.get("state", [""])[0]
-                if code:
-                    result["code"] = code
-                    result["state"] = state
-                    self.send_response(200)
-                    self.send_header("Content-Type", "text/html")
-                    self.end_headers()
-                    self.wfile.write(
-                        b"<html><body><h1>Authorization successful</h1>"
-                        b"<p>You can close this window.</p></body></html>"
-                    )
-                else:
-                    self.send_response(400)
-                    self.end_headers()
-                    self.wfile.write(b"Missing authorization code")
-
-            def log_message(self, format: str, *args: Any) -> None:
-                pass  # suppress server logs
-
-        server = HTTPServer(("127.0.0.1", port), Handler)
-        server.timeout = timeout
-        server.handle_request()
-        server.server_close()
-        if "code" not in result:
-            raise TimeoutError("OAuth callback not received within timeout")
-        return result["code"], result.get("state", "")
 
     def _post_token(self, body: dict[str, str]) -> dict[str, Any]:
         encoded = urllib.parse.urlencode(body).encode("utf-8")

@@ -13,7 +13,6 @@ SESSION_TIMELINE_EVENT_FIELDS: tuple[str, ...] = (
     "state",
     "metadata",
 )
-SESSION_TIMELINE_FIELDS: tuple[str, ...] = ("session_id", "events")
 
 
 @dataclass(slots=True)

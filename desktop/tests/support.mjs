@@ -157,7 +157,6 @@ export function desktopResponses() {
     get_desktop_status: { session, resident_voice: residentVoice, wake },
     get_wake_status: wake,
     start_wake_monitor: { ...wake, monitoring: true, active: true },
-    stop_wake_monitor: "",
     submit_text: { final_state: "IDLE", response_text: "Hello." },
     get_model_download: { download: null },
     get_hub_token: { source: null },

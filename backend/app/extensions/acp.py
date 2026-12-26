@@ -97,8 +97,8 @@ def run_acp(
     # Namespaced by host conversation (operation.session_id), not just the agent's own
     # identity: an ACP session is stateful conversation context on the agent's own side,
     # and two different host conversations sharing one connection_id would share that
-    # context too - confirmed with a real agent process returning the first
-    # conversation's content in response to the second's prompt before this was fixed.
+    # context too, answering one conversation
+    # with the other's content.
     # `close_prefix` is what lets a definition edit/delete still close every connection
     # for this agent despite the id no longer being just `acp:{agent_id}`.
     connection_id = f"acp:{definition.agent_id}:{operation.session_id}"

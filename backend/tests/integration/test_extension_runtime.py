@@ -342,9 +342,8 @@ def test_cancelled_acp_input_returns_conflict_from_the_input_route(
         return request_permission({"message": "approve tool?"})
 
     monkeypatch.setattr(acp, "run_acp", wait_for_permission)
-    # Operator invocation now executes directly rather than parking first, so it is the
-    # call that blocks on the permission request - run it on its own thread the same way
-    # the separate approval decision used to be threaded.
+    # Operator invocation executes directly, so it is the call that blocks on the
+    # permission request - run it on its own thread.
     capability_id = _operation_id(runtime, "acp:agent")
     completed: list[object] = []
     thread = threading.Thread(
@@ -413,14 +412,10 @@ def _mcp_server_script(tmp_path: Path) -> Path:
 
 
 def _stubborn_mcp_server_script(tmp_path: Path) -> Path:
-    # A server that ignores SIGTERM and never exits on its own once its stdin closes -
-    # unlike a fixture that merely sleeps a fixed delay before exiting naturally, which
-    # cannot tell a real forceful kill apart from just waiting long enough: that version
-    # passed identically whether or not the SDK's kill escalation ever actually ran,
-    # because the process died on its own timeline regardless (confirmed directly - a
-    # test built on it kept passing even with the fix disabled). With this fixture, the
-    # only way the process can die within the test's short poll window is a real
-    # SIGKILL/Job-Object hard-kill reaching it - a graceful stdin-close alone cannot do it.
+    # A server that ignores SIGTERM and never exits on its own once its stdin closes.
+    # One that merely sleeps before exiting cannot tell a forceful kill apart from
+    # waiting long enough. With this fixture, the only way the process can die within
+    # the test's short poll window is a real SIGKILL/Job-Object hard-kill reaching it.
     server = tmp_path / "stubborn_server.py"
     server.write_text(
         "import signal, time\n"
@@ -793,31 +788,16 @@ def test_disconnecting_a_slow_to_exit_mcp_server_waits_for_real_process_death(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # A real MCP server that never exits on its own (ignores SIGTERM, sleeps far past
-    # this test's own timeout) is what actually exercises the two-phase close/terminate
-    # path and proves a forceful kill, not just a graceful signal, reached the process -
-    # an earlier version of this fixture merely slept a fixed few seconds before exiting
-    # naturally, which could not tell a real kill apart from just waiting long enough:
-    # that version kept passing identically with the fix disabled, because the process
-    # died on its own timeline regardless of what disconnect() actually did (confirmed
-    # directly). The fixture server in
-    # test_closing_a_stdio_mcp_connection_actually_kills_the_spawned_process exits
-    # promptly on graceful stdin-close and so never exercises this path at all.
+    # this test's own timeout) is what exercises the two-phase close/terminate path and
+    # proves a forceful kill, not just a graceful signal, reached the process. The
+    # fixture server in test_closing_a_stdio_mcp_connection_actually_kills_the_spawned_process
+    # exits promptly on graceful stdin-close and so never exercises this path.
     #
-    # McpConnectionRuntime.close() used to clear self._peer before the underlying
-    # peer.aclose() actually finished, so a second call (the terminate fallback, once
-    # the first graceful attempt's own wait gave up) found nothing left to close and
-    # returned immediately having done nothing - disconnect() would report success
-    # while the real process kept running, undetected, forever (an abandoned background
-    # task once the loop that was supposed to finish it later stopped, rather than a
-    # process that just needed a normal few hundred milliseconds for the OS to finish
-    # reaping it - the two are not the same failure, and only the first is fixable
-    # here). Checked with a short, bounded confirmation window rather than instantly:
-    # McpSdkPeer exposes no subprocess handle, so this family has no way to directly
-    # verify death (unlike ACP's PID-based `_stop_process_tree`, which explicitly polls
-    # `psutil.wait_procs` for the same reason) - the SDK's own kill escalation runs
-    # before disconnect() returns, but a brief OS-level reaping race between that and
-    # `psutil.pid_exists` observing it is a real, disclosed limit of this family, not
-    # something this mechanism can eliminate without that handle.
+    # Death is checked within a short, bounded window rather than instantly:
+    # McpSdkPeer exposes no subprocess handle, so this family cannot verify it directly
+    # (unlike ACP's PID-based `_stop_process_tree`, which polls `psutil.wait_procs`).
+    # The SDK's kill escalation runs before disconnect() returns, but a brief OS-level
+    # reaping race between that and `psutil.pid_exists` observing it is a real limit.
     import psutil
 
     runtime = _runtime(tmp_path, monkeypatch)
@@ -837,16 +817,10 @@ def test_disconnecting_a_slow_to_exit_mcp_server_waits_for_real_process_death(
     result = runtime.disconnect(identifier)
     assert result == {"extension_id": identifier, "connected": False}
 
-    # Immediately followed by full backend shutdown (stops the session loop and joins
-    # its thread) is what actually distinguishes the fix from the original bug: with a
-    # background loop left running, a stray, still-in-flight kill task from a buggy
-    # disconnect() would eventually finish anyway given enough idle time, masking the
-    # defect - checking only after a bounded wait on a still-running loop does not
-    # reproduce what the reviewer actually observed ("processes remained alive after
-    # backend shutdown"). disconnect() popping this connection already removes it from
-    # close_all()'s own tracking, so shutdown() cannot itself retry or wait on it - if
-    # disconnect() returned while a kill was still only quietly running in the
-    # background, stopping the loop right after must abandon it.
+    # Full backend shutdown follows immediately (it stops the session loop and joins its
+    # thread). With the loop left running, a kill task still in flight after disconnect()
+    # would finish given enough idle time and hide the failure. disconnect() removes this
+    # connection from close_all()'s tracking, so shutdown() cannot retry or wait on it.
     runtime.close()
 
     deadline = time.monotonic() + 2
@@ -864,20 +838,10 @@ def test_disconnecting_a_slow_to_exit_mcp_server_waits_for_real_process_death(
 def test_disabling_an_mcp_extension_closes_its_open_connection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # extension_service.py's set_state only ever wrote the overlay - it had no
-    # lifecycle-teardown hook, so a still-open MCP connection (and its live subprocess)
-    # kept serving calls after an operator disabled the extension, undetected, since
-    # nothing about the overlay write itself touches SessionManager. A first fix wired
-    # teardown into build_extension_handlers's `set_state` capability handler only -
-    # which missed that `POST /extensions/{id}/state` (backend/app/api/routes/extensions.py's
-    # set_extension_state) calls `service.set_state(...)` directly as its own
-    # execute_operator_action callback, never reaching that handler at all, so the
-    # originally reported route reproduction still applied to it (disabled, connection
-    # open, process alive) even after that first fix. Teardown now lives inside
-    # ExtensionService.set_state itself (its own `session_closer`, wired once in
-    # backend/app/api/app.py from `extension_runtime.close_session`), which both the
-    # capability handler and the operator route call into - proven here against both,
-    # not just the one that happened to be fixed first.
+    # Disabling an extension must tear down its open connection and live subprocess. Both
+    # the capability handler and the operator route (POST /extensions/{id}/state) call
+    # ExtensionService.set_state, which owns that teardown through its `session_closer`,
+    # so both are exercised here.
     import psutil
     from backend.app.actions import catalog
     from backend.app.api.routes.extensions import set_extension_state
@@ -925,8 +889,7 @@ def test_disabling_an_mcp_extension_closes_its_open_connection(
         )
         assert runtime._sessions.is_open(identifier) is False
 
-    # Phase 1: the generic `extension-state-update` capability handler (the
-    # /actions/propose path).
+    # The generic `extension-state-update` capability handler (the /actions/propose path).
     spawned = discover_and_spawn()
     handlers = build_extension_handlers(
         extension_service_provider=lambda: extension_service,
@@ -951,8 +914,7 @@ def test_disabling_an_mcp_extension_closes_its_open_connection(
     )
     spawned = discover_and_spawn()
 
-    # Phase 2: the dedicated operator route, POST /extensions/{id}/state - the path the
-    # consolidated review found still bypassing teardown entirely.
+    # The dedicated operator route, POST /extensions/{id}/state.
     route_result = set_extension_state(
         ExtensionStateRequest(state="disabled", expected_revision=reenabled.revision),
         extension_id=identifier,
@@ -1066,16 +1028,12 @@ def test_a_tool_call_against_a_killed_process_evicts_the_connection_instead_of_w
 def test_an_unknown_call_outcome_is_not_recorded_as_an_ordinary_run_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # ExtensionRuntimeService._handler's own work() wrapper used to catch
-    # SessionCallOutcomeUnknownError (a timeout or cancellation leaving SessionManager unable
-    # to tell whether the far side already executed the call - backend/app/actions/
-    # sessions.py) with the same bare `except Exception`, recording the run as an
-    # ordinary "failure" - discarding the exact distinction the exception exists to
-    # carry, and risking an operator repeating a call that may have already run.
-    # Exercises the real, shared work() wrapper (not a lower-level shortcut) against a
-    # real registered MCP definition; only the handler itself is a stand-in for a real
-    # MCP call timing out, since the shared timeout wiring itself is already proven in
-    # sessions.py's own tests.
+    # A timeout or cancellation leaves SessionManager unable to tell whether the far side
+    # already executed the call (SessionCallOutcomeUnknownError). The run must not record
+    # that as an ordinary "failure", which invites repeating a call that may have run.
+    # Exercises the real, shared work() wrapper against a real registered MCP definition;
+    # only the handler is a stand-in for an MCP call timing out, since the timeout wiring
+    # is proven in sessions.py's own tests.
     from backend.app.actions.boundaries import ActionOperation, ExecutionBoundary
     from backend.app.actions.sessions import SessionCallOutcomeUnknownError
 
@@ -1124,9 +1082,8 @@ def test_disconnect_ends_the_session_without_touching_the_definition_and_it_reop
     assert runtime.invoke(identifier, discover["capability_id"], {}).status == "success"
     assert runtime._sessions.is_open(identifier) is True
     assert runtime.detail(identifier)["connected"] is True
-    # The real discover call above set the cached snapshot's health to "ready" - a probe
-    # reproduced this still being displayed as current after Disconnect, since nothing
-    # in the response distinguished it from a live read.
+    # The real discover call above set the cached snapshot's health to "ready", which
+    # must not be read as current after Disconnect.
     assert runtime.detail(identifier)["snapshot"]["health"] == "ready"
     resource_before = runtime._sessions._connections[identifier].resource
 
@@ -1341,17 +1298,11 @@ def test_oauth_forget_clears_the_stored_token_and_leaves_the_definition_intact(
 def test_oauth_forget_closes_the_live_session_so_a_stale_credential_cannot_keep_being_used(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, close_state: str
 ) -> None:
-    # mcp_credentials() is only ever consulted once, when a connection first opens - the
-    # resource then keeps using whatever header it captured at that moment for every
-    # call against it afterward. oauth_forget deleting the stored token alone therefore
-    # left a still-open connection from before the call fully able to keep authorizing
-    # successfully with the now-forgotten credentials indefinitely, since nothing told
-    # SessionManager that connection's credentials were no longer valid. Proven directly
-    # against the real SessionManager and the real oauth_forget code path - only `open`
-    # is a stand-in for a real MCP peer (recording each time it is actually invoked),
-    # the same proportionate substitution the reported repro itself used ("synthetic
-    # credentials and a fake peer") for a defect that is about session invalidation
-    # wiring, not about the OAuth HTTP exchange itself.
+    # mcp_credentials() is only consulted when a connection first opens, and the resource
+    # keeps using the header it captured then. Deleting the stored token alone would leave
+    # an open connection authorizing with forgotten credentials, so oauth_forget must
+    # close the session. Uses the real SessionManager and oauth_forget; only `open` is a
+    # stand-in for an MCP peer, recording each time it is invoked.
     from backend.app.actions.sessions import SessionHandlers, SessionResourceDiedError
     from backend.app.api.routes.extensions import forget_extension_oauth
     from backend.app.extensions.mcp_oauth import McpOAuthToken, save_oauth_token
@@ -1420,12 +1371,9 @@ def test_oauth_forget_closes_the_live_session_so_a_stale_credential_cannot_keep_
 def test_disconnect_raises_when_teardown_cannot_be_confirmed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # disconnect() used to report {"connected": False} unconditionally - a probe
-    # reproduced that return happening while the underlying resource was still alive,
-    # because SessionManager.close() itself used to discard whether teardown actually
-    # succeeded. A connection whose close/terminate never settles, even past the
-    # generous _NO_SEPARATE_TERMINATE_SECONDS ceiling, must make disconnect() raise
-    # instead of asserting success.
+    # A connection whose close/terminate never settles, even past the generous
+    # _NO_SEPARATE_TERMINATE_SECONDS ceiling, must make disconnect() raise instead of
+    # reporting {"connected": False}.
     from backend.app.actions import sessions as sessions_module
     from backend.app.actions.sessions import SessionHandlers
 
@@ -1460,14 +1408,9 @@ def test_disconnect_raises_when_teardown_cannot_be_confirmed(
 def test_a_second_disconnect_after_a_failed_teardown_does_not_falsely_report_success(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # A probe reproduced: first_close_confirmed=False, second_close_confirmed=True,
-    # registered_open=False, resource_alive=True. SessionManager.close() used to pop the
-    # connection from its registry unconditionally, before teardown outcome was known -
-    # so a second Disconnect found nothing registered to fail against and falsely
-    # reported success, and the live connection indicator (detail()["connected"]) had
-    # already gone stale to "disconnected" after the first, still-failed attempt. A
-    # second Disconnect must not falsely succeed, and `connected` must not become
-    # definitively False until teardown is actually confirmed.
+    # A connection stays registered until teardown is confirmed. A second Disconnect must
+    # not falsely succeed, and `connected` must not become definitively False while the
+    # resource may still be alive.
     from backend.app.actions import sessions as sessions_module
     from backend.app.actions.sessions import SessionHandlers
 
@@ -1519,10 +1462,8 @@ def test_a_second_disconnect_after_a_failed_teardown_does_not_falsely_report_suc
 def test_disabling_an_extension_raises_when_teardown_cannot_be_confirmed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Same defect as disconnect() above, reached through extension-state-update
-    # instead: ExtensionService.set_state used to report the new state unconditionally
-    # once the overlay write landed, even if the live connection's teardown could not
-    # be confirmed.
+    # The same holds through extension-state-update: ExtensionService.set_state must not
+    # report plain success when the live connection's teardown cannot be confirmed.
     from backend.app.actions import sessions as sessions_module
     from backend.app.actions.sessions import SessionHandlers
     from backend.app.extensions.catalog import ExtensionObservation

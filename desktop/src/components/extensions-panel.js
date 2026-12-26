@@ -1912,11 +1912,9 @@ function renderDetail(state) {
       });
       buttons.appendChild(remove);
     }
-    // snapshot.health is a cached fact from the last discover call, not a live read - a
-    // probe reproduced it still reading "ready" after Disconnect closed the session.
+    // snapshot.health is a cached fact from the last discover call, not a live read.
     // `connected` is the backend's own live signal (SessionManager.is_open) and
-    // overrides a stale "ready" the moment it reports false, rather than treating the
-    // cached health as still current.
+    // overrides a stale "ready" the moment it reports false.
     const health = state.runtime?.snapshot?.health;
     const connected = state.runtime?.connected;
     const healthLabel = connected === false ? "not connected" : health;

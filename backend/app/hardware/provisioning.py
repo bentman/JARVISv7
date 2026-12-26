@@ -101,15 +101,6 @@ def explain_required_extras(profile: HardwareProfile) -> list[tuple[str, str]]:
     ]
 
 
-def resolve_required_requirement_names(profile: HardwareProfile) -> list[str]:
-    requirement_names: list[str] = []
-    for requirement in resolve_required_requirement_specs(profile):
-        requirement_name = _requirement_name(requirement)
-        if requirement_name not in requirement_names:
-            requirement_names.append(requirement_name)
-    return requirement_names
-
-
 def resolve_required_requirement_specs(profile: HardwareProfile) -> list[str]:
     requirement_specs: list[str] = []
     for extra in resolve_required_extras(profile):

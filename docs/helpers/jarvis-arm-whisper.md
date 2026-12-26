@@ -199,7 +199,7 @@ backend\.venv\Scripts\python scripts\ensure_models.py --family stt --model whisp
 $env:JARVISV7_LIVE_TESTS = "1"
 backend\.venv\Scripts\python -m pytest backend\tests\runtime\hardware\test_qnn_gate_live.py -q
 $env:JARVISV7_LIVE_TESTS = "1"
-backend\.venv\Scripts\python -m pytest backend\tests\runtime\voice\test_stt_live.py -q -k "qnn and whisper_qualcomm_qnn"
+backend\.venv\Scripts\python -m pytest backend\tests\runtime\acceleration_matrix\test_acceleration_matrix.py -q -k "stt-qnn-side-by-side"
 backend\.venv\Scripts\python scripts\validate_backend.py unit
 backend\.venv\Scripts\python scripts\validate_backend.py regression
 ```

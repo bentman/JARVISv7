@@ -810,9 +810,8 @@ test("\"Disconnect\" ends the held session without touching the definition or st
   await controller.disconnect("mcp:probe");
 
   assert.deepEqual(calls, [["disconnect", "mcp:probe"]]);
-  // A probe reproduced the cached discovery snapshot still reading "ready" after
-  // Disconnect closed the session - `connected` is the backend's own live signal and
-  // must reflect that immediately, distinct from the unrefreshed cached health.
+  // `connected` is the backend's own live signal and must take effect immediately,
+  // ahead of the cached discovery health.
   assert.equal(
     controller.snapshot().runtime.snapshot.health,
     "ready",
@@ -843,11 +842,9 @@ test("Disconnect is offered for any MCP connection regardless of current health,
   done();
 });
 
-test("A probe reproduced the panel displaying the cached discovery snapshot's \"ready\" health as if it were...", async () => {
-  // A probe reproduced the panel displaying the cached discovery snapshot's "ready"
-  // health as if it were current, even after Disconnect had already closed the live
-  // session (`connected: false`). The rendered label must reflect the live signal, not
-  // the stale cached one.
+test("a closed session is not shown as ready from the cached discovery health", async () => {
+  // With the live session closed (`connected: false`), the label must not show the
+  // cached discovery snapshot's "ready".
   const { container, panel, done } = mountExtensionsPanel({
     getExtensionDetail: async () => ({ extension_id: "mcp:probe", family: "mcp", state: "enabled" }),
     getExtensionRuntime: async () => ({ operations: [], snapshot: { health: "ready" }, connected: false }),

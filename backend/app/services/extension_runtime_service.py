@@ -316,10 +316,9 @@ class ExtensionRuntimeService:
                     # not reported as an ordinary failure, which would read as "this did
                     # not happen" and could encourage an operator to repeat a call that
                     # may already have run. Recorded and re-raised as itself, distinct
-                    # from the generic RuntimeError below, so a probe confirmed both this
-                    # run's own status and the capability execution status downstream
-                    # (CapabilityService._run) preserve the distinction instead of both
-                    # collapsing into "failure".
+                    # from the generic RuntimeError below, so both this run's status and
+                    # the capability execution status downstream (CapabilityService._run)
+                    # keep the distinction.
                     self.runs.update(run_id, status="outcome_unknown", request=None,
                                      error="The outcome is unknown. Do not repeat this call without checking its effects.")
                     raise
@@ -775,10 +774,9 @@ class ExtensionRuntimeService:
         unexpected process death.
 
         Raises if teardown could not be confirmed, rather than reporting
-        `connected: False` regardless - a probe reproduced this call returning as if it
-        had succeeded while the underlying process was still alive. The caller (the
-        operator route, via `execute_operator_action`) already turns a raised
-        `ValueError` into a failed execution record instead of a silent success.
+        `connected: False` while the process may still be alive. The caller (the
+        operator route, via `execute_operator_action`) turns a raised `ValueError`
+        into a failed execution record.
         """
         manifest = next(
             (item for item in self.definitions()
@@ -867,12 +865,11 @@ class ExtensionRuntimeService:
             "extension_id": extension_id, "operations": self._operations.get(extension_id, []),
             "snapshot": snapshot, "error": self._errors.get(extension_id),
             # `snapshot.health` is a cached fact from the last discover call, not a live
-            # read - a probe reproduced it still reporting "ready" after Disconnect
-            # closed the session, with nothing in the response distinguishing history
-            # from the current state. `is_open` is safe to call for any identifier
-            # (including one with no session concept, or one never opened) - reports
-            # `False` rather than raising. ACP connections are namespaced by host
-            # conversation, so an ACP definition is connected when any of them is open.
+            # read, so it can still say "ready" after the session is closed. `is_open` is
+            # the live signal and is safe to call for any identifier (including one with
+            # no session concept, or one never opened) - it reports `False` rather than
+            # raising. ACP connections are namespaced by host conversation, so an ACP
+            # definition is connected when any of them is open.
             "connected": (
                 self._sessions.is_open_prefix(f"{extension_id}:")
                 if extension_id.startswith("acp:")

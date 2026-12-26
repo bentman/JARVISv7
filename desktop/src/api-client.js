@@ -97,9 +97,7 @@ export function createApiClient(invoke) {
     getWakeStatus: async () => parseJson(await invoke("get_wake_status")),
     getResidentVoiceStatus: async () => parseJson(await invoke("get_resident_voice_status")),
     startResidentVoiceStream: async () => parseJson(await invoke("start_resident_voice_stream")),
-    stopResidentVoiceStream: async () => parseJson(await invoke("stop_resident_voice_stream")),
     startWakeMonitor: async () => parseJson(await invoke("start_wake_monitor")),
-    stopWakeMonitor: () => invoke("stop_wake_monitor"),
     toggleWakeMonitor: async () => parseJson(await invoke("toggle_wake_monitor")),
     setResidentVoiceMode: async (mode) => parseJson(await invoke("set_resident_voice_mode", { mode })),
     setResidentVoiceTtsVoice: async (voice) => parseJson(await invoke("set_resident_voice_tts_voice", { voice })),
@@ -174,7 +172,6 @@ export function createApiClient(invoke) {
     endHandoff: (sessionId) => invokeApi(invoke, "end_handoff", { sessionId }),
     openSearchSource: (url) => invoke("open_search_source", { url }),
     listAgents: () => invokeApi(invoke, "list_agents"),
-    getAgent: (profileId) => invokeApi(invoke, "get_agent", { profileId }),
     invokeAgent: (profileId, prompt) =>
       invokeApi(invoke, "invoke_agent", { profileId, prompt }),
     listAgentRuns: () => invokeApi(invoke, "list_agent_runs"),

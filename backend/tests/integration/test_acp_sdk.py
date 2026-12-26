@@ -273,8 +273,7 @@ def test_acp_sdk_reuses_the_spawned_process_across_repeated_prompts(
 ) -> None:
     # The shared session-lifecycle mechanism attaches here: a second prompt
     # against the same agent must reuse the process and session the first one opened,
-    # not spawn a fresh agent and session per prompt - the defect the mechanism exists
-    # to close, mirrored from MCP's own reuse test.
+    # not spawn a fresh agent and session per prompt, mirrored from MCP's own reuse test.
     _prepare_working_root(tmp_path, monkeypatch)
     sessions = SessionManager()
     definition = _definition(_write_agent(tmp_path))
@@ -310,9 +309,8 @@ def test_acp_sdk_isolates_separate_host_conversations_against_the_same_agent(
 ) -> None:
     # Connection identity is namespaced by host conversation (operation.session_id), not
     # only by agent, so two different conversations invoking the same agent definition
-    # get their own process and session rather than sharing one - confirmed as a real
-    # defect before this fix: with two different session_id values, a real subprocess
-    # returned the first conversation's content in response to the second's prompt.
+    # get their own process and session. Sharing one would answer the second
+    # conversation's prompt with the first one's content.
     _prepare_working_root(tmp_path, monkeypatch)
     sessions = SessionManager()
     definition = _definition(_write_resumable_agent(tmp_path))

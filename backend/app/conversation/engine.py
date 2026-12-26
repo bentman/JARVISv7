@@ -173,7 +173,6 @@ class ActiveHandoff:
     profile_id: str
     display_name: str
     approval_id: str | None
-    started_turn_id: str
 
 
 class TurnEngine:
@@ -1467,7 +1466,7 @@ class TurnEngine:
         if profile is None:
             self._note_handoff(context, "refused", profile_id, "agent profile no longer exists")
             return "That agent is no longer available."
-        self._handoff = ActiveHandoff(profile_id, profile.display_name, approval_id, context.turn_id)
+        self._handoff = ActiveHandoff(profile_id, profile.display_name, approval_id)
         self._note_handoff(context, "started", profile_id, "")
         return f"You're now talking to {profile.display_name}. Say 'back to JARVIS' to return."
 

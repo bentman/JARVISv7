@@ -336,14 +336,13 @@ class McpConnectionRuntime:
 
         Idempotent by design, not joinable: a second call while the first is still in
         flight sees `self._peer` already cleared and returns immediately having awaited
-        nothing further. An earlier attempt at making a second call wait for the first
-        via `asyncio.shield` was reverted - it corrupted anyio's own cancel-scope
-        bookkeeping (`RuntimeError: Attempted to exit cancel scope in a different task
-        than it was entered in`), confirmed by direct reproduction, since anyio's cancel
-        scopes are bound to the task that entered them and shielding a second awaiter
-        does not change which task that is. `backend/app/actions/sessions.py`'s `_close`
-        owns not calling this a second, independent time while the first has not
-        genuinely finished - see its own handling of `handlers.close is handlers.terminate`.
+        nothing further. Making a second call wait for the first via `asyncio.shield`
+        corrupts anyio's own cancel-scope bookkeeping (`RuntimeError: Attempted to exit
+        cancel scope in a different task than it was entered in`), since anyio's cancel
+        scopes are bound to the task that entered them.
+        `backend/app/actions/sessions.py`'s `_close` owns not calling this a second,
+        independent time while the first has not genuinely finished - see its own
+        handling of `handlers.close is handlers.terminate`.
         """
         async with self._lock:
             peer, self._peer = self._peer, None

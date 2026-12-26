@@ -21,8 +21,6 @@ from backend.app.extensions.prompts import list_prompt_templates_with_errors, lo
 from backend.app.extensions.skills import list_skills_with_errors, load_skill_body
 from backend.app.extensions.store import ExtensionOverlayConflictError, ExtensionOverlayStore
 
-MAX_EVENTS = 20
-
 
 @dataclass(slots=True)
 class ExtensionServiceError(Exception):
@@ -195,10 +193,7 @@ class ExtensionService:
             if not confirmed:
                 # The overlay write already landed - reported here as failure of the
                 # teardown specifically, not reverted, since undoing a state change that
-                # already took effect would misrepresent what actually happened. A probe
-                # reproduced this call returning as if the connection were confirmed
-                # closed while the underlying process was still alive; this is what
-                # propagating that outcome to the caller instead looks like.
+                # already took effect would misrepresent what actually happened.
                 raise ExtensionServiceError(
                     500,
                     "teardown_unconfirmed",

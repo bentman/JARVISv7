@@ -145,7 +145,7 @@ Thumbs.db
 /data/extensions/skills/*
 !/data/extensions/skills/.gitkeep
 
-# data/agents (agent ledger; I.2)
+# data/agents (your agent profiles)
 /data/agents/*
 !/data/agents/.gitkeep
 
@@ -215,12 +215,9 @@ Thumbs.db
 !/reports/benchmarks/.gitkeep
 /reports/diagnostics/*
 !/reports/diagnostics/.gitkeep
-/reports/tests/*
-!/reports/tests/.gitkeep
 /reports/validation/*
 !/reports/validation/.gitkeep
 !/reports/.gitkeep
-!/reports/validation/slice_h
 
 # ------------------------------------------------------------
 # Model artifacts (per-folder allowlist; prevent large binary commits
@@ -250,7 +247,3 @@ Thumbs.db
 **/*.ckpt
 **/*.ppn
 
-# Local runtime binaries are operator-acquired artifacts, not source.
-/runtimes/llama.cpp/*
-# Local extension UI verification fixture.
-/reports/extensions-panel-smoke.html

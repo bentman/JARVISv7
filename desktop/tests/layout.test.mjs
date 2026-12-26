@@ -73,7 +73,6 @@ test("desktop markup must not use inline styles", async () => {
     ".advanced-panel-detail",
     ".advanced-restart",
     ".panel-split",
-    ".panel-split-list",
     ".panel-split-detail",
     ".agents-panel",
     "--color-backdrop",
