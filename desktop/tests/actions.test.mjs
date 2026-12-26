@@ -16,19 +16,19 @@ test("an allow capability must offer a Run control, not a self-approval Propose 
   try {
     const capabilities = [
       {
-        capability_id: "memory-policy-update",
+        capability_id: "feature-toggle",
         effect_class: "local_write",
         readiness: "ready",
         availability: "available",
         authorization_rule: "allow",
         approval_mode: "same_turn",
-        execution_owner: "backend.app.services.memory_service.MemoryService",
+        execution_owner: "backend.app.services.example.Service",
         unavailable_explanation: "",
         executable: true,
         input_schema: {
           type: "object",
-          properties: { automatic_curation_enabled: { type: "boolean" }, expected_revision: { type: "integer" } },
-          required: ["automatic_curation_enabled", "expected_revision"],
+          properties: { feature_enabled: { type: "boolean" }, expected_revision: { type: "integer" } },
+          required: ["feature_enabled", "expected_revision"],
         },
       },
       {
@@ -64,11 +64,11 @@ test("an allow capability must offer a Run control, not a self-approval Propose 
         problems: [{ capability_id: "agent-invoke-coder", reason: "privileged_execution capabilities must declare boundaries" }],
       }),
       getPendingActions: async () => ({ pending: [] }),
-      getActionAudit: async () => ({ records: [{ kind: "execution_result", capability_id: "memory-policy-update", proposal_id: "p3", recorded_at: "now" }] }),
-      getActionStatus: async () => ({ proposal_id: "p3", capability_id: "memory-policy-update", status: "success", outcome: "allowed", reason: "ok", arguments: {} }),
+      getActionAudit: async () => ({ records: [{ kind: "execution_result", capability_id: "feature-toggle", proposal_id: "p3", recorded_at: "now" }] }),
+      getActionStatus: async () => ({ proposal_id: "p3", capability_id: "feature-toggle", status: "success", outcome: "allowed", reason: "ok", arguments: {} }),
       proposeAction: async (payload) => {
         proposed = payload;
-        return { proposal_id: "p3", capability_id: "memory-policy-update", status: "success", outcome: "allowed", reason: "ok", arguments: {} };
+        return { proposal_id: "p3", capability_id: "feature-toggle", status: "success", outcome: "allowed", reason: "ok", arguments: {} };
       },
     });
     await panel.open();
@@ -94,7 +94,7 @@ test("an allow capability must offer a Run control, not a self-approval Propose 
     const historyRow = findElement(container, (node) => node.dataset?.focusKey === "audit:p3");
     assert.ok(historyRow, "an audit record must be inspectable from the rendered panel");
     await historyRow.click();
-    for (const raw of ["agent-invoke-coder", "backend.app.services.search_service.SearchService", "memory-policy-update", "p3"]) {
+    for (const raw of ["agent-invoke-coder", "backend.app.services.search_service.SearchService", "feature-toggle", "p3"]) {
       const shown = findElements(container, (node) => node.tagName !== "pre" && !node.children?.length && String(node.textContent).includes(raw));
       assert.ok(shown.length, `${raw} must stay reachable for audit`);
       for (const node of shown) {
@@ -111,22 +111,22 @@ test("an allow capability must offer a Run control, not a self-approval Propose 
     const byName = Object.fromEntries(controls.map((node) => [node.name, node]));
     assert.deepEqual(
       Object.keys(byName),
-      ["automatic_curation_enabled", "expected_revision", "reason"],
+      ["feature_enabled", "expected_revision", "reason"],
       "the form must render one control per declared property plus the reason",
     );
-    assert.equal(byName.automatic_curation_enabled.type, "checkbox");
+    assert.equal(byName.feature_enabled.type, "checkbox");
     assert.equal(byName.expected_revision.type, "number");
-    byName.automatic_curation_enabled.listeners.change({ target: { checked: true } });
+    byName.feature_enabled.listeners.change({ target: { checked: true } });
     byName.expected_revision.listeners.input({ target: { value: "4" } });
-    byName.reason.listeners.input({ target: { value: "operator enabled curation" } });
+    byName.reason.listeners.input({ target: { value: "operator enabled the feature" } });
     await form.listeners.submit({ preventDefault() {} });
 
     assert.deepEqual(
       proposed,
       {
-        capabilityId: "memory-policy-update",
-        actionArguments: { automatic_curation_enabled: true, expected_revision: 4 },
-        reason: "operator enabled curation",
+        capabilityId: "feature-toggle",
+        actionArguments: { feature_enabled: true, expected_revision: 4 },
+        reason: "operator enabled the feature",
       },
       "the rendered form must originate the action with its typed arguments",
     );
@@ -170,7 +170,7 @@ test("renderer must not duplicate backend approval policy", async () => {
 });
 
 test("a slow pending response must not overwrite a newer one", async () => {
-  const pendingPage = (ids) => ({ pending: ids.map((id) => ({ proposal_id: id, capability_id: "memory-record-forget", approval_id: "a1", arguments: {}, reason: "r", expires_at: "later" })) });
+  const pendingPage = (ids) => ({ pending: ids.map((id) => ({ proposal_id: id, capability_id: "local-model-delete", approval_id: "a1", arguments: {}, reason: "r", expires_at: "later" })) });
   const slow = deferred();
   const fast = deferred();
   let call = 0;
@@ -323,7 +323,7 @@ test("capability risk, readiness, and title must read as operator language", asy
   }
   assert.equal(capabilityTitle("agent-invoke-coder"), "Run agent coder");
   assert.equal(capabilityTitle("extension-0a1b2c"), "Extension operation");
-  assert.equal(capabilityTitle("memory-record-forget"), "Memory record forget");
+  assert.equal(capabilityTitle("local-model-delete"), "Local model delete");
   setCapabilityLabels([{ capability_id: "extension-0a1b2c", label: "github: tool create_issue" }, { capability_id: "x", label: "" }]);
   assert.equal(capabilityTitle("extension-0a1b2c"), "github: tool create_issue", "a catalog label names an extension operation");
   assert.equal(capabilityTitle("x"), "X", "an empty label falls back to the id");
@@ -331,7 +331,7 @@ test("capability risk, readiness, and title must read as operator language", asy
 });
 
 test("every audit record kind must read as what happened, grouped into one timeline per action", async () => {
-  const envelope = (kind, record) => ({ kind, capability_id: "memory-record-forget", proposal_id: "p1", recorded_at: "2026-09-07T10:00:00+00:00", record });
+  const envelope = (kind, record) => ({ kind, capability_id: "local-model-delete", proposal_id: "p1", recorded_at: "2026-09-07T10:00:00+00:00", record });
   for (const [kind, record, expected] of [
     ["action_proposal", { proposed_by: "model", reason: "stale fact" }, "Proposed by the assistant: stale fact"],
     ["action_proposal", { proposed_by: "operator", reason: "" }, "Requested by the operator"],
@@ -455,32 +455,32 @@ test("the propose form must submit the selected capability's arguments", async (
     getActionStatus: async () => ({ proposal_id: "p9", status: "success" }),
     proposeAction: async (payload) => {
       sent = payload;
-      return { proposal_id: "p9", capability_id: "memory-policy-update", status: "success", outcome: "allowed" };
+      return { proposal_id: "p9", capability_id: "feature-toggle", status: "success", outcome: "allowed" };
     },
   });
   const capability = {
-    capability_id: "memory-policy-update",
+    capability_id: "feature-toggle",
     executable: true,
     availability: "available",
     approval_mode: "same_turn",
     input_schema: {
       type: "object",
-      properties: { automatic_curation_enabled: { type: "boolean" }, expected_revision: { type: "integer" } },
-      required: ["automatic_curation_enabled", "expected_revision"],
+      properties: { feature_enabled: { type: "boolean" }, expected_revision: { type: "integer" } },
+      required: ["feature_enabled", "expected_revision"],
     },
   };
   controller.selectCapability(capability.capability_id);
-  assert.equal(controller.snapshot().proposeCapabilityId, "memory-policy-update");
-  controller.setProposeValue("automatic_curation_enabled", true);
+  assert.equal(controller.snapshot().proposeCapabilityId, "feature-toggle");
+  controller.setProposeValue("feature_enabled", true);
   controller.setProposeValue("expected_revision", "2");
-  controller.setProposeReason("operator enabled curation");
+  controller.setProposeReason("operator enabled the feature");
   await controller.submitPropose(capability);
   assert.deepEqual(
     sent,
     {
-      capabilityId: "memory-policy-update",
-      actionArguments: { automatic_curation_enabled: true, expected_revision: 2 },
-      reason: "operator enabled curation",
+      capabilityId: "feature-toggle",
+      actionArguments: { feature_enabled: true, expected_revision: 2 },
+      reason: "operator enabled the feature",
     },
     "the panel must originate an action with its typed arguments",
   );

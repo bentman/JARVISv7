@@ -190,7 +190,7 @@ Redis and SearXNG are optional. Bootstrap does not install or start Docker, Redi
 
 The backend runs without them:
 
-- Redis unavailable: cache-backed behavior is skipped or reported unavailable.
+- Redis unavailable: it is reported unavailable; no feature depends on it.
 - SearXNG disabled/unavailable: local SearXNG search is skipped; enabled search providers continue in configured order.
 
 The configured search provider order is DDGS, SearXNG, then Tavily. Defaults:

@@ -1031,7 +1031,7 @@ class ExtensionRuntimeService:
         capability and its arguments by invoking it here, so a `privileged_execution`/
         `destructive_action` capability executes immediately instead of parking for a
         second decision on a request that has already been made, the same self-approval
-        `execute_operator_action` already gives `/memory`, `/config/llm`, and
+        `execute_operator_action` already gives `/config/llm` and
         `/config/operator`. A *model*-proposed call against the same capability during a
         live conversation turn is a different call site entirely
         (`backend/app/conversation/engine.py`'s own `propose(..., proposed_by="model")`)

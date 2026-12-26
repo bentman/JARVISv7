@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pytest
 from backend.app.api.app import ApiState, create_app
-from backend.app.cache.manager import CacheManager
 from backend.app.core.capabilities import CapabilityFlags, FullCapabilityReport, HardwareProfile
 from backend.app.hardware.preflight import PreflightResult
 from backend.app.services.session_service import SessionService
@@ -259,7 +258,7 @@ def test_production_wiring_runs_an_operator_extension_on_the_current_sessions_en
         stt=_FakeRuntime(), tts=_FakeRuntime(), llm=_FakeRuntime(),  # type: ignore[arg-type]
         session_manager=new_manager(), engine=None,  # type: ignore[arg-type]
         session_service=None,  # type: ignore[arg-type]
-        wake_monitor=MagicMock(), cache_manager=CacheManager(), extension_runtime=runtime,
+        wake_monitor=MagicMock(), extension_runtime=runtime,
     )
     first_engine = bind_session(state, state.session_manager)
     state.session_service = SessionService(

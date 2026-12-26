@@ -7,7 +7,7 @@ from typing import Any, Literal
 TURN_ARTIFACT_FIELDS: tuple[str, ...] = (
     "turn_id", "session_id", "input_modality", "hardware_profile_id",
     "capability_flags_snapshot", "raw_audio_path",
-    "transcript", "final_prompt_text", "retrieved_memory_refs", "retrieved_memory_evidence",
+    "transcript", "final_prompt_text",
     "tools_invoked", "action_proposals", "authorization_decisions",
     "approval_records", "action_execution_results", "action_cancellations",
     "delegated_runs", "search",
@@ -29,8 +29,6 @@ class TurnArtifact:
     raw_audio_path: str | None = None
     transcript: str | None = None
     final_prompt_text: str | None = None
-    retrieved_memory_refs: list[str] = field(default_factory=list)
-    retrieved_memory_evidence: list[dict[str, Any]] = field(default_factory=list)
     tools_invoked: list[str] = field(default_factory=list)
     action_proposals: list[dict[str, Any]] = field(default_factory=list)
     authorization_decisions: list[dict[str, Any]] = field(default_factory=list)
@@ -57,6 +55,14 @@ class TurnArtifact:
     agent: dict[str, str] | None = None
 
 
+
+    @property
+    def answered(self) -> bool:
+        """Something was said and answered: the turn is part of the conversation."""
+        return bool(
+            self.transcript and self.response_text and not self.failure_reason
+            and not (self.search and self.search.get("outcome") == "cancelled")
+        )
 
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)

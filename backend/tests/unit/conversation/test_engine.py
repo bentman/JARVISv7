@@ -12,8 +12,6 @@ from backend.app.artifacts.storage import read_turn_artifact
 from backend.app.conversation.engine import TurnEngine, TurnResult
 from backend.app.conversation.session_manager import SessionManager
 from backend.app.conversation.states import ConversationState
-from backend.app.memory.episodic import EpisodicMemory
-from backend.app.memory.retrieval import RetrievedFact
 from backend.app.runtimes.llm.base import LLMBase
 from backend.app.runtimes.stt.barge_in import BargeInDetector
 from backend.app.runtimes.stt.base import STTBase
@@ -175,19 +173,6 @@ class Microphone:
             self.closed[index] = True
 
 
-class FakeRetrieval:
-    def __init__(self, facts: list[RetrievedFact] | None = None, error: Exception | None = None) -> None:
-        self.facts = facts or []
-        self.error = error
-        self.searched: list[object] = []
-
-    def retrieve(self, query: str | None, **sources: object) -> list[RetrievedFact]:
-        self.searched.append((query, sources["episodic"]))
-        if self.error is not None:
-            raise self.error
-        return self.facts
-
-
 def _engine(**overrides: Any) -> TurnEngine:
     parts: dict[str, Any] = {"stt": FakeSTT(), "tts": FakeTTS(), "llm": FakeLLM(), "playback_api": FakePlayback()}
     return TurnEngine(**{**parts, **overrides})
@@ -329,49 +314,6 @@ def test_a_follow_up_gets_the_earlier_turns_whole_and_in_order(tmp_path):
     places = [last.index(text) for text in ("user: question one", "assistant: answer one " + "x" * 400,
                                             "user: question two", "user: question three")]
     assert places == sorted(places)
-
-
-def test_recalled_memories_reach_the_prompt_and_are_cited_in_the_turn_record(tmp_path):
-    source = {"source_session_id": "session-b", "source_turn_id": "turn-b", "source_field": "transcript"}
-    manager, llm = _manager(tmp_path), FakeLLM("You like tea and live in Leeds.")
-    episodic = EpisodicMemory(tmp_path / "episodic")
-    engine = _engine(session_manager=manager, llm=llm, episodic=episodic)
-    retrieval = FakeRetrieval([
-        RetrievedFact(turn_id="turn-a", session_id="session-a", content="likes tea", source_field="response_text", relevance_method="keyword"),
-        RetrievedFact(
-            turn_id="turn-b", session_id="session-b", content="lives in Leeds", source_field="transcript",
-            relevance_method="lexical+vector", source_kind="semantic", semantic_fact_id="fact-b",
-            governed_kind="personal_fact", evidence_authority="direct_user_statement", lifecycle_state="active",
-            source_evidence_refs=(source,),
-        ),
-    ])
-    engine.retrieval = retrieval  # type: ignore[assignment]
-
-    engine.run_text_turn("what do you know about me?")
-
-    assert retrieval.searched == [("what do you know about me?", episodic)]
-    assert "likes tea" in llm.prompts[0] and "lives in Leeds" in llm.prompts[0]
-    [artifact] = manager.turn_artifacts
-    assert artifact.retrieved_memory_refs == ["turn-a", "turn-b"]
-    recent, fact = artifact.retrieved_memory_evidence
-    assert (recent["source_kind"], recent["turn_id"]) == ("episodic", "turn-a")
-    assert (fact["semantic_fact_id"], fact["source_evidence_refs"]) == ("fact-b", [source])
-    assert list((tmp_path / "episodic").rglob("*.json*")), "the turn itself is remembered too"
-
-
-def test_a_memory_that_cannot_be_read_or_written_does_not_fail_the_turn(tmp_path, caplog):
-    class BrokenEpisodic(EpisodicMemory):
-        def write_entry(self, artifact, policy):
-            raise RuntimeError("disk full")
-
-    engine = _engine(session_manager=_manager(tmp_path), episodic=BrokenEpisodic(tmp_path / "episodic"))
-    engine.retrieval = FakeRetrieval(error=RuntimeError("index locked"))  # type: ignore[assignment]
-
-    result = engine.run_text_turn("hello")
-
-    assert (result.failure_reason, result.response_text) == (None, "ready")
-    assert "memory retrieval failed" in caplog.text
-    assert "episodic memory write failed" in caplog.text
 
 
 @pytest.mark.parametrize("tts", [FakeTTS(), StreamingTTS(chunks=400)], ids=["whole", "streamed"])

@@ -80,7 +80,7 @@ That sounds less glamorous than “AI assistant,” but it is far more useful wh
 
 ## 🧱 What Exists Now
 
-JARVISv7 now has substantially more than scaffolding. It has a hardware-aware backend, a desktop shell, local voice runtimes, a working conversation path, resident voice behavior, saved conversations you can continue, several distinct memory layers, and verified runtime evidence across multiple host and accelerator paths. It is still under construction, but increasingly the problems are specific instead of mystical.
+JARVISv7 now has substantially more than scaffolding. It has a hardware-aware backend, a desktop shell, local voice runtimes, a working conversation path, resident voice behavior, saved conversations you can continue and search, and verified runtime evidence across multiple host and accelerator paths. It is still under construction, but increasingly the problems are specific instead of mystical.
 
 It has enough functioning foundation that the remaining work is increasingly about quality, reach, and composition rather than proving the basic idea.
 
@@ -93,7 +93,7 @@ Current working areas include:
 * canonical text and voice turns through the same conversation engine
 * bounded web search and research with cited sources, provider fallback, safe page reads, and cancellation
 * local models only: any chat GGUF on the computer, served by `llama`, or by GenieX on a Snapdragon NPU
-* disk-backed episodic memory, SQLite semantic memory, retrieval, and persisted turn/session artifacts
+* saved conversations that can be continued, deleted, and searched by the model
 
 That is not victory. It is, however, enough functionality that remaining excuses now have to fill out paperwork.
 
@@ -158,18 +158,7 @@ Hardware acceleration is welcome. Hardware fan fiction is not.
 
 ## 💾 Memory and Continuity
 
-Memory is no longer just a concept taped to the side of the conversation engine with hope. JARVISv7 has the conversation's own turns, session timelines, disk-backed episodic memory, SQLite semantic memory, retrieval/cache support, and explicit provenance and write boundaries.
-
-That gives the assistant several useful forms of continuity without pretending they are all the same thing:
-
-* current-turn context
-* bounded working memory
-* session and timeline continuity
-* episodic recall across sessions
-* semantic facts with durable storage
-* persisted artifacts for reconstruction and evidence
-
-This is a meaningful foundation, not the final form. Better retrieval, preference memory, procedural knowledge, correction workflows, and genuinely useful long-term continuity still lie ahead.
+Every conversation is saved on this computer. JARVISv7 continues the last one on startup, the desktop lists the earlier ones to continue or delete, and the model can search all of them when asked about something said before.
 
 > It remembers more than before. It does not yet have a soul. Please stop checking.
 
@@ -183,7 +172,7 @@ The actual gaps are less theatrical and more useful:
 
 * improve real-time voice latency, endpointing, interruption, recovery, and conversational smoothness
 * strengthen desktop presence, interaction polish, settings clarity, and user-facing state visibility
-* deepen memory into preference, procedural, correction, retention, and better retrieval behavior
+* keep durable notes about the operator beside the searchable conversations
 * introduce reusable instructions, prompts, and skills without turning them into hidden policy
 * establish honest tool execution, permissions, confirmations, cancellation, and audit behavior
 * support MCP connections, plugins, and integrations through recognizable reusable shapes
@@ -241,7 +230,7 @@ JARVIS has reached the stage where progress comes less from generating new ideas
 Contributions are welcome, particularly those that:
 
 * improve voice interaction
-* improve memory and retrieval systems
+* improve memory and search of past conversations
 * reduce complexity and improve reliability
 * improve defined host-class configuration, fallback, and validation coverage
 * shape future agent boundaries without turning them into autonomous gremlins

@@ -3,12 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-import pytest
-from backend.app.artifacts.session_artifact import SessionArtifact
 from backend.app.artifacts.turn_artifact import TurnArtifact
 from backend.app.conversation.engine import TurnEngine
 from backend.app.conversation.session_manager import SessionManager
-from backend.app.memory.curation import OperationStatus, StoreResult
 from backend.app.services.session_service import SessionService
 
 
@@ -60,11 +57,7 @@ def _engine(manager: SessionManager) -> TurnEngine:
     )
 
 
-def _service(
-    tmp_path: Path,
-    semantic_memory=None,
-    memory_curation_service=None,
-) -> SessionService:
+def _service(tmp_path: Path) -> SessionService:
     manager = SessionManager(turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions")
 
     def factory(new_manager: SessionManager) -> TurnEngine:
@@ -72,34 +65,7 @@ def _service(
         new_manager.sessions_base_dir = tmp_path / "sessions"
         return _engine(new_manager)
 
-    return SessionService(
-        session_manager=manager,
-        engine=_engine(manager),
-        engine_factory=factory,
-        semantic_memory=semantic_memory,
-        memory_curation_service=memory_curation_service,
-    )
-
-
-class _RecordingCurationService:
-    def __init__(self, status: OperationStatus = OperationStatus.SUCCESS) -> None:
-        self.status = status
-        self.calls: list[dict[str, object]] = []
-
-    def enqueue_closed_session(self, **kwargs) -> StoreResult[None]:
-        artifact_path = Path(kwargs["artifact_path"])
-        artifact = SessionArtifact.from_json(artifact_path.read_text(encoding="utf-8"))
-        assert artifact.ended_at is not None
-        assert artifact.session_id == kwargs["session_id"]
-        assert artifact.memory_curation_candidate is True
-        assert artifact.memory_curation_authorized_at == kwargs["authorized_at"]
-        self.calls.append(kwargs)
-        return StoreResult(
-            self.status,
-            message="injected enqueue failure"
-            if self.status is OperationStatus.UNAVAILABLE
-            else None,
-        )
+    return SessionService(session_manager=manager, engine=_engine(manager), engine_factory=factory)
 
 
 def test_status_says_why_the_latest_turn_failed_or_went_silent(tmp_path: Path) -> None:
@@ -148,61 +114,3 @@ def test_pre_engine_voice_failure_uses_live_status_without_latest_turn(tmp_path:
     assert event.metadata["reason"] == "voice capture did not produce speech"
     assert event.metadata["failure_phase"] == "capture"
     assert event.metadata["capture_diagnostics"]["reason"] == "no-speech"
-
-
-@pytest.mark.parametrize(
-    ("status", "error"),
-    [(OperationStatus.SUCCESS, None), (OperationStatus.UNAVAILABLE, "injected enqueue failure")],
-)
-def test_ending_a_session_saves_it_before_offering_it_for_memory(
-    tmp_path: Path, status: OperationStatus, error: str | None
-) -> None:
-    from backend.app.memory.semantic import SemanticMemory
-
-    memory = SemanticMemory(tmp_path / "memory.sqlite")
-    memory.update_policy(automatic_curation_enabled=True, expected_revision=1)
-    curation = _RecordingCurationService(status)
-    service = _service(tmp_path, semantic_memory=memory, memory_curation_service=curation)
-    session_id = service.engine().run_text_turn("remember this").session_id
-
-    closed = service.end_session(session_id)
-
-    assert closed.closed is True
-    assert (service.status().active, service.status().session_id) == (False, None)
-    assert [call["policy_revision"] for call in curation.calls] == [2]
-    assert closed.curation_enqueued is (status is OperationStatus.SUCCESS)
-    assert (closed.curation_enqueue_status, closed.curation_enqueue_error) == (status.value, error)
-
-
-def test_end_session_disabled_policy_does_not_enqueue(tmp_path: Path) -> None:
-    from backend.app.memory.semantic import SemanticMemory
-
-    memory = SemanticMemory(tmp_path / "memory.sqlite")
-    curation = _RecordingCurationService()
-    service = _service(
-        tmp_path,
-        semantic_memory=memory,
-        memory_curation_service=curation,
-    )
-    session_id = service.status().session_id
-    assert session_id is not None
-    service.session_manager.record_turn_artifact(
-        TurnArtifact(
-            turn_id="turn-1",
-            session_id=session_id,
-            input_modality="text",
-            final_state="IDLE",
-            transcript="remember this",
-            response_text="acknowledged",
-        )
-    )
-
-    closed = service.end_session(session_id)
-    artifact = SessionArtifact.from_json(
-        closed.artifact_path.read_text(encoding="utf-8")
-    )
-
-    assert closed.curation_enqueued is False
-    assert closed.curation_enqueue_status == "not_authorized"
-    assert artifact.memory_curation_authorized_at is None
-    assert curation.calls == []

@@ -7,8 +7,8 @@ import pytest
 from backend.app.actions import catalog
 from backend.app.actions.boundaries import ActionOperation
 from backend.app.actions.catalog import (
-    MEMORY_RECORD_CONFIRM,
-    MEMORY_RECORD_FORGET,
+    LOCAL_MODEL_CHOOSE,
+    LOCAL_MODEL_DELETE,
     OPERATOR_CONFIG_WRITE,
     SEARCH_PRIVATE_WEB,
     SEARCH_PUBLIC_WEB,
@@ -26,8 +26,6 @@ from backend.app.services.capability_service import (
 
 READY = CapabilityObservation(
     search_providers=(("ddgs", True), ("searxng", True), ("tavily", False)),
-    memory_service_present=True,
-    memory_curation_present=True,
     secret_store_present=True,
     operator_config_present=True,
     operator_config_keys=("USE_DDGS", "TAVILY_API_KEY"),
@@ -45,8 +43,8 @@ def capability(catalog, capability_id: str):
     return next(item for item in catalog.capabilities if item.capability_id == capability_id)
 
 
-def confirm_arguments() -> dict:
-    return {"fact_id": "fact-1", "expected_revision": 1}
+def model_arguments() -> dict:
+    return {"model_id": "model-1"}
 
 
 def test_catalog_reports_search_unavailable_once_every_provider_is_disabled() -> None:
@@ -82,7 +80,7 @@ def test_every_operator_drivable_capability_has_an_executor_or_names_its_owner()
 
     instance = service()
     instance._handlers = build_capability_handlers(
-        memory_service_provider=lambda: object(),
+        conversation_index=object(),
         operator_config=object(),
         store_factory=lambda: object(),
         env_file=object(),
@@ -104,7 +102,7 @@ def test_every_operator_drivable_capability_has_an_executor_or_names_its_owner()
 
 def test_a_direct_operator_action_observes_its_declared_deadline(monkeypatch) -> None:
     # The proposal path and the operator path must mean the same thing by `timeout_ms`.
-    monkeypatch.setattr(catalog, "MEMORY_TIMEOUT_MS", 50)
+    monkeypatch.setattr(catalog, "STORE_TIMEOUT_MS", 50)
     instance = service()
     observed: dict[str, bool] = {}
 
@@ -118,7 +116,7 @@ def test_a_direct_operator_action_observes_its_declared_deadline(monkeypatch) ->
         return {"stopped": False}
 
     result = instance.execute_operator_action(
-        MEMORY_RECORD_FORGET, {"fact_id": "fact-1", "expected_revision": 1}, slow
+        LOCAL_MODEL_DELETE, {"model_id": "model-1"}, slow
     )
 
     assert observed.get("cancelled") is True
@@ -129,7 +127,7 @@ def test_one_unregisterable_descriptor_is_reported_without_taking_the_catalog_of
     # privileged_execution without boundaries is refused at registration; the rest must still serve.
     broken = CapabilityObservation(
         search_providers=READY.search_providers,
-        memory_service_present=True,
+        secret_store_present=True,
         agents=(("agent-invoke-broken", "broken", "Broken", "privileged_execution", "requires_approval", 1000, True, "", "available", {}),),
     )
     instance = service(broken)
@@ -138,7 +136,7 @@ def test_one_unregisterable_descriptor_is_reported_without_taking_the_catalog_of
 
     assert [item["capability_id"] for item in catalog.problems] == ["agent-invoke-broken"]
     assert "boundaries" in catalog.problems[0]["reason"]
-    assert capability(catalog, MEMORY_RECORD_CONFIRM).availability == "available"
+    assert capability(catalog, LOCAL_MODEL_CHOOSE).availability == "available"
 
 
 def _agent_service(profile, engine, extension_handler=None) -> CapabilityService:
@@ -247,13 +245,13 @@ def test_an_outcome_unknown_execution_is_not_recorded_as_an_ordinary_failure() -
     def handler(_args: dict, _op: ActionOperation) -> dict:
         raise SessionCallOutcomeUnknownError("a timeout left the outcome unknown")
 
-    instance = service(**{MEMORY_RECORD_CONFIRM: handler})  # type: ignore[arg-type]
+    instance = service(**{LOCAL_MODEL_CHOOSE: handler})  # type: ignore[arg-type]
 
     view = instance.propose(
-        capability_id=MEMORY_RECORD_CONFIRM,
-        arguments=confirm_arguments(),
+        capability_id=LOCAL_MODEL_CHOOSE,
+        arguments=model_arguments(),
         proposed_by="operator",
-        reason="operator confirmed the fact",
+        reason="operator chose a model",
     )
 
     assert view.status == "outcome_unknown", (
@@ -265,10 +263,10 @@ def test_an_outcome_unknown_execution_is_not_recorded_as_an_ordinary_failure() -
 
 def test_approval_executes_exactly_once_and_a_second_decision_is_refused() -> None:
     calls: list[dict] = []
-    instance = service(**{MEMORY_RECORD_FORGET: lambda args, op: calls.append(args) or {"ok": True}})  # type: ignore[func-returns-value, arg-type]
+    instance = service(**{LOCAL_MODEL_DELETE: lambda args, op: calls.append(args) or {"ok": True}})  # type: ignore[func-returns-value, arg-type]
     parked = instance.propose(
-        capability_id=MEMORY_RECORD_FORGET,
-        arguments=confirm_arguments(),
+        capability_id=LOCAL_MODEL_DELETE,
+        arguments=model_arguments(),
         proposed_by="model",
         reason="model proposed forgetting",
     )
@@ -289,10 +287,10 @@ def test_approval_executes_exactly_once_and_a_second_decision_is_refused() -> No
 
 def test_a_denied_decision_never_executes() -> None:
     calls: list[dict] = []
-    instance = service(**{MEMORY_RECORD_FORGET: lambda args, op: calls.append(args) or {"ok": True}})  # type: ignore[func-returns-value, arg-type]
+    instance = service(**{LOCAL_MODEL_DELETE: lambda args, op: calls.append(args) or {"ok": True}})  # type: ignore[func-returns-value, arg-type]
     parked = instance.propose(
-        capability_id=MEMORY_RECORD_FORGET,
-        arguments=confirm_arguments(),
+        capability_id=LOCAL_MODEL_DELETE,
+        arguments=model_arguments(),
         proposed_by="model",
         reason="model proposed forgetting",
     )
@@ -308,15 +306,15 @@ def test_a_denied_decision_never_executes() -> None:
 
 def test_approval_reauthorizes_against_state_that_changed_while_parked() -> None:
     calls: list[dict] = []
-    instance = service(**{MEMORY_RECORD_FORGET: lambda args, op: calls.append(args) or {"ok": True}})  # type: ignore[func-returns-value, arg-type]
+    instance = service(**{LOCAL_MODEL_DELETE: lambda args, op: calls.append(args) or {"ok": True}})  # type: ignore[func-returns-value, arg-type]
     parked = instance.propose(
-        capability_id=MEMORY_RECORD_FORGET,
-        arguments=confirm_arguments(),
+        capability_id=LOCAL_MODEL_DELETE,
+        arguments=model_arguments(),
         proposed_by="model",
         reason="model proposed forgetting",
     )
 
-    instance.observed["observation"] = CapabilityObservation(memory_service_present=False)  # type: ignore[attr-defined]
+    instance.observed["observation"] = CapabilityObservation()  # type: ignore[attr-defined]
     view = instance.decide(
         proposal_id=parked.proposal_id, outcome="approved", decided_by="operator"
     )
@@ -327,10 +325,10 @@ def test_approval_reauthorizes_against_state_that_changed_while_parked() -> None
 
 def test_cancellation_of_a_parked_proposal_prevents_execution() -> None:
     calls: list[dict] = []
-    instance = service(**{MEMORY_RECORD_FORGET: lambda args, op: calls.append(args) or {"ok": True}})  # type: ignore[func-returns-value, arg-type]
+    instance = service(**{LOCAL_MODEL_DELETE: lambda args, op: calls.append(args) or {"ok": True}})  # type: ignore[func-returns-value, arg-type]
     parked = instance.propose(
-        capability_id=MEMORY_RECORD_FORGET,
-        arguments=confirm_arguments(),
+        capability_id=LOCAL_MODEL_DELETE,
+        arguments=model_arguments(),
         proposed_by="model",
         reason="model proposed forgetting",
     )
@@ -346,13 +344,13 @@ def test_a_cancelled_handler_records_a_cancelled_execution() -> None:
         op.cancel.set()
         return {"ok": True}
 
-    instance = service(**{MEMORY_RECORD_CONFIRM: handler})  # type: ignore[arg-type]
+    instance = service(**{LOCAL_MODEL_CHOOSE: handler})  # type: ignore[arg-type]
 
     view = instance.propose(
-        capability_id=MEMORY_RECORD_CONFIRM,
-        arguments=confirm_arguments(),
+        capability_id=LOCAL_MODEL_CHOOSE,
+        arguments=model_arguments(),
         proposed_by="operator",
-        reason="operator confirmed the fact",
+        reason="operator chose a model",
     )
 
     assert view.status == "cancelled"
@@ -363,13 +361,13 @@ def test_handler_failures_are_sanitized_before_they_reach_the_audit() -> None:
     def handler(args: dict, op: ActionOperation) -> dict:
         raise OSError("C:/private/memory.sqlite is locked by internal-vectorizer")
 
-    instance = service(**{MEMORY_RECORD_CONFIRM: handler})  # type: ignore[arg-type]
+    instance = service(**{LOCAL_MODEL_CHOOSE: handler})  # type: ignore[arg-type]
 
     view = instance.propose(
-        capability_id=MEMORY_RECORD_CONFIRM,
-        arguments=confirm_arguments(),
+        capability_id=LOCAL_MODEL_CHOOSE,
+        arguments=model_arguments(),
         proposed_by="operator",
-        reason="operator confirmed the fact",
+        reason="operator chose a model",
     )
 
     assert view.status == "failure"
@@ -382,10 +380,10 @@ def test_a_capability_without_a_handler_fails_instead_of_silently_succeeding() -
     instance = service()
 
     view = instance.propose(
-        capability_id=MEMORY_RECORD_CONFIRM,
-        arguments=confirm_arguments(),
+        capability_id=LOCAL_MODEL_CHOOSE,
+        arguments=model_arguments(),
         proposed_by="operator",
-        reason="operator confirmed the fact",
+        reason="operator chose a model",
     )
 
     assert view.status == "failure"
@@ -394,17 +392,17 @@ def test_a_capability_without_a_handler_fails_instead_of_silently_succeeding() -
 
 def test_invalid_arguments_are_denied_before_any_handler_runs() -> None:
     calls: list[dict] = []
-    instance = service(**{MEMORY_RECORD_CONFIRM: lambda args, op: calls.append(args) or {"ok": True}})  # type: ignore[func-returns-value, arg-type]
+    instance = service(**{LOCAL_MODEL_CHOOSE: lambda args, op: calls.append(args) or {"ok": True}})  # type: ignore[func-returns-value, arg-type]
 
     view = instance.propose(
-        capability_id=MEMORY_RECORD_CONFIRM,
-        arguments={"fact_id": "fact-1"},
+        capability_id=LOCAL_MODEL_CHOOSE,
+        arguments={},
         proposed_by="operator",
-        reason="operator confirmed the fact",
+        reason="operator chose a model",
     )
 
     assert view.outcome == "denied"
-    assert "expected_revision" in view.reason
+    assert "model_id" in view.reason
     assert calls == []
 
 
@@ -417,12 +415,12 @@ def test_operator_config_secret_fields_are_masked() -> None:
 
 
 def test_the_pending_store_is_bounded() -> None:
-    instance = service(**{MEMORY_RECORD_FORGET: lambda args, op: {"ok": True}})  # type: ignore[arg-type]
+    instance = service(**{LOCAL_MODEL_DELETE: lambda args, op: {"ok": True}})  # type: ignore[arg-type]
 
     for index in range(12):
         instance.propose(
-            capability_id=MEMORY_RECORD_FORGET,
-            arguments={"fact_id": f"fact-{index}", "expected_revision": 1},
+            capability_id=LOCAL_MODEL_DELETE,
+            arguments={"model_id": f"model-{index}"},
             proposed_by="model",
             reason="model proposed forgetting",
         )
@@ -434,10 +432,10 @@ def test_operator_action_authorizes_executes_and_records_on_one_path() -> None:
     instance = service()
 
     result = instance.execute_operator_action(
-        MEMORY_RECORD_FORGET, confirm_arguments(), lambda: {"forgotten": True}
+        LOCAL_MODEL_DELETE, model_arguments(), lambda: {"deleted": True}
     )
 
-    assert result == {"forgotten": True}
+    assert result == {"deleted": True}
     kinds = [record["kind"] for record in instance.audit(limit=100).records]
     assert kinds.count("action_proposal") == 1
     assert kinds.count("authorization_decision") == 1
@@ -446,21 +444,21 @@ def test_operator_action_authorizes_executes_and_records_on_one_path() -> None:
     approval = next(r for r in instance.audit().records if r["kind"] == "approval_record")
     assert approval["record"]["decided_by"] == "operator_api"
     execution = next(r for r in instance.audit().records if r["kind"] == "execution_result")
-    assert execution["record"]["result"] == {"forgotten": True}
+    assert execution["record"]["result"] == {"deleted": True}
 
 
 def test_operator_action_records_a_failure_then_reraises_the_owning_error() -> None:
     instance = service()
 
     def explode() -> dict:
-        raise ValueError("stale fact revision")
+        raise ValueError("stale model")
 
-    with pytest.raises(ValueError, match="stale fact revision"):
-        instance.execute_operator_action(MEMORY_RECORD_FORGET, confirm_arguments(), explode)
+    with pytest.raises(ValueError, match="stale model"):
+        instance.execute_operator_action(LOCAL_MODEL_DELETE, model_arguments(), explode)
 
     execution = next(r for r in instance.audit().records if r["kind"] == "execution_result")
     assert execution["record"]["status"] == "failure"
-    assert execution["record"]["error"] == "stale fact revision"
+    assert execution["record"]["error"] == "stale model"
 
 
 def test_operator_action_still_refuses_an_unregistered_capability() -> None:

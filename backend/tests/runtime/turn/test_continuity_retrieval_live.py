@@ -1,20 +1,22 @@
 from __future__ import annotations
 
 import wave
-from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import pytest
+from backend.app.actions.catalog import CapabilityObservation
+from backend.app.artifacts import storage
 from backend.app.artifacts.storage import read_turn_artifact
+from backend.app.artifacts.turn_artifact import TurnArtifact
 from backend.app.conversation.engine import TurnEngine, TurnResult
 from backend.app.conversation.session_manager import SessionManager
 from backend.app.conversation.states import ConversationState
-from backend.app.memory.episodic import EpisodicMemory
-from backend.app.memory.retrieval import RetrievedFact
+from backend.app.memory.index import ConversationIndex
 from backend.app.runtimes.llm.local_runtime import LlamaCppLLM
 from backend.app.runtimes.stt.base import STTBase
 from backend.app.runtimes.tts.tts_runtime import NullTTSRuntime
+from backend.app.services.capability_service import CapabilityService, build_capability_handlers
 from backend.tests.conftest import (
     LLAMA_CPP_READY_PROMPT,
     SKIP_UNLESS_LIVE,
@@ -35,11 +37,6 @@ class UnusedSTT(STTBase):
         return False
 
 
-@dataclass(frozen=True)
-class RetrievalCase:
-    name: str
-
-
 def _load_mono_pcm16_wav(path: Path) -> tuple[np.ndarray, int]:
     with wave.open(str(path), "rb") as wav_file:
         raw_audio = wav_file.readframes(wav_file.getnframes())
@@ -51,11 +48,11 @@ def _load_mono_pcm16_wav(path: Path) -> tuple[np.ndarray, int]:
     return np.frombuffer(raw_audio, dtype="<i2").astype(np.float32) / 32768.0, sample_rate
 
 
-def _live_llama_cpp_runtime(live_llama_cpp_sidecar) -> LlamaCppLLM:
+def _live_llama_cpp_runtime(live_llama_cpp_sidecar, max_tokens: int = 24) -> LlamaCppLLM:
     resolution = live_llama_cpp_sidecar.resolution
     generation_defaults = {
         **resolution.generation_defaults,
-        "max_tokens": 24,
+        "max_tokens": max_tokens,
         "temperature": 0,
     }
     runtime = LlamaCppLLM(
@@ -177,99 +174,30 @@ def test_two_spoken_turns_in_one_session_write_artifacts_and_share_history(
     assert f"assistant: {first.response_text}" in second_artifact.final_prompt_text
 
 
-@pytest.mark.parametrize(
-    "case",
-    [
-        pytest.param(RetrievalCase("episodic-write"), marks=pytest.mark.requires_llama_cpp, id="episodic-write"),
-        pytest.param(RetrievalCase("retrieve-recent"), id="retrieve-recent"),
-        pytest.param(
-            RetrievalCase("retrieved-memory-refs"),
-            marks=pytest.mark.requires_llama_cpp,
-            id="retrieved-memory-refs",
-        ),
-    ],
-)
 @pytest.mark.live
 @pytest.mark.turn
+@pytest.mark.llm
+@pytest.mark.requires_llama_cpp
 @pytest.mark.skipif(SKIP_UNLESS_LIVE, reason="JARVISV7_LIVE_TESTS not set")
-def test_retrieval_memory_paths(case: RetrievalCase, request: pytest.FixtureRequest, tmp_path: Path) -> None:
-    if case.name == "episodic-write":
-        manager = SessionManager(session_id="retrieval-live-1", turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions")
-        episodic = EpisodicMemory(base_dir=tmp_path / "episodic", sessions_base_dir=tmp_path / "sessions")
-        engine = TurnEngine(
-            stt=UnusedSTT(),
-            tts=NullTTSRuntime(reason="not used"),
-            llm=_live_llama_cpp_runtime(request.getfixturevalue("live_llama_cpp_sidecar")),
-            session_manager=manager,
-            episodic=episodic,
-        )
-        result = engine.run_text_turn("Reply with exactly: episodic proof")
-        assert result.failure_reason is None
-        assert (tmp_path / "episodic" / "retrieval-live-1" / f"{result.turn_id}.json").exists()
-        return
-
-    if case.name == "retrieve-recent":
-        episodic = EpisodicMemory(base_dir=tmp_path / "episodic", sessions_base_dir=tmp_path / "sessions")
-        session_dir = tmp_path / "episodic" / "prior-session"
-        session_dir.mkdir(parents=True)
-        (session_dir / "prior-turn.json").write_text(
-            """{
-  \"turn_id\": \"prior-turn\",
-  \"session_id\": \"prior-session\",
-  \"session_started_at\": \"2026-01-01T00:00:00+00:00\",
-  \"transcript\": \"prior transcript\",
-  \"response_text\": \"prior response\",
-  \"tools_invoked\": [],
-  \"written_at\": \"2026-01-01T00:00:00+00:00\"
-}
-""",
-            encoding="utf-8",
-        )
-        out = episodic.retrieve_recent(n=1)
-        assert len(out) == 1
-        assert out[0].turn_id == "prior-turn"
-        return
-
-    manager = SessionManager(session_id="retrieval-live-2", turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions")
-    episodic = EpisodicMemory(base_dir=tmp_path / "episodic", sessions_base_dir=tmp_path / "sessions")
-    prior_session_dir = tmp_path / "episodic" / "prior-session"
-    prior_session_dir.mkdir(parents=True)
-    (prior_session_dir / "prior-turn.json").write_text(
-        """{
-  \"turn_id\": \"prior-turn\",
-  \"session_id\": \"prior-session\",
-  \"session_started_at\": \"2026-01-01T00:00:00+00:00\",
-  \"transcript\": \"remember this reference\",
-  \"response_text\": \"remember this reference response\",
-  \"tools_invoked\": [],
-  \"written_at\": \"2026-01-01T00:00:00+00:00\"
-}
-""",
-        encoding="utf-8",
+def test_the_model_answers_from_an_earlier_conversation(live_llama_cpp_sidecar, tmp_path: Path):
+    turns = tmp_path / "turns"
+    storage.write_turn_artifact(TurnArtifact(
+        turn_id="old", session_id="garden", input_modality="text", final_state="IDLE",
+        transcript="Remember that my tomato plants are a variety called Brandywine.", response_text="I will.",
+    ), turns)
+    capabilities = CapabilityService(
+        observe=lambda: CapabilityObservation(conversation_index_present=True),
+        handlers=build_capability_handlers(conversation_index=ConversationIndex(turns, tmp_path / "index.sqlite")),
     )
-
+    runtime = _live_llama_cpp_runtime(live_llama_cpp_sidecar, max_tokens=256)
+    manager = SessionManager(session_id="now", turns_base_dir=turns, sessions_base_dir=tmp_path / "sessions")
     engine = TurnEngine(
-        stt=UnusedSTT(),
-        tts=NullTTSRuntime(reason="not used"),
-        llm=_live_llama_cpp_runtime(request.getfixturevalue("live_llama_cpp_sidecar")),
-        session_manager=manager,
-        episodic=episodic,
+        stt=UnusedSTT(), tts=NullTTSRuntime(reason="not used"), llm=runtime,
+        session_manager=manager, capability_service=capabilities,
     )
 
-    engine.retrieval.retrieve = lambda query, n=3, **kwargs: [
-        RetrievedFact(
-            turn_id="prior-turn",
-            session_id="prior-session",
-            content="remember this reference response",
-            source_field="response_text",
-            relevance_method="keyword",
-        )
-    ]
+    result = engine.run_text_turn("What variety of tomatoes did I tell you I was growing?")
 
-    result = engine.run_text_turn("Please use remembered reference")
     assert result.failure_reason is None
-    artifact = manager.turn_artifacts[-1]
-    assert artifact.retrieved_memory_refs == ["prior-turn"]
-    assert artifact.final_prompt_text is not None
-    assert "Relevant prior context:" in artifact.final_prompt_text
-    assert "[prior-se/prior-tu] remember this reference response" in artifact.final_prompt_text
+    assert manager.turn_artifacts[0].tools_invoked == ["memory-search"], result.response_text
+    assert "brandywine" in (result.response_text or "").lower()

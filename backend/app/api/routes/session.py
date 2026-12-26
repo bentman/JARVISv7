@@ -56,9 +56,6 @@ def close_session(
         session_id=result.session_id,
         closed=result.closed,
         artifact_path=str(result.artifact_path),
-        curation_enqueued=result.curation_enqueued,
-        curation_enqueue_status=result.curation_enqueue_status,
-        curation_enqueue_error=result.curation_enqueue_error,
     )
 
 

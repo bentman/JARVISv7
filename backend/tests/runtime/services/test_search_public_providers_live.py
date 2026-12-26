@@ -84,7 +84,7 @@ def governed_search_engine(search_model, tmp_path):
         search_secret_values=(settings.tavily_api_key,),
         session_manager=manager,
         capability_service=CapabilityService(
-            observe=lambda: observe_capabilities(settings_provider=load_settings, memory_service_provider=lambda: None)
+            observe=lambda: observe_capabilities(settings_provider=load_settings)
         ),
     )
     return engine, manager

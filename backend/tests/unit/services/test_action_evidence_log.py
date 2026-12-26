@@ -3,8 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from backend.app.actions.catalog import (
-    MEMORY_RECORD_CONFIRM,
-    MEMORY_RECORD_FORGET,
+    LOCAL_MODEL_CHOOSE,
+    LOCAL_MODEL_DELETE,
     MODEL_HUB_TOKEN_WRITE,
     CapabilityObservation,
 )
@@ -17,8 +17,6 @@ from backend.app.artifacts.storage import (
 from backend.app.services.capability_service import CapabilityService
 
 READY = CapabilityObservation(
-    memory_service_present=True,
-    memory_curation_present=True,
     secret_store_present=True,
 )
 
@@ -29,8 +27,8 @@ def service(evidence_dir: Path, **handlers) -> CapabilityService:
     )
 
 
-def confirm_arguments() -> dict:
-    return {"fact_id": "fact-1", "expected_revision": 1}
+def model_arguments() -> dict:
+    return {"model_id": "model-1"}
 
 
 def test_secret_arguments_are_masked_in_views_audit_and_the_durable_log(tmp_path: Path) -> None:
@@ -51,12 +49,12 @@ def test_secret_arguments_are_masked_in_views_audit_and_the_durable_log(tmp_path
 
 
 def test_an_approval_decision_is_recorded_durably(tmp_path: Path) -> None:
-    instance = service(tmp_path, **{MEMORY_RECORD_FORGET: lambda args, op: {"ok": True}})
+    instance = service(tmp_path, **{LOCAL_MODEL_DELETE: lambda args, op: {"ok": True}})
     parked = instance.propose(
-        capability_id=MEMORY_RECORD_FORGET,
-        arguments=confirm_arguments(),
+        capability_id=LOCAL_MODEL_DELETE,
+        arguments=model_arguments(),
         proposed_by="model",
-        reason="the model proposed forgetting a fact",
+        reason="the model proposed deleting a model",
     )
 
     instance.decide(proposal_id=parked.proposal_id, outcome="approved", decided_by="operator")
@@ -69,13 +67,13 @@ def test_an_approval_decision_is_recorded_durably(tmp_path: Path) -> None:
 def test_a_failing_evidence_sink_never_fails_an_action_that_already_ran(tmp_path: Path) -> None:
     unwritable = tmp_path / "log"
     unwritable.write_text("not a directory", encoding="utf-8")
-    instance = service(unwritable, **{MEMORY_RECORD_CONFIRM: lambda args, op: {"ok": True}})
+    instance = service(unwritable, **{LOCAL_MODEL_CHOOSE: lambda args, op: {"ok": True}})
 
     view = instance.propose(
-        capability_id=MEMORY_RECORD_CONFIRM,
-        arguments=confirm_arguments(),
+        capability_id=LOCAL_MODEL_CHOOSE,
+        arguments=model_arguments(),
         proposed_by="operator",
-        reason="operator confirmed the fact",
+        reason="operator chose a model",
     )
 
     assert view.status == "success"
@@ -88,14 +86,14 @@ def test_the_action_log_rotates_once_and_the_archive_stays_readable(
     # Every governed action appends several records, so the log must be bounded; rotating
     # keeps the older evidence instead of truncating it.
     monkeypatch.setattr(storage, "ACTION_LOG_MAX_BYTES", 4096)
-    instance = service(tmp_path, **{MEMORY_RECORD_CONFIRM: lambda args, op: {"ok": True}})
+    instance = service(tmp_path, **{LOCAL_MODEL_CHOOSE: lambda args, op: {"ok": True}})
 
     for index in range(40):
         instance.propose(
-            capability_id=MEMORY_RECORD_CONFIRM,
-            arguments={"fact_id": f"fact-{index}", "expected_revision": 1},
+            capability_id=LOCAL_MODEL_CHOOSE,
+            arguments={"model_id": f"model-{index}"},
             proposed_by="operator",
-            reason="operator confirmed the fact",
+            reason="operator chose a model",
         )
 
     assert (tmp_path / ACTION_LOG_ARCHIVE_NAME).is_file()
@@ -104,7 +102,7 @@ def test_the_action_log_rotates_once_and_the_archive_stays_readable(
     # One archive is kept, so the reader still spans more than the live file alone and the
     # newest evidence is always present.
     assert len(events) > len(_read_log(tmp_path / ACTION_LOG_NAME))
-    assert events[-3]["record"]["arguments"]["fact_id"] == "fact-39"
+    assert events[-3]["record"]["arguments"]["model_id"] == "model-39"
     assert [event["kind"] for event in events[-3:]] == [
         "action_proposal",
         "authorization_decision",

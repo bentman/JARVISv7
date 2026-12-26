@@ -46,7 +46,7 @@ def test_a_closed_session_saves_its_turns_and_what_happened(tmp_path):
     session = read_session_artifact("session-1", tmp_path / "sessions")
     assert session is not None
     assert session.turn_ids == [turn.turn_id for turn in turns]
-    assert (session.final_state, session.memory_curation_candidate) == ("IDLE", True)
+    assert session.final_state == "IDLE"
     timeline = read_session_timeline("session-1", tmp_path / "sessions")
     assert timeline is not None
     assert session.timeline_path == str(tmp_path / "sessions" / "session-1" / "timeline.json")

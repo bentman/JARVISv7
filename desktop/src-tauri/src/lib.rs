@@ -2,11 +2,8 @@ mod backend;
 
 use backend::{
     cancel_action as backend_cancel_action, close_session,
-    confirm_memory as backend_confirm_memory,
-    correct_memory as backend_correct_memory, create_session,
+    create_session,
     decide_action as backend_decide_action,
-    dispute_memory as backend_dispute_memory, drain_memory_curation,
-    forget_memory as backend_forget_memory,
     get_action_audit as backend_action_audit,
     get_extension_body as backend_extension_body,
     get_extension_definition as backend_extension_definition,
@@ -17,7 +14,6 @@ use backend::{
     get_extensions as backend_extensions,
     get_action_capabilities as backend_action_capabilities,
     get_action_status as backend_action_status,
-    get_artifact_retention_policy as backend_artifact_retention_policy,
     get_pending_actions as backend_pending_actions,
     invoke_extension as backend_invoke_extension,
     answer_extension_input as backend_answer_extension_input,
@@ -39,9 +35,6 @@ use backend::{
     propose_action as backend_propose_action,
     set_extension_state as backend_set_extension_state,
     get_desktop_status as backend_desktop_status, get_json,
-    get_memory_curation_status as backend_memory_curation_status,
-    get_memory_detail as backend_memory_detail, get_memory_layers as backend_memory_layers,
-    get_memory_policy as backend_memory_policy,
     delete_local_model as backend_delete_local_model,
     search_model_hub as backend_search_model_hub,
     get_hub_repository as backend_get_hub_repository,
@@ -60,8 +53,7 @@ use backend::{
     get_resident_voice_status as backend_resident_voice_status,
     get_session_status as backend_session_status, get_session_turns as backend_session_turns,
     get_wake_status as backend_wake_status,
-    invoke_resident_ptt as backend_invoke_resident_ptt, list_memories as backend_list_memories,
-    rotate_secret_store_key as backend_rotate_secret_store_key,
+    invoke_resident_ptt as backend_invoke_resident_ptt, rotate_secret_store_key as backend_rotate_secret_store_key,
     set_resident_voice_mode as backend_set_resident_voice_mode,
     set_resident_voice_tts_voice as backend_set_resident_voice_tts_voice,
     start_resident_voice_stream as backend_start_resident_voice_stream,
@@ -69,7 +61,7 @@ use backend::{
     stop_resident_voice_stream as backend_stop_resident_voice_stream,
     stop_wake_monitor as backend_stop_wake_monitor, submit_text_turn,
     toggle_wake_monitor as backend_toggle_wake_monitor,
-    update_memory_policy as backend_update_memory_policy, wait_healthy,
+    wait_healthy,
     write_operator_config as backend_write_operator_config, BackendProcessManager,
 };
 use reqwest::blocking::Client;
@@ -216,7 +208,6 @@ fn stop_backend(state: State<'_, DesktopState>) -> Result<(), String> {
                 Ok(())
             }
         },
-        || drain_memory_curation(&state.http_client, &base_url),
         || {
             let mut manager = state
                 .backend
@@ -229,14 +220,12 @@ fn stop_backend(state: State<'_, DesktopState>) -> Result<(), String> {
     Ok(())
 }
 
-fn run_shutdown_sequence<C, D, K>(close: C, drain: D, kill: K) -> Result<(), String>
+fn run_shutdown_sequence<C, K>(close: C, kill: K) -> Result<(), String>
 where
     C: FnOnce() -> Result<(), String>,
-    D: FnOnce() -> Result<(), String>,
     K: FnOnce() -> Result<(), String>,
 {
     close()?;
-    let _ = drain();
     kill()
 }
 
@@ -536,29 +525,6 @@ fn rotate_secret_store_key(state: State<'_, DesktopState>) -> Result<String, Str
     backend_rotate_secret_store_key(&state.http_client, &base_url)
 }
 
-fn required_memory_id(fact_id: String) -> Result<String, String> {
-    let trimmed = fact_id.trim();
-    if trimmed.is_empty() {
-        return Err("memory fact_id is empty".to_string());
-    }
-    Ok(trimmed.to_string())
-}
-
-fn required_memory_text(text: String) -> Result<String, String> {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return Err("memory replacement_text is empty".to_string());
-    }
-    Ok(trimmed.to_string())
-}
-
-fn expected_memory_revision(expected_revision: u64) -> Result<u64, String> {
-    if expected_revision == 0 {
-        return Err("memory expected_revision must be positive".to_string());
-    }
-    Ok(expected_revision)
-}
-
 fn required_extension_id(extension_id: String) -> Result<String, String> {
     let trimmed = extension_id.trim();
     if trimmed.is_empty() {
@@ -605,157 +571,6 @@ fn optional_trimmed(value: Option<String>) -> Option<String> {
         let trimmed = item.trim();
         (!trimmed.is_empty()).then(|| trimmed.to_string())
     })
-}
-
-#[tauri::command]
-fn get_memory_policy(state: State<'_, DesktopState>) -> Result<String, String> {
-    let base_url = backend_base_url(&state)?;
-    backend_memory_policy(&state.http_client, &base_url)
-}
-
-#[tauri::command]
-fn get_memory_layers(state: State<'_, DesktopState>) -> Result<String, String> {
-    let base_url = backend_base_url(&state)?;
-    backend_memory_layers(&state.http_client, &base_url)
-}
-
-#[tauri::command]
-fn get_artifact_retention_policy(state: State<'_, DesktopState>) -> Result<String, String> {
-    let base_url = backend_base_url(&state)?;
-    backend_artifact_retention_policy(&state.http_client, &base_url)
-}
-
-#[tauri::command]
-fn update_memory_policy(
-    automatic_curation_enabled: bool,
-    expected_revision: u64,
-    state: State<'_, DesktopState>,
-) -> Result<String, String> {
-    let base_url = backend_base_url(&state)?;
-    backend_update_memory_policy(
-        &state.http_client,
-        &base_url,
-        automatic_curation_enabled,
-        expected_memory_revision(expected_revision)?,
-    )
-}
-
-#[tauri::command]
-fn list_memories(
-    lifecycle_state: Option<String>,
-    kind: Option<String>,
-    query: Option<String>,
-    offset: Option<u32>,
-    limit: Option<u32>,
-    state: State<'_, DesktopState>,
-) -> Result<String, String> {
-    let base_url = backend_base_url(&state)?;
-    let lifecycle_state = optional_trimmed(lifecycle_state);
-    let kind = optional_trimmed(kind);
-    let query = optional_trimmed(query);
-    backend_list_memories(
-        &state.http_client,
-        &base_url,
-        lifecycle_state.as_deref(),
-        kind.as_deref(),
-        query.as_deref(),
-        offset.unwrap_or(0),
-        limit.unwrap_or(20),
-    )
-}
-
-#[tauri::command]
-fn get_memory_detail(fact_id: String, state: State<'_, DesktopState>) -> Result<String, String> {
-    let base_url = backend_base_url(&state)?;
-    backend_memory_detail(&state.http_client, &base_url, &required_memory_id(fact_id)?)
-}
-
-#[tauri::command]
-fn confirm_memory(
-    fact_id: String,
-    expected_revision: u64,
-    reason: Option<String>,
-    state: State<'_, DesktopState>,
-) -> Result<String, String> {
-    let base_url = backend_base_url(&state)?;
-    let fact_id = required_memory_id(fact_id)?;
-    let reason = optional_trimmed(reason);
-    backend_confirm_memory(
-        &state.http_client,
-        &base_url,
-        &fact_id,
-        expected_memory_revision(expected_revision)?,
-        reason.as_deref(),
-    )
-}
-
-#[tauri::command]
-fn correct_memory(
-    fact_id: String,
-    expected_revision: u64,
-    replacement_text: String,
-    replacement_value: Option<String>,
-    reason: Option<String>,
-    state: State<'_, DesktopState>,
-) -> Result<String, String> {
-    let base_url = backend_base_url(&state)?;
-    let fact_id = required_memory_id(fact_id)?;
-    let replacement_text = required_memory_text(replacement_text)?;
-    let replacement_value = optional_trimmed(replacement_value);
-    let reason = optional_trimmed(reason);
-    backend_correct_memory(
-        &state.http_client,
-        &base_url,
-        &fact_id,
-        expected_memory_revision(expected_revision)?,
-        &replacement_text,
-        replacement_value.as_deref(),
-        reason.as_deref(),
-    )
-}
-
-#[tauri::command]
-fn dispute_memory(
-    fact_id: String,
-    expected_revision: u64,
-    reason: Option<String>,
-    state: State<'_, DesktopState>,
-) -> Result<String, String> {
-    let base_url = backend_base_url(&state)?;
-    let fact_id = required_memory_id(fact_id)?;
-    let reason = optional_trimmed(reason);
-    backend_dispute_memory(
-        &state.http_client,
-        &base_url,
-        &fact_id,
-        expected_memory_revision(expected_revision)?,
-        reason.as_deref(),
-    )
-}
-
-#[tauri::command]
-fn forget_memory(
-    fact_id: String,
-    expected_revision: u64,
-    reason: Option<String>,
-    state: State<'_, DesktopState>,
-) -> Result<String, String> {
-    let base_url = backend_base_url(&state)?;
-    let fact_id = required_memory_id(fact_id)?;
-    let reason = optional_trimmed(reason);
-    backend_forget_memory(
-        &state.http_client,
-        &base_url,
-        &fact_id,
-        expected_memory_revision(expected_revision)?,
-        reason.as_deref(),
-    )
-}
-
-#[tauri::command]
-fn get_memory_curation_status(state: State<'_, DesktopState>) -> Result<String, String> {
-    let base_url = backend_base_url(&state)?;
-    backend_memory_curation_status(&state.http_client, &base_url)
 }
 
 #[tauri::command]
@@ -1212,17 +1027,6 @@ pub fn run() {
             start_model_download,
             cancel_model_download,
             rotate_secret_store_key,
-            get_memory_policy,
-            get_memory_layers,
-            get_artifact_retention_policy,
-            update_memory_policy,
-            list_memories,
-            get_memory_detail,
-            confirm_memory,
-            correct_memory,
-            dispute_memory,
-            forget_memory,
-            get_memory_curation_status,
             get_action_capabilities,
             get_pending_actions,
             get_action_audit,
@@ -1292,10 +1096,6 @@ mod shutdown_tests {
                 Err("close timeout".to_string())
             },
             || {
-                events.borrow_mut().push("drain");
-                Err("drain timeout".to_string())
-            },
-            || {
                 events.borrow_mut().push("kill");
                 Ok(())
             },
@@ -1306,14 +1106,13 @@ mod shutdown_tests {
     }
 
     #[test]
-    fn completed_close_allows_shutdown_after_drain_failure() {
+    fn a_completed_close_is_followed_by_shutdown() {
         let events = RefCell::new(Vec::new());
         run_shutdown_sequence(
             || { events.borrow_mut().push("close"); Ok(()) },
-            || { events.borrow_mut().push("drain"); Err("timeout".into()) },
             || { events.borrow_mut().push("kill"); Ok(()) },
         ).unwrap();
-        assert_eq!(events.into_inner(), vec!["close", "drain", "kill"]);
+        assert_eq!(events.into_inner(), vec!["close", "kill"]);
     }
 
     #[test]

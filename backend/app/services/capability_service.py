@@ -1051,7 +1051,7 @@ def execute_operator_action(
 
 def build_capability_handlers(
     *,
-    memory_service_provider: Callable[[], Any],
+    conversation_index: Any = None,
     operator_config: Any = None,
     store_factory: Callable[[], Any] | None = None,
     env_file: Any = None,
@@ -1060,33 +1060,13 @@ def build_capability_handlers(
 ) -> dict[str, CapabilityHandler]:
     from backend.app.actions import catalog
 
-    def memory(operation: str) -> CapabilityHandler:
-        def handler(arguments: dict[str, Any], _operation: ActionOperation) -> dict[str, Any]:
-            service = memory_service_provider()
-            if service is None:
-                raise CapabilityServiceError(503, "unavailable", "memory service is unavailable")
-            return asdict(getattr(service, operation)(**arguments))
+    handlers: dict[str, CapabilityHandler] = {}
 
-        return handler
+    if conversation_index is not None:
+        def search_memory(arguments: dict[str, Any], _operation: ActionOperation) -> dict[str, Any]:
+            return {"results": conversation_index.search(str(arguments["query"]))}
 
-    def memory_lifecycle(operation: str) -> CapabilityHandler:
-        def handler(arguments: dict[str, Any], _operation: ActionOperation) -> dict[str, Any]:
-            service = memory_service_provider()
-            if service is None:
-                raise CapabilityServiceError(503, "unavailable", "memory service is unavailable")
-            arguments = dict(arguments)
-            fact_id = arguments.pop("fact_id")
-            return asdict(getattr(service, operation)(fact_id, **arguments))
-
-        return handler
-
-    handlers: dict[str, CapabilityHandler] = {
-        catalog.MEMORY_RECORD_CONFIRM: memory_lifecycle("confirm"),
-        catalog.MEMORY_RECORD_DISPUTE: memory_lifecycle("dispute"),
-        catalog.MEMORY_RECORD_CORRECT: memory_lifecycle("correct"),
-        catalog.MEMORY_RECORD_FORGET: memory_lifecycle("forget"),
-        catalog.MEMORY_POLICY_UPDATE: memory("update_policy"),
-    }
+        handlers[catalog.MEMORY_SEARCH] = search_memory
 
     if operator_config is not None and env_file is not None:
         def write_operator_config(
@@ -1335,7 +1315,7 @@ def build_extension_handlers(
 def observe_capabilities(
     *,
     settings_provider: Callable[[], Any],
-    memory_service_provider: Callable[[], Any],
+    conversation_index_present: bool = False,
     store_factory: Callable[[], Any] | None = None,
     operator_config_keys: tuple[str, ...] = (),
     env_file: Any = None,
@@ -1345,7 +1325,6 @@ def observe_capabilities(
     from backend.app.services.secret_store import SecretStoreLockedError
 
     settings = settings_provider()
-    memory_service = memory_service_provider()
     store_present = False
     store_locked = False
     if store_factory is not None:
@@ -1373,8 +1352,7 @@ def observe_capabilities(
             ("searxng", bool(getattr(settings, "use_searxng", False))),
             ("tavily", bool(getattr(settings, "use_tavily", False))),
         ),
-        memory_service_present=memory_service is not None,
-        memory_curation_present=getattr(memory_service, "curation_service", None) is not None,
+        conversation_index_present=conversation_index_present,
         secret_store_present=store_present,
         secret_store_locked=store_locked,
         operator_config_present=bool(env_file is not None and env_file.is_file()),

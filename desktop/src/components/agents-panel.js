@@ -120,9 +120,6 @@ export const APPROVAL_LABELS = {
 export const MEMORY_SCOPE_LABELS = {
   none: "No memory",
   working: "This conversation",
-  episodic: "This conversation and past conversations",
-  semantic: "This conversation and known facts",
-  full: "All memory",
 };
 
 const PROFILE_DEFAULTS = {
@@ -1142,7 +1139,7 @@ function renderEditor(state) {
     element,
     "Memory it can read",
     selectControl(state, "memory_scope", MEMORY_SCOPE_LABELS),
-    "Agents only read memory. What is retained follows your Memory settings.",
+    "Whether the agent sees the conversation it is answering in.",
   );
   element.appendChild(renderToolChoices(state));
   const timeout = document.createElement("input");

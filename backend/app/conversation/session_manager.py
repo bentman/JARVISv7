@@ -124,11 +124,7 @@ class SessionManager:
 
     def conversation_turns(self) -> list[TurnArtifact]:
         """The turns that were actually answered."""
-        return [
-            turn for turn in self.turn_artifacts
-            if turn.transcript and turn.response_text and not turn.failure_reason
-            and not (turn.search and turn.search.get("outcome") == "cancelled")
-        ]
+        return [turn for turn in self.turn_artifacts if turn.answered]
 
     def history(self) -> list[dict[str, str]]:
         return [
@@ -140,9 +136,6 @@ class SessionManager:
     def close_session(
         self,
         final_state: ConversationState | str = ConversationState.IDLE,
-        *,
-        memory_curation_authorized_at: str | None = None,
-        memory_curation_policy_revision: int | None = None,
     ) -> Path:
         final_state_value = final_state.value if isinstance(final_state, ConversationState) else final_state
         self.record_timeline_event("session_closed", state=final_state_value)
@@ -155,9 +148,6 @@ class SessionManager:
             turn_ids=[turn.turn_id for turn in self.turn_artifacts],
             final_state=final_state_value,
             timeline_path=str(timeline_path),
-            memory_curation_candidate=bool(self.turn_artifacts),
-            memory_curation_authorized_at=memory_curation_authorized_at,
-            memory_curation_policy_revision=memory_curation_policy_revision,
         )
         return storage.write_session_artifact(artifact, self.sessions_base_dir)
 

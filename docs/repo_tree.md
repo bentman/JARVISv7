@@ -13,13 +13,13 @@ JARVISv7/
 │  │  ├─ agents/          # agent profiles, routing, invocation
 │  │  ├─ api/             # HTTP routes, schemas, app assembly
 │  │  ├─ artifacts/       # saved session and turn records
-│  │  ├─ cache/           # cache keys, clients, access
+│  │  ├─ cache/           # Redis client
 │  │  ├─ cognition/       # prompt building, search and tool policy, response shaping
 │  │  ├─ conversation/    # turn and session state, the turn engine
 │  │  ├─ core/            # settings, paths, logging, capability types
 │  │  ├─ extensions/      # extension catalog, MCP, ACP, skills, hooks, plugins
 │  │  ├─ hardware/        # detection, preflight, readiness, provisioning decisions
-│  │  ├─ memory/          # working, episodic, semantic, curation, retrieval
+│  │  ├─ memory/          # full-text search over saved conversations
 │  │  ├─ models/          # speech catalogs and local model discovery
 │  │  ├─ routing/         # runtime selection trace
 │  │  ├─ runtimes/        # STT, TTS, LLM, wake, and search adapters

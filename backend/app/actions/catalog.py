@@ -19,11 +19,7 @@ AgentCapabilityRecord = tuple[
 
 SEARCH_PUBLIC_WEB = "search-public-web"
 SEARCH_PRIVATE_WEB = "search-private-web"
-MEMORY_RECORD_CONFIRM = "memory-record-confirm"
-MEMORY_RECORD_DISPUTE = "memory-record-dispute"
-MEMORY_RECORD_CORRECT = "memory-record-correct"
-MEMORY_RECORD_FORGET = "memory-record-forget"
-MEMORY_POLICY_UPDATE = "memory-policy-update"
+MEMORY_SEARCH = "memory-search"
 SECRET_STORE_ROTATE = "secret-store-rotate"
 LOCAL_MODEL_CHOOSE = "local-model-choose"
 LOCAL_MODEL_SETTINGS = "local-model-settings"
@@ -44,7 +40,7 @@ AGENT_PROFILE_DELETE = "agent-profile-delete"
 SEARCH_UNAVAILABLE = (
     "No web search provider is enabled. Enable DDGS, SearXNG, or Tavily in operator configuration."
 )
-MEMORY_UNAVAILABLE = "Memory service is unavailable, so memory lifecycle actions cannot run."
+MEMORY_UNAVAILABLE = "The saved conversations cannot be searched."
 SECRET_STORE_LOCKED = "The secret store is locked; complete or roll back the key rotation."
 SECRET_STORE_UNAVAILABLE = "The operator database is unavailable."
 EXTENSION_CATALOG_UNAVAILABLE = "The extension catalog is unavailable."
@@ -61,15 +57,13 @@ RESULT_BYTES = 16_000
 
 _REVISION = {"type": "integer", "minimum": 1}
 _REASON = {"type": "string", "maxLength": 256}
-_FACT_ID = {"type": "string", "minLength": 1, "maxLength": 128}
 _MODEL_ID = {"type": "string", "minLength": 1, "maxLength": 300}
 
 
 @dataclass(frozen=True, slots=True)
 class CapabilityObservation:
     search_providers: tuple[tuple[str, bool], ...] = ()
-    memory_service_present: bool = False
-    memory_curation_present: bool = False
+    conversation_index_present: bool = False
     secret_store_present: bool = False
     secret_store_locked: bool = False
     operator_config_present: bool = False
@@ -170,78 +164,27 @@ def _search(observation: CapabilityObservation) -> tuple[CapabilityDescriptor, .
 
 
 def _memory(observation: CapabilityObservation) -> tuple[CapabilityDescriptor, ...]:
-    present = observation.memory_service_present
-    availability = "available" if present else "disabled"
-    readiness = (
-        "ready" if present and observation.memory_curation_present
-        else "degraded" if present
-        else "unavailable"
-    )
-    lifecycle_schema = {
-        "type": "object",
-        "properties": {"fact_id": _FACT_ID, "expected_revision": _REVISION, "reason": _REASON},
-        "required": ["fact_id", "expected_revision"],
-        "additionalProperties": False,
-    }
-    common: dict[str, Any] = {
-        "source": "builtin",
-        "provenance": "backend.app.services.memory_service",
-        "readiness": readiness,
-        "availability": availability,
-        "execution_owner": "backend.app.services.memory_service.MemoryService",
-        "timeout_policy": {"timeout_ms": MEMORY_TIMEOUT_MS},
-        "cancellation_policy": {"cancellable": False, "owner": "MemoryService"},
-        "result_schema": {"type": "object"},
-        "unavailable_explanation": "" if present else MEMORY_UNAVAILABLE,
-        "approval_mode": "same_turn",
-    }
-    lifecycle: dict[str, Any] = {**common, "input_schema": lifecycle_schema}
+    present = observation.conversation_index_present
     return (
-        _capability(MEMORY_RECORD_CONFIRM, "local_write", **lifecycle),
-        _capability(MEMORY_RECORD_DISPUTE, "local_write", **lifecycle),
         _capability(
-            MEMORY_RECORD_CORRECT,
-            "local_write",
-            **{
-                **common,
-                "input_schema": {
-                    "type": "object",
-                    "properties": {
-                        "fact_id": _FACT_ID,
-                        "expected_revision": _REVISION,
-                        "replacement_text": {"type": "string", "minLength": 1, "maxLength": 1024},
-                        "replacement_value": {"type": "string", "maxLength": 1024},
-                        "reason": _REASON,
-                    },
-                    "required": ["fact_id", "expected_revision", "replacement_text"],
-                    "additionalProperties": False,
-                },
+            MEMORY_SEARCH,
+            "local_read",
+            source="builtin",
+            provenance="backend.app.memory.index",
+            input_schema={
+                "type": "object",
+                "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 512}},
+                "required": ["query"],
+                "additionalProperties": False,
             },
-        ),
-        _capability(
-            MEMORY_RECORD_FORGET,
-            "destructive_action",
-            **{
-                **lifecycle,
-                "cancellation_policy": {"cancellable": True, "owner": "MemoryService"},
-                "boundaries": _boundaries(MEMORY_TIMEOUT_MS, cancellable=True),
-            },
-        ),
-        _capability(
-            MEMORY_POLICY_UPDATE,
-            "local_write",
-            **{
-                **common,
-                "input_schema": {
-                    "type": "object",
-                    "properties": {
-                        "automatic_curation_enabled": {"type": "boolean"},
-                        "expected_revision": _REVISION,
-                    },
-                    "required": ["automatic_curation_enabled", "expected_revision"],
-                    "additionalProperties": False,
-                },
-            },
+            result_schema={"type": "object", "properties": {"results": {"type": "array"}}},
+            readiness="ready" if present else "unavailable",
+            availability="available" if present else "disabled",
+            execution_owner="backend.app.memory.index.ConversationIndex",
+            timeout_policy={"timeout_ms": MEMORY_TIMEOUT_MS},
+            cancellation_policy={"cancellable": False, "owner": "ConversationIndex"},
+            unavailable_explanation="" if present else MEMORY_UNAVAILABLE,
+            approval_mode="turn_boundary",
         ),
     )
 

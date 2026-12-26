@@ -1,1 +1,1 @@
-"""In-session memory primitives."""
+"""Memory of past conversations."""

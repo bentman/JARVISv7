@@ -29,6 +29,12 @@ class PromptEnvelope:
         )
 
 
+def note_before_request(envelope: PromptEnvelope, text: str) -> PromptEnvelope:
+    """Add an application instruction directly ahead of the user's request."""
+    note = PromptSegment("application", "instruction", True, text)
+    return replace(envelope, segments=(*envelope.segments[:-1], note, envelope.segments[-1]))
+
+
 def fit_history(envelope: PromptEnvelope, llm: Any, reserve: int) -> PromptEnvelope:
     """Drop the oldest exchanges until the prompt leaves room for `reserve` more tokens."""
     while envelope.history and llm.prompt_token_bound(envelope) + reserve > llm.context_window():

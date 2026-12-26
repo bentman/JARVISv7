@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -11,10 +10,6 @@ from backend.app.conversation.engine import TurnEngine
 from backend.app.conversation.session_manager import SessionManager
 from backend.app.conversation.states import ConversationState
 from backend.app.core.paths import DATA_DIR
-from backend.app.memory.curation import OperationStatus
-from backend.app.memory.semantic import SemanticMemory
-from backend.app.services.llm_execution_coordinator import LLMExecutionCoordinator
-from backend.app.services.memory_curation_service import MemoryCurationService
 from backend.app.services.wake_status import (
     WAKE_PROVIDER,
     WakeMonitorStatus,
@@ -63,9 +58,6 @@ class SessionCloseResult:
     session_id: str
     closed: bool
     artifact_path: Path
-    curation_enqueued: bool = False
-    curation_enqueue_status: str = "not_authorized"
-    curation_enqueue_error: str | None = None
 
 
 class SessionService:
@@ -84,9 +76,6 @@ class SessionService:
         engine: TurnEngine,
         engine_factory: Callable[[SessionManager], TurnEngine],
         active: bool = True,
-        semantic_memory: SemanticMemory | None = None,
-        memory_curation_service: MemoryCurationService | None = None,
-        llm_coordinator: LLMExecutionCoordinator | None = None,
     ) -> None:
         self._session_manager = session_manager
         self._engine = engine
@@ -100,9 +89,6 @@ class SessionService:
         self._tts_output_device: str | None = None
         self._voice_capture_diagnostics: dict[str, object] | None = None
         self._failure_phase: str | None = None
-        self._semantic_memory = semantic_memory
-        self._memory_curation_service = memory_curation_service
-        self._llm_coordinator = llm_coordinator
         self._wake_status_store = WakeStatusStore(
             provider=WAKE_PROVIDER,
             available=False,
@@ -122,8 +108,6 @@ class SessionService:
 
     def start_session(self, client_id: str | None = None) -> SessionStatus:
         _ = client_id
-        if self._llm_coordinator is not None and self._llm_coordinator.shutdown_drain_active:
-            raise RuntimeError("shutdown drain is in progress")
         turns, sessions = self._stores()
         return self._continue_in(SessionManager(turns_base_dir=turns, sessions_base_dir=sessions))
 
@@ -142,11 +126,7 @@ class SessionService:
             raise ValueError("there is no saved conversation with that id")
         if session_id == self._session_manager.session_id:
             self.start_session()
-        stores = [*self._stores()]
-        episodic = getattr(self._engine, "episodic", None)
-        if episodic is not None:
-            stores.append(episodic.base_dir)
-        storage.delete_conversation(session_id, *stores)
+        storage.delete_conversation(session_id, *self._stores())
         return self.status()
 
     def _stores(self) -> tuple[Path, Path]:
@@ -171,63 +151,16 @@ class SessionService:
     def end_session(self, session_id: str, final_state: str = "IDLE") -> SessionCloseResult:
         self.assert_active_session(session_id)
         self._engine.prepare_close()
-        policy_result = (
-            self._semantic_memory.read_policy()
-            if self._semantic_memory is not None
-            else None
-        )
-        policy = policy_result.value if policy_result is not None else None
-        authorized_at = (
-            datetime.now(UTC).isoformat()
-            if policy is not None and policy.automatic_curation_enabled
-            else None
-        )
-        if authorized_at is None:
-            artifact_path = self._session_manager.close_session(final_state)
-        else:
-            assert policy is not None
-            artifact_path = self._session_manager.close_session(
-                final_state,
-                memory_curation_authorized_at=authorized_at,
-                memory_curation_policy_revision=policy.revision,
-            )
+        artifact_path = self._session_manager.close_session(final_state)
         self._active = False
         runtime = getattr(self._engine, "extension_runtime", None)
         if runtime is not None:
             runtime.hooks.emit("session_closed", {"session_id": session_id})
         self._state = final_state
-        enqueue_status = "not_authorized"
-        enqueue_error: str | None = None
-        enqueued = False
-        if (
-            authorized_at is not None
-            and policy is not None
-            and self._session_manager.turn_artifacts
-            and self._memory_curation_service is not None
-        ):
-            try:
-                result = self._memory_curation_service.enqueue_closed_session(
-                    session_id=self._session_manager.session_id,
-                    artifact_path=artifact_path,
-                    policy_revision=policy.revision,
-                    authorized_at=authorized_at,
-                )
-                enqueue_status = result.status.value
-                enqueued = result.status in {
-                    OperationStatus.SUCCESS,
-                    OperationStatus.NO_CHANGE,
-                }
-                enqueue_error = result.message
-            except Exception as exc:
-                enqueue_status = "unavailable"
-                enqueue_error = str(exc)[:2048]
         return SessionCloseResult(
             session_id=self._session_manager.session_id,
             closed=True,
             artifact_path=artifact_path,
-            curation_enqueued=enqueued,
-            curation_enqueue_status=enqueue_status,
-            curation_enqueue_error=enqueue_error,
         )
 
     def status(self) -> SessionStatus:

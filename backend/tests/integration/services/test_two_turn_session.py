@@ -6,7 +6,6 @@ import numpy as np
 from backend.app.artifacts.storage import read_session_artifact
 from backend.app.conversation.engine import TurnEngine
 from backend.app.conversation.session_manager import SessionManager
-from backend.app.conversation.states import ConversationState
 from backend.app.runtimes.llm.base import LLMBase
 from backend.app.runtimes.stt.base import STTBase
 from backend.app.runtimes.tts.base import TTSBase
@@ -76,38 +75,3 @@ def test_session_close_writes_session_artifact(tmp_path):
     assert session_artifact is not None
     assert session_artifact.turn_ids == [first.turn_id, second.turn_id]
     assert session_artifact.final_state == "IDLE"
-
-
-def test_two_turn_session_retrieves_semantic_memory(tmp_path):
-    from backend.app.memory.semantic import SemanticMemory
-    from backend.tests.unit.memory.facts import remember
-
-    db_path = tmp_path / "semantic.sqlite"
-    semantic = SemanticMemory(db_path)
-
-    # Pre-populate a semantic fact
-    remember(semantic, "JARVIS is running on a high-end local system.")
-
-    llm = SequencedLLM(["understood"])
-    manager = SessionManager(session_id="session-2", turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions")
-    engine = TurnEngine(
-        stt=FakeSTT(),
-        tts=FakeTTS(),
-        llm=llm,
-        session_manager=manager,
-        semantic=semantic,
-    )
-
-    # Run a text turn that matches the semantic fact keyword
-    result = engine.run_text_turn("Tell me about local system")
-    assert result.final_state == ConversationState.IDLE
-
-    # Verify that the semantic fact was retrieved and injected into the prompt
-    assert len(llm.prompts) == 1
-    assert "Relevant prior context:" in llm.prompts[0]
-    assert "JARVIS is running on a high-end local system." in llm.prompts[0]
-
-    # Verify turn artifact records retrieved memory refs
-    assert len(manager.turn_artifacts) == 1
-    artifact = manager.turn_artifacts[0]
-    assert "turn-1" in artifact.retrieved_memory_refs

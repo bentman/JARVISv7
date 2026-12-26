@@ -1402,7 +1402,6 @@ button.chip:hover:not(:disabled) {
    one section has and the others do not. */
 
 .settings-panel:not([hidden]),
-.memory-panel:not([hidden]),
 .actions-panel:not([hidden]),
 .extensions-panel:not([hidden]),
 .agents-panel:not([hidden]),
@@ -1624,7 +1623,6 @@ button.chip:hover:not(:disabled) {
 .panel-field input:not([type="checkbox"]),
 .panel-field select,
 .panel-field textarea,
-.memory-filters select,
 .extensions-filters input,
 .extensions-filters select,
 .tool-filter-input {
@@ -2046,37 +2044,6 @@ legend {
 
 .settings-footer .panel-buttons {
   margin-left: auto;
-}
-
-/* Memory */
-
-.panel-internals .panel-columns {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
-}
-
-.memory-automatic {
-  display: grid;
-  gap: var(--space-1);
-}
-
-.memory-automatic .panel-help {
-  padding-left: calc(16px + var(--space-2));
-}
-
-.memory-filters {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--space-2);
-}
-
-.memory-filters select {
-  grid-column: 1 / -1;
-}
-
-.memory-claim {
-  font-size: var(--text-lg);
-  color: var(--color-text-primary);
-  overflow-wrap: anywhere;
 }
 
 .agents-output {

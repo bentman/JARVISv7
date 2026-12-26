@@ -9,8 +9,7 @@ from backend.app.actions.contracts import validate_arguments
 
 READY = CapabilityObservation(
     search_providers=(("ddgs", True), ("searxng", True)),
-    memory_service_present=True,
-    memory_curation_present=True,
+    conversation_index_present=True,
     secret_store_present=True,
     operator_config_present=True,
     extension_catalog_present=True,
@@ -21,7 +20,6 @@ READY = CapabilityObservation(
 )
 ASKS_FIRST = {
     "local-model-delete",
-    "memory-record-forget",
     "model-hub-token-delete",
     "search-private-web",
     "secret-store-rotate",
@@ -55,10 +53,9 @@ def test_an_action_is_offered_only_while_what_it_needs_is_there() -> None:
         assert item.unavailable_explanation
 
     partly = CapabilityObservation(
-        search_providers=(("ddgs", True), ("searxng", False)), memory_service_present=True, secret_store_present=True,
+        search_providers=(("ddgs", True), ("searxng", False)),
     )
-    for capability_id in ("search-public-web", "memory-record-confirm"):
-        assert states(partly)[capability_id] == ("degraded", "available")
+    assert states(partly)["search-public-web"] == ("degraded", "available")
 
     locked = build_descriptors(CapabilityObservation(secret_store_present=True, secret_store_locked=True))
     write = next(item for item in locked if item.capability_id == "local-model-choose")

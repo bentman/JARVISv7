@@ -6,10 +6,14 @@ from typing import Any
 
 import pytest
 from backend.app.actions.catalog import CapabilityObservation
+from backend.app.artifacts import storage
+from backend.app.artifacts.turn_artifact import TurnArtifact
+from backend.app.cognition.prompt_chat_renderer import render_flat_prompt
 from backend.app.conversation.engine import TurnEngine
 from backend.app.conversation.session_manager import SessionManager
+from backend.app.memory.index import ConversationIndex
 from backend.app.runtimes.llm.base import LLMBase, ToolCall, ToolCallResult
-from backend.app.services.capability_service import CapabilityService
+from backend.app.services.capability_service import CapabilityService, build_capability_handlers
 from backend.app.services.llm_execution_coordinator import LLMExecutionCoordinator
 from backend.app.services.session_service import turn_summary
 
@@ -463,39 +467,39 @@ def test_a_handoff_ends_and_says_why_when_the_agent_becomes_unavailable(tmp_path
     ]
 
 
-@pytest.mark.parametrize(
-    ("scope", "layers"),
-    [
-        ("none", None),
-        ("working", (False, False)),
-        ("episodic", (True, False)),
-        ("semantic", (False, True)),
-        ("full", (True, True)),
-    ],
-)
-def test_an_agent_reads_only_the_memory_layers_its_scope_allows(tmp_path, scope, layers):
-    from types import SimpleNamespace
-
-    engine, manager = _agent_engine(
-        tmp_path, ToolModel(answer="Agent answer."), {"notes": (["router_selected"], "none")},
-        fields={"notes": {"memory_scope": scope}},
+@pytest.mark.parametrize("scope", ["none", "working"])
+def test_an_agent_reads_the_conversation_only_when_its_scope_allows(tmp_path, scope):
+    model = ToolModel(answer="Agent answer.")
+    engine, _ = _agent_engine(
+        tmp_path, model, {"notes": (["router_selected"], "none")}, fields={"notes": {"memory_scope": scope}},
     )
-    episodic, semantic = object(), object()
-    engine.episodic, engine.semantic = episodic, semantic
-    calls = []
-    engine.retrieval = SimpleNamespace(retrieve=lambda **kwargs: calls.append(kwargs) or [])
+    engine.run_text_turn("hello there")
 
     engine.run_text_turn("Notes, tidy these bullets")
 
-    agent_calls = [call for call in calls if call["query"] == "tidy these bullets"]
-    context = manager.turn_artifacts[0].runtime_context
-    if layers is None:
-        assert "agent_memory" not in context
-        assert agent_calls == []
-        return
-    assert context["agent_memory"] == {"profile_id": "notes", "scope": scope, "retrieved": []}
-    expected = [(call["episodic"] is episodic, call["semantic"] is semantic) for call in agent_calls]
-    assert expected == ([layers] if any(layers) else [])
+    assert bool(model.grounded[-1].history) is (scope == "working")
+
+
+def test_the_model_can_look_up_an_earlier_conversation(tmp_path):
+    turns = tmp_path / "turns"
+    storage.write_turn_artifact(TurnArtifact(
+        turn_id="old", session_id="garden", input_modality="text", final_state="IDLE",
+        transcript="My tomatoes are called Brandywine.", response_text="Noted.",
+    ), turns)
+    capabilities = CapabilityService(
+        observe=lambda: CapabilityObservation(conversation_index_present=True),
+        handlers=build_capability_handlers(conversation_index=ConversationIndex(turns, tmp_path / "index.sqlite")),
+    )
+    model = ToolModel(call=ToolCall("search_memory", {"query": "tomatoes"}))
+    manager = SessionManager(session_id="now", turns_base_dir=turns, sessions_base_dir=tmp_path / "sessions")
+    engine = TurnEngine(stt=None, tts=None, llm=model, session_manager=manager, capability_service=capabilities)
+
+    result = engine.run_text_turn("What are my tomatoes called?")
+
+    assert result.response_text == "Grounded answer."
+    assert "search_memory" in model.offered[0]
+    assert "Brandywine" in render_flat_prompt(model.grounded[-1])
+    assert manager.turn_artifacts[0].tools_invoked == ["memory-search"]
 
 
 def test_an_agent_runs_an_allowed_capability_and_answers_from_its_result(tmp_path):

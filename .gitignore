@@ -148,18 +148,9 @@ Thumbs.db
 /data/agents/*
 !/data/agents/.gitkeep
 
-# data/memory (working, episodic, semantic)
+# data/memory (search index over saved conversations)
 /data/memory/*
 !/data/memory/.gitkeep
-!/data/memory/episodic/
-/data/memory/episodic/*
-!/data/memory/episodic/.gitkeep
-!/data/memory/semantic/
-/data/memory/semantic/*
-!/data/memory/semantic/.gitkeep
-!/data/memory/working/
-/data/memory/working/*
-!/data/memory/working/.gitkeep
 
 # data/sessions
 /data/sessions/*

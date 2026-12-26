@@ -68,7 +68,7 @@ def test_operator_chooses_a_local_model_and_its_settings(tmp_path, monkeypatch):
         capability_service=CapabilityService(
             observe=lambda: CapabilityObservation(secret_store_present=True),
             handlers=build_capability_handlers(
-                memory_service_provider=lambda: None, store_factory=lambda: store
+                store_factory=lambda: store
             ),
         ),
         profile=profile,

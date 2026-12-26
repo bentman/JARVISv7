@@ -19,14 +19,11 @@ from backend.app.artifacts.turn_artifact import TurnArtifact
 from backend.app.conversation.session_manager import SessionManager
 from backend.app.core.capabilities import CapabilityFlags, FullCapabilityReport, HardwareProfile
 from backend.app.hardware.preflight import PreflightResult
-from backend.app.memory.episodic import EpisodicMemory
-from backend.app.memory.semantic import SemanticMemory
 from backend.app.routing.runtime_selector import SelectionTrace
 from backend.app.runtimes.llm.base import LLMBase
 from backend.app.services.audio_stream import ResidentAudioStream
 from backend.app.services.capability_service import CapabilityService
 from backend.app.services.daemon_registry import DaemonRegistry
-from backend.app.services.llm_execution_coordinator import LLMExecutionCoordinator
 from backend.app.services.resident_voice_invocation import (
     ResidentVoiceInvocationService,
     default_utterance_segmenter,
@@ -151,7 +148,6 @@ def state(new_session: Callable[[], SessionManager], mic: ResidentAudioStream) -
         engine=None,  # type: ignore[arg-type]
         session_service=None,  # type: ignore[arg-type]
         wake_monitor=None,  # type: ignore[arg-type]
-        cache_manager=None,  # type: ignore[arg-type]
         resident_audio_stream=mic,
         utterance_segmenter=default_utterance_segmenter(),
         capability_service=CapabilityService(
@@ -195,7 +191,6 @@ def test_the_app_starts_answers_and_shuts_down_cleanly(
 ) -> None:
     report = FullCapabilityReport(profile=PROFILE, flags=CapabilityFlags())
     sidecar = _Sidecar()
-    memory = SemanticMemory(tmp_path / "memory.sqlite")
     stand_ins = {
         "load_startup_context": lambda: StartupContext(
             report=report, profile=PROFILE, extras=[], readiness=dict(READY),
@@ -210,12 +205,9 @@ def test_the_app_starts_answers_and_shuts_down_cleanly(
             trace=lambda: SelectionTrace("small-llm", "selected", selected_reason="first choice"),
         ),
         "ResidentAudioStream": lambda: mic,
-        "CacheManager": lambda: None,
         # Everything the app stores goes to tmp_path, never to this computer's data folder.
         "DATA_DIR": tmp_path,
         "SessionManager": SimpleNamespace(latest=new_session),
-        "SemanticMemory": lambda: memory,
-        "EpisodicMemory": lambda: EpisodicMemory(tmp_path / "episodic", tmp_path / "sessions"),
     }
     for name, stand_in in stand_ins.items():
         monkeypatch.setattr(app_module, name, stand_in)
@@ -227,18 +219,16 @@ def test_the_app_starts_answers_and_shuts_down_cleanly(
         assert client.get("/health").json() == {"status": "ok", "service": "jarvisv7-backend"}
         for path in (
             "/readiness", "/status/desktop", "/actions/capabilities", "/agents", "/extensions",
-            "/memory/policy", "/memory/layers", "/memory/retention/policy", "/memory/curation/status",
             "/daemon/status",
         ):
             assert client.get(path).status_code == 200, path
-        # The first session and a later one both reach the same model and memory.
+        # The first session and a later one both reach the same model and services.
         for start_another in (False, True):
             if start_another:
                 client.post("/session/create", json={})
             reply = client.post("/task/text", json={"text": "good morning"}).json()
             assert reply.get("response_text") == "a short answer", reply
             engine = state.session_service.engine()
-            assert (engine.semantic, engine.episodic) == (memory, state.episodic_memory)
             assert engine.capability_service is state.capability_service
             assert engine.agent_registry is state.agent_registry
             assert engine.barge_in_detector is not None
@@ -246,12 +236,8 @@ def test_the_app_starts_answers_and_shuts_down_cleanly(
         assert client.get("/readiness").json()["families"]["llm"]["selected_reason"] == "first choice"
         # A command after the wake word may pause longer than ordinary speech.
         assert state.wake_monitor._utterance_segmenter.silence_end_s > state.utterance_segmenter.silence_end_s  # type: ignore[union-attr]
-        # The desktop drains memory work before it closes the app; no turn can start after that.
-        assert client.post("/memory/curation/drain").json()["outcome"]
-        assert client.post("/task/text", json={"text": "one more"}).status_code == 400
 
     assert (tmp_path / "sessions" / reply["session_id"] / "session.json").exists()
-    assert state.memory_curation_service.status().worker_running is False  # type: ignore[union-attr]
     assert mic.status().running is False
     assert (sidecar.stopped, state.local_llm_sidecar) == (1, None)
 
@@ -593,7 +579,6 @@ def test_saving_settings_changes_only_allowed_lines_of_the_env_file(
     [
         ("capability_service", "/actions/capabilities", "action"),
         ("extension_service", "/extensions", "extension"),
-        ("memory_service", "/memory/policy", "memory"),
     ],
 )
 def test_a_failing_service_is_reported_without_private_details(
@@ -603,7 +588,7 @@ def test_a_failing_service_is_reported_without_private_details(
         def fail(self) -> object:
             raise RuntimeError("C:/private/state.sqlite exploded")
 
-        catalog = read_policy = fail
+        catalog = fail
 
     client = TestClient(create_app(state), raise_server_exceptions=False)
 
@@ -615,19 +600,3 @@ def test_a_failing_service_is_reported_without_private_details(
     setattr(state, service, None)
     missing = client.get(path)
     assert (missing.status_code, missing.json()["detail"]["error"]) == (503, "unavailable")
-
-
-def test_closing_the_app_leaves_the_model_running_while_memory_work_uses_it(state: ApiState) -> None:
-    sidecar = _Sidecar()
-    state.local_llm_sidecar = sidecar  # type: ignore[assignment]
-    state.llm_coordinator = LLMExecutionCoordinator()
-    assert state.llm_coordinator.try_acquire_background(session_inactive=True, policy_enabled=True, llm_ready=True)
-
-    with TestClient(create_app(state)):
-        pass
-    assert sidecar.stopped == 0
-
-    state.llm_coordinator.release_background()
-    with TestClient(create_app(state)):
-        pass
-    assert sidecar.stopped == 1

@@ -46,7 +46,7 @@ function formatApiDetail(detail) {
   return null;
 }
 
-function memoryApiError(error) {
+function apiError(error) {
   const message = String(error?.message || error || "Backend operation failed.");
   let payload;
   try {
@@ -65,11 +65,11 @@ function memoryApiError(error) {
   return wrapped;
 }
 
-async function invokeMemory(invoke, command, args = {}) {
+async function invokeApi(invoke, command, args = {}) {
   try {
     return parseJson(await invoke(command, args));
   } catch (error) {
-    throw memoryApiError(error);
+    throw apiError(error);
   }
 }
 
@@ -88,10 +88,10 @@ export function createApiClient(invoke) {
     getReadiness: async () => parseJson(await invoke("get_readiness")),
     getSessionStatus: async () => parseJson(await invoke("get_session_status")),
     getSessionTurns: async (after = null) => parseJson(await invoke("get_session_turns", { after })),
-    listConversations: () => invokeMemory(invoke, "list_conversations"),
-    newConversation: () => invokeMemory(invoke, "new_conversation"),
-    openConversation: (sessionId) => invokeMemory(invoke, "open_conversation", { sessionId }),
-    deleteConversation: (sessionId) => invokeMemory(invoke, "delete_conversation", { sessionId }),
+    listConversations: () => invokeApi(invoke, "list_conversations"),
+    newConversation: () => invokeApi(invoke, "new_conversation"),
+    openConversation: (sessionId) => invokeApi(invoke, "open_conversation", { sessionId }),
+    deleteConversation: (sessionId) => invokeApi(invoke, "delete_conversation", { sessionId }),
     getDesktopStatus: async () => parseJson(await invoke("get_desktop_status")),
     invokeResidentPtt: async () => parseJson(await invoke("invoke_resident_ptt")),
     getWakeStatus: async () => parseJson(await invoke("get_wake_status")),
@@ -105,106 +105,83 @@ export function createApiClient(invoke) {
     setResidentVoiceTtsVoice: async (voice) => parseJson(await invoke("set_resident_voice_tts_voice", { voice })),
     getOperatorConfig: async () => parseJson(await invoke("get_operator_config")),
     writeOperatorConfig: async (fields) => parseJson(await invoke("write_operator_config", { fields })),
-    getLocalModels: () => invokeMemory(invoke, "get_local_models"),
-    chooseLocalModel: (modelId) => invokeMemory(invoke, "choose_local_model", { modelId }),
+    getLocalModels: () => invokeApi(invoke, "get_local_models"),
+    chooseLocalModel: (modelId) => invokeApi(invoke, "choose_local_model", { modelId }),
     saveLocalModelSettings: (modelId, settings) =>
-      invokeMemory(invoke, "save_local_model_settings", { modelId, settings }),
-    getModelDrafters: (modelId) => invokeMemory(invoke, "get_model_drafters", { modelId }),
+      invokeApi(invoke, "save_local_model_settings", { modelId, settings }),
+    getModelDrafters: (modelId) => invokeApi(invoke, "get_model_drafters", { modelId }),
     openModelFolder: (modelId) => invoke("open_model_folder", { modelId }),
-    deleteLocalModel: (modelId) => invokeMemory(invoke, "delete_local_model", { modelId }),
-    searchModelHub: (query, order) => invokeMemory(invoke, "search_model_hub", { query, order }),
-    getHubRepository: (repository) => invokeMemory(invoke, "get_hub_repository", { repository }),
-    getHubToken: () => invokeMemory(invoke, "get_hub_token"),
-    saveHubToken: (token) => invokeMemory(invoke, "save_hub_token", { token }),
-    deleteHubToken: () => invokeMemory(invoke, "delete_hub_token"),
-    getModelDownload: () => invokeMemory(invoke, "get_model_download"),
+    deleteLocalModel: (modelId) => invokeApi(invoke, "delete_local_model", { modelId }),
+    searchModelHub: (query, order) => invokeApi(invoke, "search_model_hub", { query, order }),
+    getHubRepository: (repository) => invokeApi(invoke, "get_hub_repository", { repository }),
+    getHubToken: () => invokeApi(invoke, "get_hub_token"),
+    saveHubToken: (token) => invokeApi(invoke, "save_hub_token", { token }),
+    deleteHubToken: () => invokeApi(invoke, "delete_hub_token"),
+    getModelDownload: () => invokeApi(invoke, "get_model_download"),
     startModelDownload: (repository, quantization) =>
-      invokeMemory(invoke, "start_model_download", { repository, quantization }),
-    startDrafterDownload: (drafterId) => invokeMemory(invoke, "start_drafter_download", { drafterId }),
-    cancelModelDownload: () => invokeMemory(invoke, "cancel_model_download"),
-    rotateSecretStoreKey: () => invokeMemory(invoke, "rotate_secret_store_key"),
-    getMemoryPolicy: () => invokeMemory(invoke, "get_memory_policy"),
-    getMemoryLayers: () => invokeMemory(invoke, "get_memory_layers"),
-    getArtifactRetentionPolicy: () => invokeMemory(invoke, "get_artifact_retention_policy"),
-    updateMemoryPolicy: (automaticCurationEnabled, expectedRevision) =>
-      invokeMemory(invoke, "update_memory_policy", { automaticCurationEnabled, expectedRevision }),
-    listMemories: ({ lifecycleState = null, kind = null, query = null, offset = 0, limit = 20 } = {}) =>
-      invokeMemory(invoke, "list_memories", { lifecycleState, kind, query, offset, limit }),
-    getMemoryDetail: (factId) => invokeMemory(invoke, "get_memory_detail", { factId }),
-    confirmMemory: (factId, expectedRevision, reason = null) =>
-      invokeMemory(invoke, "confirm_memory", { factId, expectedRevision, reason }),
-    correctMemory: (factId, expectedRevision, replacementText, replacementValue = null, reason = null) =>
-      invokeMemory(invoke, "correct_memory", {
-        factId,
-        expectedRevision,
-        replacementText,
-        replacementValue,
-        reason,
-      }),
-    disputeMemory: (factId, expectedRevision, reason = null) =>
-      invokeMemory(invoke, "dispute_memory", { factId, expectedRevision, reason }),
-    forgetMemory: (factId, expectedRevision, reason = null) =>
-      invokeMemory(invoke, "forget_memory", { factId, expectedRevision, reason }),
-    getMemoryCurationStatus: () => invokeMemory(invoke, "get_memory_curation_status"),
-    getActionCapabilities: () => invokeMemory(invoke, "get_action_capabilities"),
-    getPendingActions: () => invokeMemory(invoke, "get_pending_actions"),
-    getActionAudit: (limit = 20) => invokeMemory(invoke, "get_action_audit", { limit }),
+      invokeApi(invoke, "start_model_download", { repository, quantization }),
+    startDrafterDownload: (drafterId) => invokeApi(invoke, "start_drafter_download", { drafterId }),
+    cancelModelDownload: () => invokeApi(invoke, "cancel_model_download"),
+    rotateSecretStoreKey: () => invokeApi(invoke, "rotate_secret_store_key"),
+    getActionCapabilities: () => invokeApi(invoke, "get_action_capabilities"),
+    getPendingActions: () => invokeApi(invoke, "get_pending_actions"),
+    getActionAudit: (limit = 20) => invokeApi(invoke, "get_action_audit", { limit }),
     proposeAction: ({ capabilityId, actionArguments = {}, reason, proposedBy = "operator" } = {}) =>
-      invokeMemory(invoke, "propose_action", {
+      invokeApi(invoke, "propose_action", {
         capabilityId,
         arguments: actionArguments,
         reason,
         proposedBy,
       }),
-    getActionStatus: (proposalId) => invokeMemory(invoke, "get_action_status", { proposalId }),
+    getActionStatus: (proposalId) => invokeApi(invoke, "get_action_status", { proposalId }),
     decideAction: (proposalId, outcome, reason = null) =>
-      invokeMemory(invoke, "decide_action", { proposalId, outcome, reason }),
-    cancelAction: (proposalId) => invokeMemory(invoke, "cancel_action", { proposalId }),
-    getExtensions: () => invokeMemory(invoke, "get_extensions"),
-    getExtensionErrors: () => invokeMemory(invoke, "get_extension_errors"),
-    getExtensionDetail: (extensionId) => invokeMemory(invoke, "get_extension_detail", { extensionId }),
-    getExtensionBody: (extensionId) => invokeMemory(invoke, "get_extension_body", { extensionId }),
+      invokeApi(invoke, "decide_action", { proposalId, outcome, reason }),
+    cancelAction: (proposalId) => invokeApi(invoke, "cancel_action", { proposalId }),
+    getExtensions: () => invokeApi(invoke, "get_extensions"),
+    getExtensionErrors: () => invokeApi(invoke, "get_extension_errors"),
+    getExtensionDetail: (extensionId) => invokeApi(invoke, "get_extension_detail", { extensionId }),
+    getExtensionBody: (extensionId) => invokeApi(invoke, "get_extension_body", { extensionId }),
     getExtensionDefinition: (extensionId) =>
-      invokeMemory(invoke, "get_extension_definition", { extensionId }),
+      invokeApi(invoke, "get_extension_definition", { extensionId }),
     setExtensionState: (extensionId, extensionState, expectedRevision = null, reason = null) =>
-      invokeMemory(invoke, "set_extension_state", {
+      invokeApi(invoke, "set_extension_state", {
         extensionId,
         extensionState,
         expectedRevision,
         reason,
       }),
-    getExtensionRuntime: (extensionId) => invokeMemory(invoke, "get_extension_runtime", { extensionId }),
-    getExtensionRuns: () => invokeMemory(invoke, "get_extension_runs"),
+    getExtensionRuntime: (extensionId) => invokeApi(invoke, "get_extension_runtime", { extensionId }),
+    getExtensionRuns: () => invokeApi(invoke, "get_extension_runs"),
     invokeExtension: (extensionId, capabilityId, actionArguments = {}) =>
-      invokeMemory(invoke, "invoke_extension", { extensionId, capabilityId, actionArguments }),
+      invokeApi(invoke, "invoke_extension", { extensionId, capabilityId, actionArguments }),
     answerExtensionInput: (runId, requestId, answer) =>
-      invokeMemory(invoke, "answer_extension_input", { runId, requestId, answer }),
+      invokeApi(invoke, "answer_extension_input", { runId, requestId, answer }),
     writeExtensionCredential: (extensionId, name, secret) =>
-      invokeMemory(invoke, "write_extension_credential", { extensionId, name, secret }),
-    getExtensionOauth: (extensionId) => invokeMemory(invoke, "get_extension_oauth", { extensionId }),
+      invokeApi(invoke, "write_extension_credential", { extensionId, name, secret }),
+    getExtensionOauth: (extensionId) => invokeApi(invoke, "get_extension_oauth", { extensionId }),
     startExtensionOauth: (extensionId) =>
-      invokeMemory(invoke, "start_extension_oauth", { extensionId }),
+      invokeApi(invoke, "start_extension_oauth", { extensionId }),
     completeExtensionOauth: (extensionId, code, oauthState) =>
-      invokeMemory(invoke, "complete_extension_oauth", { extensionId, code, oauthState }),
+      invokeApi(invoke, "complete_extension_oauth", { extensionId, code, oauthState }),
     forgetExtensionOauth: (extensionId) =>
-      invokeMemory(invoke, "forget_extension_oauth", { extensionId }),
+      invokeApi(invoke, "forget_extension_oauth", { extensionId }),
     disconnectExtension: (extensionId) =>
-      invokeMemory(invoke, "disconnect_extension", { extensionId }),
+      invokeApi(invoke, "disconnect_extension", { extensionId }),
     submitText: async (text) => parseJson(await invoke("submit_text", { text })),
     cancelSearch: async (sessionId, turnId) => parseJson(await invoke("cancel_search", { sessionId, turnId })),
-    endHandoff: (sessionId) => invokeMemory(invoke, "end_handoff", { sessionId }),
+    endHandoff: (sessionId) => invokeApi(invoke, "end_handoff", { sessionId }),
     openSearchSource: (url) => invoke("open_search_source", { url }),
-    listAgents: () => invokeMemory(invoke, "list_agents"),
-    getAgent: (profileId) => invokeMemory(invoke, "get_agent", { profileId }),
+    listAgents: () => invokeApi(invoke, "list_agents"),
+    getAgent: (profileId) => invokeApi(invoke, "get_agent", { profileId }),
     invokeAgent: (profileId, prompt) =>
-      invokeMemory(invoke, "invoke_agent", { profileId, prompt }),
-    listAgentRuns: () => invokeMemory(invoke, "list_agent_runs"),
-    listAgentTools: () => invokeMemory(invoke, "list_agent_tools"),
-    cancelAgent: (profileId) => invokeMemory(invoke, "cancel_agent", { profileId }),
-    createAgent: (profile) => invokeMemory(invoke, "create_agent", { profile }),
+      invokeApi(invoke, "invoke_agent", { profileId, prompt }),
+    listAgentRuns: () => invokeApi(invoke, "list_agent_runs"),
+    listAgentTools: () => invokeApi(invoke, "list_agent_tools"),
+    cancelAgent: (profileId) => invokeApi(invoke, "cancel_agent", { profileId }),
+    createAgent: (profile) => invokeApi(invoke, "create_agent", { profile }),
     updateAgent: (profileId, profile, expectedFingerprint) =>
-      invokeMemory(invoke, "update_agent", { profileId, profile, expectedFingerprint }),
+      invokeApi(invoke, "update_agent", { profileId, profile, expectedFingerprint }),
     deleteAgent: (profileId, expectedFingerprint) =>
-      invokeMemory(invoke, "delete_agent", { profileId, expectedFingerprint }),
+      invokeApi(invoke, "delete_agent", { profileId, expectedFingerprint }),
   };
 }

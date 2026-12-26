@@ -119,7 +119,6 @@ test("every advanced-control category must be registered, including Agents and M
   const advancedCategories = [
     advancedCategory("models"),
     advancedCategory("settings", true),
-    advancedCategory("memory"),
     advancedCategory("actions"),
     advancedCategory("extensions"),
     advancedCategory("agents"),
@@ -133,18 +132,18 @@ test("every advanced-control category must be registered, including Agents and M
   });
   assert.deepEqual(
     coordinator.categoryIds(),
-    ["models", "settings", "memory", "actions", "extensions", "agents"],
+    ["models", "settings", "actions", "extensions", "agents"],
     "every advanced-control category must be registered, including Agents and Models",
   );
   assert.equal(coordinator.activeCategoryId(), "settings", "the rail must report which category is showing");
 
-  await coordinator.openCategory("memory");
-  assert.deepEqual(panelEvents, ["close-settings", "open-memory"], "memory open must deterministically close settings first");
-  assert.equal(coordinator.activeCategoryId(), "memory");
+  await coordinator.openCategory("actions");
+  assert.deepEqual(panelEvents, ["close-settings", "open-actions"], "opening actions must deterministically close settings first");
+  assert.equal(coordinator.activeCategoryId(), "actions");
   panelEvents.length = 0;
 
   await coordinator.openCategory("agents");
-  assert.deepEqual(panelEvents, ["close-memory", "open-agents"], "a rail is single-select, so switching must close the previous category");
+  assert.deepEqual(panelEvents, ["close-actions", "open-agents"], "a rail is single-select, so switching must close the previous category");
   panelEvents.length = 0;
 
   await coordinator.openCategory("agents");
@@ -184,7 +183,7 @@ test("A category's own Close button reports through onClose, which asks the host
       },
     };
   }
-  reentrant.push(reentrantCategory("memory", true), reentrantCategory("agents"));
+  reentrant.push(reentrantCategory("actions", true), reentrantCategory("agents"));
   const reentrantCoordinator = createAdvancedPanelCoordinator({
     categories: reentrant,
     dismiss: () => {
@@ -193,7 +192,7 @@ test("A category's own Close button reports through onClose, which asks the host
     },
   });
   await reentrantCoordinator.openCategory("agents");
-  assert.deepEqual(reentrantEvents, ["close-memory", "open-agents"], "a category switch must not dismiss the whole surface");
+  assert.deepEqual(reentrantEvents, ["close-actions", "open-agents"], "a category switch must not dismiss the whole surface");
   assert.equal(reentrantDismissals, 0, "closing a category to switch rails is not a dismissal");
   reentrantEvents.length = 0;
   reentrantCoordinator.closeActive();

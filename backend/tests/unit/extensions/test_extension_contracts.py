@@ -40,7 +40,7 @@ def test_a_hook_must_name_a_known_event_and_a_capability_for_side_effects() -> N
     with pytest.raises(ExtensionError, match="must invoke a governed capability"):
         HookDefinition("writer", "turn_persisted", "local_write")
 
-    assert HookDefinition("writer", "turn_persisted", "local_write", "memory-record-confirm")
+    assert HookDefinition("writer", "turn_persisted", "local_write", "local-model-choose")
 
     with pytest.raises(ExtensionError, match="hook event must be one of"):
         HookDefinition("h", "whenever_i_like", "local_read")

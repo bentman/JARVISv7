@@ -199,12 +199,12 @@ test("a tool must say when it needs approval or cannot run", async () => {
   controller.setField("display_name", "Reader");
   controller.setField("purpose", "Read notes");
   controller.setField("instructions", "Answer from the notes.");
-  controller.setField("memory_scope", "semantic");
+  controller.setField("memory_scope", "working");
   controller.setTool("ext-read", true);
   await controller.save();
   assert.deepEqual(
     [created[0].memory_scope, created[0].capability_ids],
-    ["semantic", ["ext-read"]],
+    ["working", ["ext-read"]],
     "the memory an agent may read and the tools it may use become its profile",
   );
 });

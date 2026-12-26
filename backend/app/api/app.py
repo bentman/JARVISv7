@@ -4,8 +4,6 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 
 from backend.app.agents.registry import AgentRegistry
-from backend.app.cache.manager import CacheManager
-from backend.app.cognition.memory_extraction import MemoryCandidateExtractor
 from backend.app.conversation.engine import TurnEngine
 from backend.app.conversation.session_manager import SessionManager
 from backend.app.core.capabilities import FullCapabilityReport, HardwareProfile
@@ -13,12 +11,7 @@ from backend.app.core.paths import CONFIG_DIR, DATA_DIR
 from backend.app.core.settings import SETTING_ENV_CLASSIFICATION, Settings, load_settings
 from backend.app.extensions.store import ExtensionOverlayStore
 from backend.app.hardware.preflight import PreflightResult
-from backend.app.memory.curation_reconciliation import (
-    ReviewOnlyCurationPolicy,
-    collect_application_owned_values,
-)
-from backend.app.memory.episodic import EpisodicMemory
-from backend.app.memory.semantic import SemanticMemory
+from backend.app.memory.index import ConversationIndex
 from backend.app.routing.runtime_selector import SelectionTrace
 from backend.app.runtimes.llm.base import LLMBase
 from backend.app.runtimes.stt.barge_in import BargeInDetector
@@ -43,9 +36,6 @@ from backend.app.services.extension_service import ExtensionService, observe_ext
 from backend.app.services.llm_execution_coordinator import LLMExecutionCoordinator
 from backend.app.services.local_llm_sidecar import LocalLLMSidecarService
 from backend.app.services.local_llm_startup import prepare_managed_local_llm
-from backend.app.services.memory_curation_processor import ReviewOnlyMemoryCurationProcessor
-from backend.app.services.memory_curation_service import MemoryCurationService
-from backend.app.services.memory_service import MemoryService
 from backend.app.services.model_downloads import ModelDownloads
 from backend.app.services.operator_config_service import ENV_FILE, OperatorConfigService
 from backend.app.services.resident_voice_invocation import (
@@ -81,17 +71,12 @@ class ApiState:
     engine: TurnEngine
     session_service: SessionService
     wake_monitor: WakeMonitorService
-    cache_manager: CacheManager
     resident_audio_stream: ResidentAudioStream | None = None
     utterance_segmenter: UtteranceSegmenter | None = None
     resident_voice: ResidentVoiceInvocationService | None = None
     llm_trace: SelectionTrace | None = None
     local_llm_sidecar: LocalLLMSidecarService | None = None
-    episodic_memory: EpisodicMemory | None = None
-    semantic_memory: SemanticMemory | None = None
     llm_coordinator: LLMExecutionCoordinator | None = None
-    memory_curation_service: MemoryCurationService | None = None
-    memory_service: MemoryService | None = None
     capability_service: CapabilityService | None = None
     extension_service: ExtensionService | None = None
     extension_runtime: ExtensionRuntimeService | None = None
@@ -107,9 +92,6 @@ def build_engine(state: ApiState, session_manager: SessionManager | None = None)
         tts=state.tts,
         llm=state.llm,
         session_manager=manager,
-        cache_manager=state.cache_manager,
-        episodic=state.episodic_memory,
-        semantic=state.semantic_memory,
         barge_in_detector=BargeInDetector(vad=EnergyVADRuntime(), min_speech_s=0.2, min_speech_chunks=2),
         interruption_audio_chunks=resident_interruption_chunks(state.resident_audio_stream),
         llm_coordinator=state.llm_coordinator,
@@ -151,9 +133,6 @@ def build_startup_state() -> ApiState:
     llm = llm_startup.llm()
     llm_trace = llm_startup.trace()
     session_manager = SessionManager.latest()
-    cache_manager = CacheManager()
-    episodic_memory = EpisodicMemory()
-    semantic_memory = SemanticMemory()
     llm_coordinator = LLMExecutionCoordinator()
     resident_audio_stream = ResidentAudioStream()
     utterance_segmenter = default_utterance_segmenter()
@@ -162,14 +141,13 @@ def build_startup_state() -> ApiState:
         silence_end_s=WAKE_COMMAND_SILENCE_END_S,
         trailing_pad_s=WAKE_COMMAND_TRAILING_PAD_S,
     )
-    memory_service: MemoryService | None = None
     operator_config = OperatorConfigService()
     model_downloads = ModelDownloads()
     agent_registry = AgentRegistry(CONFIG_DIR, DATA_DIR, overlay=ExtensionOverlayStore())
     capability_service = CapabilityService(
         observe=lambda: observe_capabilities(
             settings_provider=load_settings,
-            memory_service_provider=lambda: memory_service,
+            conversation_index_present=True,
             store_factory=SecretStore,
             operator_config_keys=operator_config.keys,
             env_file=ENV_FILE,
@@ -177,7 +155,7 @@ def build_startup_state() -> ApiState:
             agent_registry_provider=lambda: agent_registry,
         ),
         handlers=build_capability_handlers(
-            memory_service_provider=lambda: memory_service,
+            conversation_index=ConversationIndex(session_manager.turns_base_dir),
             operator_config=operator_config,
             store_factory=SecretStore,
             env_file=ENV_FILE,
@@ -202,9 +180,6 @@ def build_startup_state() -> ApiState:
         tts=tts,
         llm=llm,
         session_manager=session_manager,
-        cache_manager=cache_manager,
-        episodic=episodic_memory,
-        semantic=semantic_memory,
         barge_in_detector=BargeInDetector(vad=EnergyVADRuntime(), min_speech_s=0.2, min_speech_chunks=2),
         interruption_audio_chunks=resident_interruption_chunks(resident_audio_stream),
         llm_coordinator=llm_coordinator,
@@ -215,43 +190,10 @@ def build_startup_state() -> ApiState:
         agent_registry=agent_registry,
     )
     session_service: SessionService
-    memory_curation_service = MemoryCurationService(
-        semantic_memory=semantic_memory,
-        sessions_root=session_manager.sessions_base_dir,
-        turns_root=session_manager.turns_base_dir,
-        coordinator=llm_coordinator,
-        session_is_active=lambda: session_service.is_session_active(),
-        processor=ReviewOnlyMemoryCurationProcessor(
-            MemoryCandidateExtractor(llm),
-            ReviewOnlyCurationPolicy(
-                semantic_memory,
-                application_owned_values_provider=lambda: (
-                    collect_application_owned_values(
-                        settings,
-                        profile,
-                    )
-                ),
-            ),
-        ),
-        runtime_status=lambda: {
-            "ready": bool(llm.is_available()),
-            "runtime_name": type(llm).__name__,
-            "model_id": llm_trace.model_id,
-            "serve_profile_id": getattr(llm_trace, "serve_profile_id", None),
-            "accelerator": getattr(llm_trace, "accelerator", None),
-        },
-    )
-    memory_service = MemoryService(
-        semantic_memory=semantic_memory,
-        curation_service=memory_curation_service,
-    )
     session_service = SessionService(
         session_manager=session_manager,
         engine=engine,
         engine_factory=lambda manager: bind_session(state, manager),
-        semantic_memory=semantic_memory,
-        memory_curation_service=memory_curation_service,
-        llm_coordinator=llm_coordinator,
     )
     capability_service.bind_handler_provider(
         lambda: {
@@ -287,8 +229,6 @@ def build_startup_state() -> ApiState:
         after_invocation=wake_monitor.resume_after_voice_invocation,
     )
     wake_monitor.warmup()
-    memory_curation_service.recover_and_reconcile()
-    memory_curation_service.start()
 
     state = ApiState(
         model_downloads=model_downloads,
@@ -304,17 +244,12 @@ def build_startup_state() -> ApiState:
         engine=engine,
         session_service=session_service,
         wake_monitor=wake_monitor,
-        cache_manager=cache_manager,
         resident_audio_stream=resident_audio_stream,
         utterance_segmenter=utterance_segmenter,
         resident_voice=resident_voice,
         llm_trace=llm_trace,
         local_llm_sidecar=llm_startup.sidecar,
-        episodic_memory=episodic_memory,
-        semantic_memory=semantic_memory,
         llm_coordinator=llm_coordinator,
-        memory_curation_service=memory_curation_service,
-        memory_service=memory_service,
         capability_service=capability_service,
         extension_service=extension_service,
         extension_runtime=extension_runtime,
@@ -351,19 +286,6 @@ def stop_resident_audio_stream(state: ApiState | None) -> None:
     state.resident_audio_stream.stop()
 
 
-def stop_memory_curation(state: ApiState | None) -> None:
-    if state is None or state.memory_curation_service is None:
-        return
-    state.memory_curation_service.stop(timeout=1.0)
-
-
-def memory_curation_owns_llm(state: ApiState | None) -> bool:
-    coordinator = getattr(state, "llm_coordinator", None)
-    if coordinator is None:
-        return False
-    return bool(coordinator.snapshot()["background_active"])
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     try:
@@ -379,10 +301,8 @@ async def lifespan(app: FastAPI):
         model_downloads = getattr(state, "model_downloads", None)
         if model_downloads is not None:
             model_downloads.cancel()
-        stop_memory_curation(state)
         stop_resident_audio_stream(state)
-        if not memory_curation_owns_llm(state):
-            stop_managed_local_llm(state)
+        stop_managed_local_llm(state)
 
 
 def install_capability_error_handler(app: FastAPI) -> None:
@@ -403,8 +323,6 @@ def create_app(startup_state: ApiState | None = None) -> FastAPI:
         extensions,
         health,
         llm_config,
-        memory,
-        memory_curation,
         readiness,
         session,
         status,
@@ -427,7 +345,5 @@ def create_app(startup_state: ApiState | None = None) -> FastAPI:
     app.include_router(status.router)
     app.include_router(config.router)
     app.include_router(llm_config.router)
-    app.include_router(memory.router)
-    app.include_router(memory_curation.router)
     app.include_router(agents.router)
     return app

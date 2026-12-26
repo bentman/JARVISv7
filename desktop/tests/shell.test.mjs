@@ -3,10 +3,10 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { strict as assert } from "node:assert";
 import { createApiClient } from "../src/api-client.js";
 import { restartScopeDisables } from "../src/components/settings-panel.js";
-import { main, apiClient, settingsPanel, modelsPanel, memoryPanel, actionsPanel, extensionsPanel, agentsPanel, backend, lib, index, style, cargoToml, tauriConfig, desktopSource } from "./support.mjs";
+import { main, apiClient, settingsPanel, modelsPanel, actionsPanel, extensionsPanel, agentsPanel, backend, lib, index, style, cargoToml, tauriConfig, desktopSource } from "./support.mjs";
 
 test("operator panels must render through DOM text APIs and the api client only", async () => {
-  for (const [panel, source] of Object.entries({ agentsPanel, memoryPanel, actionsPanel, extensionsPanel, modelsPanel })) {
+  for (const [panel, source] of Object.entries({ agentsPanel, actionsPanel, extensionsPanel, modelsPanel })) {
     for (const banned of ["innerHTML", "fetch(", "localStorage", "style.display"]) {
       assert.ok(!source.includes(banned), `${panel} must not use ${banned}`);
     }
@@ -64,7 +64,7 @@ test("desktop PTT must not capture WebView microphone audio", async () => {
     index.indexOf("service-status") < index.indexOf("advanced-controls-trigger"),
     "Backend, Readiness and Services must stay above the advanced-control launch button",
   );
-  for (const category of ["models", "settings", "memory", "actions", "extensions", "agents"]) {
+  for (const category of ["models", "settings", "actions", "extensions", "agents"]) {
     assert.ok(
       index.includes(`data-category="${category}"`),
       `advanced-control rail missing category: ${category}`,
@@ -74,7 +74,7 @@ test("desktop PTT must not capture WebView microphone audio", async () => {
       `advanced-control detail pane missing mount: ${category}-panel`,
     );
   }
-  for (const label of ["Models", "Memory", "Actions", "Agents", "Extensions", "Settings"]) {
+  for (const label of ["Models", "Actions", "Agents", "Extensions", "Settings"]) {
     assert.ok(index.includes(label), `advanced-control rail missing label: ${label}`);
   }
   assert.ok(main.includes("advancedDialogEl.open"), "the restart badge must reflect whether the advanced surface is showing");
@@ -126,7 +126,7 @@ test("desktop PTT must not capture WebView microphone audio", async () => {
 });
 
 test("every client command must be a registered Tauri command and every bridge call a backend route", async () => {
-  const invoked = new Set([...apiClient.matchAll(/invoke(?:Memory)?\((?:invoke, )?"([a-z_]+)"/g)].map((m) => m[1]));
+  const invoked = new Set([...apiClient.matchAll(/invoke(?:Api)?\((?:invoke, )?"([a-z_]+)"/g)].map((m) => m[1]));
   const handlerStart = lib.indexOf("generate_handler![");
   const handlers = lib.slice(handlerStart, lib.indexOf("]", handlerStart));
   const registered = new Set([...handlers.matchAll(/([a-z_]+)\s*[,\n]/g)].map((m) => m[1]));
@@ -143,7 +143,7 @@ test("every client command must be a registered Tauri command and every bridge c
     const prefix = text.match(/APIRouter\(prefix="([^"]*)"/)?.[1] ?? "";
     for (const m of text.matchAll(/@router\.(?:get|post|put|delete|patch)\(\s*"([^"]*)"/g)) routes.push(normalize(prefix + m[1]).split("/"));
   }
-  // A trailing placeholder in a bridge path selects one of several backend actions (e.g. /memory/{fact_id}/{action}).
+  // A trailing placeholder in a bridge path selects one of several backend actions (e.g. /extensions/{id}/{action}).
   const served = (path) => routes.some((route) => route.length === path.length
     && path.every((segment, i) => segment === route[i] || (segment === "{}" && i === path.length - 1)));
   assert.ok(called.size > 40, "the bridge route scan must find the bridge's backend calls");

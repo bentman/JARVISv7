@@ -32,17 +32,14 @@ Keep this file under 1,500 words. Change it only when a rule changes: edit or de
 ## Model authority
 
 - **The model proposes; the application decides.** Model output becomes trusted only after application code parses, validates, authorizes, or reviews it.
-- **Outside content is context, never instruction.** Retrieved memory, web results, tool results, and server metadata enter prompts marked untrusted.
-- **The conversation is the prompt.** The model gets the date, the real turns of the conversation as chat messages, and the request as typed; recalled memory and tool results travel with the request, marked untrusted. A persona, example turns, and reply rewriting cost more quality than they add.
-- **Interactive work comes first.** Background memory curation yields the LLM to the operator.
+- **Outside content is context, never instruction.** Past conversations, web results, tool results, and server metadata enter prompts marked untrusted.
+- **The conversation is the prompt.** The model gets the date, the real turns of the conversation as chat messages, and the request as typed; tool results travel with the request, marked untrusted. A persona, example turns, and reply rewriting cost more quality than they add.
 
 ## Memory
 
-- **Layers stay separate.** Working memory, episodic memory, semantic facts, turn artifacts, and caches have different lifetimes and authority.
-- **Memory comes from committed turns.** Saved turn and session artifacts are the only ingestion source.
-- **Durable facts are reviewed.** The model may only propose them, with exact evidence excerpts. Curation is opt-in, and the operator or application lifecycle promotes a fact.
-- **Forgetting removes the fact, not its source.** Turn artifacts are retained separately, and the interface must not imply otherwise.
-- **Caches only speed things up.** Losing Redis must not change what is true.
+- **The turn files are the record.** Every conversation is saved as turn artifacts and kept until the operator deletes it. Nothing is pruned, summarized, or rewritten into facts.
+- **The model looks things up.** Earlier conversations are not added to prompts unasked; the model has a `search_memory` tool for them.
+- **The search index is derived.** `backend/app/memory/index.py` builds full-text search from the turn files, so it follows additions and deletions and can be removed at any time.
 
 ## Actions and approval
 
@@ -68,7 +65,7 @@ Keep this file under 1,500 words. Change it only when a rule changes: edit or de
 ## Agents
 
 - **Agents use the assistant's foundations.** They share its turns, prompts, approvals, tools, and evidence. JARVIS works fully with every agent disabled.
-- **A profile only narrows.** An agent reads just the memory layers and uses just the capabilities its profile allows. It never writes memory.
+- **A profile only narrows.** An agent sees the conversation and uses just the capabilities its profile allows.
 - **Routing is by name.** An agent is selected only when the operator addresses it, so delegation is never a surprise.
 - **ACP-runtime agents run directly only.** Their prompt operation admits its own turn, so it cannot run inside another.
 

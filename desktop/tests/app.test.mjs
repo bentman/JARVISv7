@@ -323,7 +323,6 @@ test("Advanced Controls must count what waits on the operator and restart once f
   const app = await started({
     responses: {
       get_pending_actions: { pending: [{ proposal_id: "p-1" }, { proposal_id: "p-2" }] },
-      list_memories: { records: [{ fact_id: "m-1" }], results_truncated: true },
       get_operator_config: { fields },
       write_operator_config: { written: ["SEARXNG_PORT"], rejected: [] },
     },
@@ -332,7 +331,7 @@ test("Advanced Controls must count what waits on the operator and restart once f
     const badge = (category) => text(app, `#advanced-panel-rail button[data-category="${category}"] .rail-badge`);
     const bar = app.$("#advanced-restart");
     app.$("#advanced-controls-trigger").click();
-    await app.until(() => badge("actions") === "2" && badge("memory") === "1+", "the waiting counts");
+    await app.until(() => badge("actions") === "2", "the waiting count");
     assert.equal(badge("settings"), "", "a section with nothing waiting must show no count");
     assert.equal(bar.hidden, true);
 

@@ -7,7 +7,7 @@ from typing import Any
 from backend.app.actions.boundaries import MAX_TIMEOUT_MS
 
 INVOCATION_MODES = {"direct", "router_selected", "as_tool", "handoff"}
-MEMORY_SCOPES = {"none", "working", "episodic", "semantic", "full"}
+MEMORY_SCOPES = {"none", "working"}
 APPROVAL_CLASSES = {"none", "standard", "strict"}
 RUNTIME_KINDS = {"internal", "acp"}
 INTERNAL_RUNTIME = {"kind": "internal"}

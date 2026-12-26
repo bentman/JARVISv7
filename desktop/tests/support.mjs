@@ -9,7 +9,6 @@ export const desktopPolling = readFileSync(new URL("../src/components/desktop-po
 export const degradedList = readFileSync(new URL("../src/components/degraded-list.js", import.meta.url), "utf8");
 export const settingsPanel = readFileSync(new URL("../src/components/settings-panel.js", import.meta.url), "utf8");
 export const modelsPanel = readFileSync(new URL("../src/components/models-panel.js", import.meta.url), "utf8");
-export const memoryPanel = readFileSync(new URL("../src/components/memory-panel.js", import.meta.url), "utf8");
 export const actionsPanel = readFileSync(new URL("../src/components/actions-panel.js", import.meta.url), "utf8");
 export const extensionsPanel = readFileSync(new URL("../src/components/extensions-panel.js", import.meta.url), "utf8");
 export const agentsPanel = readFileSync(new URL("../src/components/agents-panel.js", import.meta.url), "utf8");
@@ -28,7 +27,7 @@ export const agentProfile = {
   instructions: "Cite what you find.",
   invocation_modes: ["direct", "as_tool"],
   capability_ids: ["search-public-web"],
-  memory_scope: "episodic",
+  memory_scope: "working",
   approval_class: "standard",
   cancellable: true,
 };
@@ -129,29 +128,6 @@ export function deferred() {
     reject = rejectPromise;
   });
   return { promise, resolve, reject };
-}
-
-export function memoryRecord(overrides = {}) {
-  return {
-    fact_id: "memory-1",
-    revision: 1,
-    text: "The user prefers concise answers.",
-    value: "concise",
-    lifecycle_state: "pending_review",
-    ...overrides,
-  };
-}
-
-export function memoryDetail(record = memoryRecord()) {
-  return {
-    record,
-    evidence: [],
-    events: [],
-    evidence_total: 0,
-    evidence_returned: 0,
-    events_total: 0,
-    events_returned: 0,
-  };
 }
 
 // Backend responses shaped like the Tauri bridge returns them; a test overrides only what it exercises.

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from backend.app.actions.catalog import (
-    MEMORY_RECORD_FORGET,
+    LOCAL_MODEL_DELETE,
     OPERATOR_CONFIG_WRITE,
     SEARCH_PUBLIC_WEB,
     CapabilityObservation,
@@ -14,14 +14,14 @@ from fastapi.testclient import TestClient
 
 READY = CapabilityObservation(
     search_providers=(("ddgs", True), ("searxng", True)),
-    memory_service_present=True,
+    secret_store_present=True,
     operator_config_present=True,
     operator_config_keys=("USE_DDGS",),
 )
 FORGET = {
-    "capability_id": MEMORY_RECORD_FORGET,
-    "arguments": {"fact_id": "fact-1", "expected_revision": 1},
-    "reason": "the model proposed forgetting a fact",
+    "capability_id": LOCAL_MODEL_DELETE,
+    "arguments": {"model_id": "model-1"},
+    "reason": "the model proposed deleting a model",
 }
 
 
@@ -44,7 +44,7 @@ def test_the_catalog_says_what_is_available_and_what_needs_approval() -> None:
     search = capabilities[SEARCH_PUBLIC_WEB]
     assert (search["availability"], search["approval_mode"]) == ("available", "turn_boundary")
     assert capabilities[OPERATOR_CONFIG_WRITE]["authorization_rule"] == "allow"
-    assert capabilities[MEMORY_RECORD_FORGET]["authorization_rule"] == "requires_approval"
+    assert capabilities[LOCAL_MODEL_DELETE]["authorization_rule"] == "requires_approval"
 
     disabled = _catalog(_client(CapabilityObservation()))[SEARCH_PUBLIC_WEB]
     assert disabled["availability"] == "disabled"
@@ -53,7 +53,7 @@ def test_the_catalog_says_what_is_available_and_what_needs_approval() -> None:
 
 def test_an_action_runs_only_after_the_user_approves_it() -> None:
     calls: list[dict] = []
-    client = _client(**{MEMORY_RECORD_FORGET: lambda args, op: calls.append(args) or {"ok": True}})  # type: ignore[func-returns-value]
+    client = _client(**{LOCAL_MODEL_DELETE: lambda args, op: calls.append(args) or {"ok": True}})  # type: ignore[func-returns-value]
 
     parked = client.post("/actions/propose", json={**FORGET, "proposed_by": "model"}).json()
     assert (parked["outcome"], parked["status"], parked["execution"]) == ("approval_required", "awaiting_approval", None)

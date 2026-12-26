@@ -11,9 +11,6 @@ SESSION_ARTIFACT_FIELDS: tuple[str, ...] = (
     "turn_ids",
     "final_state",
     "timeline_path",
-    "memory_curation_candidate",
-    "memory_curation_authorized_at",
-    "memory_curation_policy_revision",
 )
 
 
@@ -25,9 +22,6 @@ class SessionArtifact:
     turn_ids: list[str] = field(default_factory=list)
     final_state: str = "IDLE"
     timeline_path: str | None = None
-    memory_curation_candidate: bool = False
-    memory_curation_authorized_at: str | None = None
-    memory_curation_policy_revision: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)

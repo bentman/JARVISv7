@@ -5,7 +5,12 @@ import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from backend.app.cognition.prompt_envelope import PromptEnvelope, PromptSegment, fit_history
+from backend.app.cognition.prompt_envelope import (
+    PromptEnvelope,
+    PromptSegment,
+    fit_history,
+    note_before_request,
+)
 from backend.app.runtimes.llm.base import LLMBase, ToolDefinition
 from backend.app.services.search_service import SearchEvidence
 
@@ -48,16 +53,11 @@ SEARCH_TOOLS = (
 
 def offer_search(envelope: PromptEnvelope) -> PromptEnvelope:
     """Tell the model it has the search tools, just before the request."""
-    note = PromptSegment("application", "instruction", True, (
+    return note_before_request(envelope, (
         "You have web_search and web_research tools. "
         "When the user asks you to search, look up, find, or research something public, "
         "call a tool before answering; do not answer from memory."
     ))
-    return PromptEnvelope(
-        segments=(*envelope.segments[:-1], note, envelope.segments[-1]),
-        history=envelope.history,
-        generation=envelope.generation,
-    )
 
 
 @dataclass(frozen=True, slots=True)

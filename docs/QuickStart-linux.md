@@ -135,7 +135,7 @@ Each checkpoint prints `PASS` or `FAIL`. The desktop checkpoint prints `SKIPPED`
 
 Redis and SearXNG are available through `docker-compose.yml`, but they are not required for the app to launch.
 
-- Redis backs optional cache/service substrate.
+- No feature depends on Redis.
 - SearXNG provides an optional local metasearch provider.
 - If either service is absent, dependent features safely skip usage or report unavailable/degraded state.
 

@@ -453,8 +453,8 @@ pub fn list_conversations(client: &Client, base_url: &str) -> Result<String, Str
     let response = client
         .get(format!("{base_url}/session/conversations"))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn open_conversation(client: &Client, base_url: &str, session_id: &str) -> Result<String, String> {
@@ -463,8 +463,8 @@ pub fn open_conversation(client: &Client, base_url: &str, session_id: &str) -> R
         .post(format!("{base_url}/session/open"))
         .json(&json!({ "session_id": session_id }))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn delete_conversation(client: &Client, base_url: &str, session_id: &str) -> Result<String, String> {
@@ -472,8 +472,8 @@ pub fn delete_conversation(client: &Client, base_url: &str, session_id: &str) ->
     let response = client
         .delete(format!("{base_url}/session/conversations/{session_id}"))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn get_session_turns(client: &Client, base_url: &str, after: Option<&str>) -> Result<String, String> {
@@ -482,8 +482,8 @@ pub fn get_session_turns(client: &Client, base_url: &str, after: Option<&str>) -
     if let Some(after) = after {
         request = request.query(&[("after", after)]);
     }
-    let response = request.send().map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+    let response = request.send().map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn get_desktop_status(client: &Client, base_url: &str) -> Result<String, String> {
@@ -654,8 +654,8 @@ pub fn get_local_models(client: &Client, base_url: &str) -> Result<String, Strin
     let response = client
         .get(format!("{base_url}/config/llm/models"))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn choose_local_model(
@@ -668,8 +668,8 @@ pub fn choose_local_model(
         .put(format!("{base_url}/config/llm/models/choice"))
         .json(&json!({ "model_id": model_id }))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn save_local_model_settings(
@@ -683,8 +683,8 @@ pub fn save_local_model_settings(
         .put(format!("{base_url}/config/llm/models/settings"))
         .json(&json!({ "model_id": model_id, "settings": settings }))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn delete_local_model(
@@ -697,8 +697,8 @@ pub fn delete_local_model(
         .delete(format!("{base_url}/config/llm/models"))
         .query(&[("model_id", model_id)])
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn get_model_drafters(
@@ -711,8 +711,8 @@ pub fn get_model_drafters(
         .get(format!("{base_url}/config/llm/models/drafters"))
         .query(&[("model_id", model_id)])
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn start_drafter_download(
@@ -725,8 +725,8 @@ pub fn start_drafter_download(
         .post(format!("{base_url}/config/llm/download"))
         .json(&json!({ "drafter_id": drafter_id }))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn search_model_hub(
@@ -740,8 +740,8 @@ pub fn search_model_hub(
         .get(format!("{base_url}/config/llm/hub/search"))
         .query(&[("query", query), ("order", order)])
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn get_hub_repository(
@@ -754,8 +754,8 @@ pub fn get_hub_repository(
         .get(format!("{base_url}/config/llm/hub/repository"))
         .query(&[("repository", repository)])
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn get_hub_token(
@@ -766,8 +766,8 @@ pub fn get_hub_token(
     let response = client
         .get(format!("{base_url}/config/llm/hub/token"))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn save_hub_token(
@@ -780,8 +780,8 @@ pub fn save_hub_token(
         .put(format!("{base_url}/config/llm/hub/token"))
         .json(&json!({ "token": token }))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn delete_hub_token(
@@ -792,8 +792,8 @@ pub fn delete_hub_token(
     let response = client
         .delete(format!("{base_url}/config/llm/hub/token"))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn get_model_download(
@@ -804,8 +804,8 @@ pub fn get_model_download(
     let response = client
         .get(format!("{base_url}/config/llm/download"))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn start_model_download(
@@ -819,8 +819,8 @@ pub fn start_model_download(
         .post(format!("{base_url}/config/llm/download"))
         .json(&json!({ "repository": repository, "quantization": quantization }))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn cancel_model_download(
@@ -831,8 +831,8 @@ pub fn cancel_model_download(
     let response = client
         .post(format!("{base_url}/config/llm/download/cancel"))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn rotate_secret_store_key(client: &Client, base_url: &str) -> Result<String, String> {
@@ -841,11 +841,11 @@ pub fn rotate_secret_store_key(client: &Client, base_url: &str) -> Result<String
         .post(format!("{base_url}/config/secrets/rotate"))
         .json(&json!({}))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
-fn memory_transport_error(operation: &str, error: reqwest::Error) -> String {
+fn api_transport_error(operation: &str, error: reqwest::Error) -> String {
     json!({
         "status": Value::Null,
         "body": Value::Null,
@@ -854,11 +854,11 @@ fn memory_transport_error(operation: &str, error: reqwest::Error) -> String {
     .to_string()
 }
 
-fn memory_response(operation: &str, response: Response) -> Result<String, String> {
+fn api_response(operation: &str, response: Response) -> Result<String, String> {
     let status = response.status();
     let body = response
         .text()
-        .map_err(|error| memory_transport_error(operation, error))?;
+        .map_err(|error| api_transport_error(operation, error))?;
     if status.is_success() {
         return Ok(body);
     }
@@ -871,195 +871,13 @@ fn memory_response(operation: &str, response: Response) -> Result<String, String
     .to_string())
 }
 
-pub fn get_memory_policy(client: &Client, base_url: &str) -> Result<String, String> {
-    let operation = "GET /memory/policy";
-    let response = client
-        .get(format!("{base_url}/memory/policy"))
-        .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
-}
-
-pub fn get_memory_layers(client: &Client, base_url: &str) -> Result<String, String> {
-    let operation = "GET /memory/layers";
-    let response = client
-        .get(format!("{base_url}/memory/layers"))
-        .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
-}
-
-pub fn get_artifact_retention_policy(client: &Client, base_url: &str) -> Result<String, String> {
-    let operation = "GET /memory/retention/policy";
-    let response = client
-        .get(format!("{base_url}/memory/retention/policy"))
-        .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
-}
-
-pub fn update_memory_policy(
-    client: &Client,
-    base_url: &str,
-    automatic_curation_enabled: bool,
-    expected_revision: u64,
-) -> Result<String, String> {
-    let operation = "PUT /memory/policy";
-    let response = client
-        .put(format!("{base_url}/memory/policy"))
-        .json(&json!({
-            "automatic_curation_enabled": automatic_curation_enabled,
-            "expected_revision": expected_revision,
-        }))
-        .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
-}
-
-pub fn list_memories(
-    client: &Client,
-    base_url: &str,
-    state: Option<&str>,
-    kind: Option<&str>,
-    query: Option<&str>,
-    offset: u32,
-    limit: u32,
-) -> Result<String, String> {
-    let operation = "GET /memory";
-    let mut params = vec![("offset", offset.to_string()), ("limit", limit.to_string())];
-    if let Some(value) = state {
-        params.push(("state", value.to_string()));
-    }
-    if let Some(value) = kind {
-        params.push(("kind", value.to_string()));
-    }
-    if let Some(value) = query {
-        params.push(("query", value.to_string()));
-    }
-    let response = client
-        .get(format!("{base_url}/memory"))
-        .query(&params)
-        .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
-}
-
-pub fn get_memory_detail(client: &Client, base_url: &str, fact_id: &str) -> Result<String, String> {
-    let operation = "GET /memory/{fact_id}";
-    let response = client
-        .get(format!("{base_url}/memory/{fact_id}"))
-        .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
-}
-
-fn post_memory_action(
-    client: &Client,
-    base_url: &str,
-    fact_id: &str,
-    action: &str,
-    body: Value,
-) -> Result<String, String> {
-    let operation = format!("POST /memory/{{fact_id}}/{action}");
-    let response = client
-        .post(format!("{base_url}/memory/{fact_id}/{action}"))
-        .json(&body)
-        .send()
-        .map_err(|error| memory_transport_error(&operation, error))?;
-    memory_response(&operation, response)
-}
-
-pub fn confirm_memory(
-    client: &Client,
-    base_url: &str,
-    fact_id: &str,
-    expected_revision: u64,
-    reason: Option<&str>,
-) -> Result<String, String> {
-    post_memory_action(
-        client,
-        base_url,
-        fact_id,
-        "confirm",
-        json!({ "expected_revision": expected_revision, "reason": reason }),
-    )
-}
-
-pub fn correct_memory(
-    client: &Client,
-    base_url: &str,
-    fact_id: &str,
-    expected_revision: u64,
-    replacement_text: &str,
-    replacement_value: Option<&str>,
-    reason: Option<&str>,
-) -> Result<String, String> {
-    post_memory_action(
-        client,
-        base_url,
-        fact_id,
-        "correct",
-        json!({
-            "expected_revision": expected_revision,
-            "replacement_text": replacement_text,
-            "replacement_value": replacement_value,
-            "reason": reason,
-        }),
-    )
-}
-
-pub fn dispute_memory(
-    client: &Client,
-    base_url: &str,
-    fact_id: &str,
-    expected_revision: u64,
-    reason: Option<&str>,
-) -> Result<String, String> {
-    post_memory_action(
-        client,
-        base_url,
-        fact_id,
-        "dispute",
-        json!({ "expected_revision": expected_revision, "reason": reason }),
-    )
-}
-
-pub fn forget_memory(
-    client: &Client,
-    base_url: &str,
-    fact_id: &str,
-    expected_revision: u64,
-    reason: Option<&str>,
-) -> Result<String, String> {
-    let operation = "DELETE /memory/{fact_id}";
-    let mut params = vec![("expected_revision", expected_revision.to_string())];
-    if let Some(value) = reason {
-        params.push(("reason", value.to_string()));
-    }
-    let response = client
-        .delete(format!("{base_url}/memory/{fact_id}"))
-        .query(&params)
-        .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
-}
-
-pub fn get_memory_curation_status(client: &Client, base_url: &str) -> Result<String, String> {
-    let operation = "GET /memory/curation/status";
-    let response = client
-        .get(format!("{base_url}/memory/curation/status"))
-        .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
-}
-
 pub fn get_action_capabilities(client: &Client, base_url: &str) -> Result<String, String> {
     let operation = "GET /actions/capabilities";
     let response = client
         .get(format!("{base_url}/actions/capabilities"))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn get_pending_actions(client: &Client, base_url: &str) -> Result<String, String> {
@@ -1067,8 +885,8 @@ pub fn get_pending_actions(client: &Client, base_url: &str) -> Result<String, St
     let response = client
         .get(format!("{base_url}/actions/pending"))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn get_action_audit(client: &Client, base_url: &str, limit: u32) -> Result<String, String> {
@@ -1078,8 +896,8 @@ pub fn get_action_audit(client: &Client, base_url: &str, limit: u32) -> Result<S
         .get(format!("{base_url}/actions/audit"))
         .query(&params)
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn propose_action(
@@ -1100,8 +918,8 @@ pub fn propose_action(
             "proposed_by": proposed_by,
         }))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn get_action_status(
@@ -1113,8 +931,8 @@ pub fn get_action_status(
     let response = client
         .get(format!("{base_url}/actions/{proposal_id}"))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn decide_action(
@@ -1134,8 +952,8 @@ pub fn decide_action(
         .timeout(Duration::from_secs(60))
         .json(&body)
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn cancel_action(
@@ -1148,8 +966,8 @@ pub fn cancel_action(
         .post(format!("{base_url}/actions/{proposal_id}/cancel"))
         .json(&json!({}))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn get_extensions(client: &Client, base_url: &str) -> Result<String, String> {
@@ -1157,8 +975,8 @@ pub fn get_extensions(client: &Client, base_url: &str) -> Result<String, String>
     let response = client
         .get(format!("{base_url}/extensions"))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn get_extension_errors(client: &Client, base_url: &str) -> Result<String, String> {
@@ -1166,8 +984,8 @@ pub fn get_extension_errors(client: &Client, base_url: &str) -> Result<String, S
     let response = client
         .get(format!("{base_url}/extensions/errors"))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn get_extension_detail(
@@ -1179,8 +997,8 @@ pub fn get_extension_detail(
     let response = client
         .get(format!("{base_url}/extensions/{extension_id}"))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn get_extension_body(
@@ -1192,8 +1010,8 @@ pub fn get_extension_body(
     let response = client
         .get(format!("{base_url}/extensions/{extension_id}/body"))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn get_extension_definition(
@@ -1205,8 +1023,8 @@ pub fn get_extension_definition(
     let response = client
         .get(format!("{base_url}/extensions/{extension_id}/definition"))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn set_extension_state(
@@ -1229,22 +1047,22 @@ pub fn set_extension_state(
         .post(format!("{base_url}/extensions/{extension_id}/state"))
         .json(&body)
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn get_extension_runtime(client: &Client, base_url: &str, extension_id: &str) -> Result<String, String> {
     let operation = "GET /extensions/{extension_id}/runtime";
     let response = client.get(format!("{base_url}/extensions/{extension_id}/runtime")).send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn get_extension_runs(client: &Client, base_url: &str) -> Result<String, String> {
     let operation = "GET /extensions/runs";
     let response = client.get(format!("{base_url}/extensions/runs")).send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn invoke_extension(client: &Client, base_url: &str, extension_id: &str, capability_id: &str, arguments: Value) -> Result<String, String> {
@@ -1254,60 +1072,60 @@ pub fn invoke_extension(client: &Client, base_url: &str, extension_id: &str, cap
     let response = client.post(format!("{base_url}/extensions/{extension_id}/invoke"))
         .timeout(Duration::from_secs(90))
         .json(&json!({"capability_id": capability_id, "arguments": arguments})).send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn answer_extension_input(client: &Client, base_url: &str, run_id: &str, request_id: &str, answer: Value) -> Result<String, String> {
     let operation = "POST /extensions/runs/{run_id}/input";
     let response = client.post(format!("{base_url}/extensions/runs/{run_id}/input"))
         .json(&json!({"request_id": request_id, "answer": answer})).send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn write_extension_credential(client: &Client, base_url: &str, extension_id: &str, name: &str, secret: &str) -> Result<String, String> {
     let operation = "POST /extensions/{extension_id}/credentials";
     let response = client.post(format!("{base_url}/extensions/{extension_id}/credentials"))
         .json(&json!({"name": name, "secret": secret})).send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn get_extension_oauth(client: &Client, base_url: &str, extension_id: &str) -> Result<String, String> {
     let operation = "GET /extensions/{extension_id}/oauth";
     let response = client.get(format!("{base_url}/extensions/{extension_id}/oauth")).send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn start_extension_oauth(client: &Client, base_url: &str, extension_id: &str) -> Result<String, String> {
     let operation = "POST /extensions/{extension_id}/oauth/authorize";
     let response = client.post(format!("{base_url}/extensions/{extension_id}/oauth/authorize")).send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn complete_extension_oauth(client: &Client, base_url: &str, extension_id: &str, code: &str, state: &str) -> Result<String, String> {
     let operation = "POST /extensions/{extension_id}/oauth/complete";
     let response = client.post(format!("{base_url}/extensions/{extension_id}/oauth/complete"))
         .json(&json!({"code": code, "state": state})).send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn forget_extension_oauth(client: &Client, base_url: &str, extension_id: &str) -> Result<String, String> {
     let operation = "POST /extensions/{extension_id}/oauth/forget";
     let response = client.post(format!("{base_url}/extensions/{extension_id}/oauth/forget")).send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn disconnect_extension(client: &Client, base_url: &str, extension_id: &str) -> Result<String, String> {
     let operation = "POST /extensions/{extension_id}/disconnect";
     let response = client.post(format!("{base_url}/extensions/{extension_id}/disconnect")).send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn close_session(client: &Client, base_url: &str, session_id: &str) -> Result<(), String> {
@@ -1322,23 +1140,6 @@ pub fn close_session(client: &Client, base_url: &str, session_id: &str) -> Resul
     } else {
         Err(format!(
             "POST /session/close returned {}",
-            response.status()
-        ))
-    }
-}
-
-pub fn drain_memory_curation(client: &Client, base_url: &str) -> Result<(), String> {
-    let response = client
-        .post(format!("{base_url}/memory/curation/drain"))
-        .timeout(Duration::from_secs(10))
-        .json(&json!({}))
-        .send()
-        .map_err(|err| format!("POST /memory/curation/drain failed: {err}"))?;
-    if response.status().is_success() {
-        Ok(())
-    } else {
-        Err(format!(
-            "POST /memory/curation/drain returned {}",
             response.status()
         ))
     }
@@ -1372,8 +1173,8 @@ pub fn end_handoff(client: &Client, base_url: &str, session_id: &str) -> Result<
         .post(format!("{base_url}/session/handoff/end"))
         .json(&json!({ "session_id": session_id }))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn cancel_search(client: &Client, base_url: &str, session_id: &str, turn_id: &str) -> Result<String, String> {
@@ -1418,8 +1219,8 @@ pub fn list_agents(client: &Client, base_url: &str) -> Result<String, String> {
     let response = client
         .get(format!("{base_url}/agents"))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn get_agent(client: &Client, base_url: &str, profile_id: &str) -> Result<String, String> {
@@ -1427,8 +1228,8 @@ pub fn get_agent(client: &Client, base_url: &str, profile_id: &str) -> Result<St
     let response = client
         .get(format!("{base_url}/agents/{profile_id}"))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn invoke_agent(
@@ -1446,8 +1247,8 @@ pub fn invoke_agent(
         .timeout(Duration::from_secs(660))
         .json(&body)
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn list_agent_tools(client: &Client, base_url: &str) -> Result<String, String> {
@@ -1455,8 +1256,8 @@ pub fn list_agent_tools(client: &Client, base_url: &str) -> Result<String, Strin
     let response = client
         .get(format!("{base_url}/agents/tools"))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn list_agent_runs(client: &Client, base_url: &str) -> Result<String, String> {
@@ -1464,8 +1265,8 @@ pub fn list_agent_runs(client: &Client, base_url: &str) -> Result<String, String
     let response = client
         .get(format!("{base_url}/agents/runs"))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn create_agent(client: &Client, base_url: &str, profile: Value) -> Result<String, String> {
@@ -1474,8 +1275,8 @@ pub fn create_agent(client: &Client, base_url: &str, profile: Value) -> Result<S
         .post(format!("{base_url}/agents"))
         .json(&json!({ "profile": profile }))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn update_agent(
@@ -1491,8 +1292,8 @@ pub fn update_agent(
         .put(format!("{base_url}/agents/{profile_id}"))
         .json(&body)
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn delete_agent(
@@ -1506,8 +1307,8 @@ pub fn delete_agent(
         .delete(format!("{base_url}/agents/{profile_id}"))
         .query(&[("expected_fingerprint", expected_fingerprint)])
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 pub fn cancel_agent(client: &Client, base_url: &str, profile_id: &str) -> Result<String, String> {
@@ -1515,8 +1316,8 @@ pub fn cancel_agent(client: &Client, base_url: &str, profile_id: &str) -> Result
     let response = client
         .post(format!("{base_url}/agents/{profile_id}/cancel"))
         .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 #[cfg(test)]
@@ -1549,15 +1350,6 @@ mod tests {
             python_path_for_host(Path::new("/repo"), false),
             Path::new("/repo/backend/.venv/bin/python")
         );
-    }
-
-    #[test]
-    fn shutdown_requests_use_explicit_timeouts_and_post_drain() {
-        let source = include_str!("backend.rs");
-        assert!(source.contains(".timeout(Duration::from_secs(5))"));
-        assert!(source.contains(".timeout(Duration::from_secs(10))"));
-        assert!(source.contains(".post(format!(\"{base_url}/memory/curation/drain\"))"));
-        assert!(!source.contains(".get(format!(\"{base_url}/memory/curation/drain\"))"));
     }
 
     #[test]

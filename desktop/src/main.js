@@ -8,7 +8,6 @@ import { createResidentVoicePresenter } from "./components/resident-voice.js";
 import { renderServiceStatus } from "./components/service-status.js";
 import { clearRestartRequired, closeSettings, markRestartRequired, openSettings, restartRequiredScopes } from "./components/settings-panel.js";
 import { closeModelsPanel, modelsPanelOpen, openModelsPanel } from "./components/models-panel.js";
-import { createMemoryPanel } from "./components/memory-panel.js";
 import { createActionsPanel } from "./components/actions-panel.js";
 import { createExtensionsPanel } from "./components/extensions-panel.js";
 import { createAgentsPanel, createHandoffStatus } from "./components/agents-panel.js";
@@ -34,7 +33,6 @@ const wakeFieldsEl = document.querySelector("#wake-fields");
 const settingsRestartRequiredEl = document.querySelector("#settings-restart-required");
 const settingsPanelEl = document.querySelector("#settings-panel");
 const modelsPanelEl = document.querySelector("#models-panel");
-const memoryPanelEl = document.querySelector("#memory-panel");
 const actionsPanelEl = document.querySelector("#actions-panel");
 const extensionsPanelEl = document.querySelector("#extensions-panel");
 const agentsPanelEl = document.querySelector("#agents-panel");
@@ -80,23 +78,6 @@ const handoffStatus = createHandoffStatus({
   onEnded: () => refreshSessionStatus(),
   onError: (error) => showError(String(error)),
 });
-const memoryPanel = createMemoryPanel(
-  memoryPanelEl,
-  {
-    getMemoryPolicy: (...args) => api.getMemoryPolicy(...args),
-    getMemoryLayers: (...args) => api.getMemoryLayers(...args),
-    getArtifactRetentionPolicy: (...args) => api.getArtifactRetentionPolicy(...args),
-    updateMemoryPolicy: (...args) => api.updateMemoryPolicy(...args),
-    listMemories: (...args) => api.listMemories(...args),
-    getMemoryDetail: (...args) => api.getMemoryDetail(...args),
-    confirmMemory: thenRecount((...args) => api.confirmMemory(...args)),
-    correctMemory: thenRecount((...args) => api.correctMemory(...args)),
-    disputeMemory: thenRecount((...args) => api.disputeMemory(...args)),
-    forgetMemory: thenRecount((...args) => api.forgetMemory(...args)),
-    getMemoryCurationStatus: (...args) => api.getMemoryCurationStatus(...args),
-  },
-  { onClose: () => advancedPanel.requestClose() },
-);
 
 const actionsPanel = createActionsPanel(
   actionsPanelEl,
@@ -213,7 +194,6 @@ const advancedPanel = createAdvancedPanelCoordinator({
         }),
       close: () => closeSettings(),
     },
-    { id: "memory", isOpen: () => memoryPanel.isOpen(), open: () => memoryPanel.open(), close: () => memoryPanel.close() },
     { id: "actions", isOpen: () => actionsPanel.isOpen(), open: () => actionsPanel.open(), close: () => actionsPanel.close() },
     { id: "extensions", isOpen: () => extensionsPanel.isOpen(), open: () => extensionsPanel.open(), close: () => extensionsPanel.close() },
     { id: "agents", isOpen: () => agentsPanel.isOpen(), open: () => agentsPanel.open(), close: () => agentsPanel.close() },
@@ -257,14 +237,9 @@ let advancedCounts = {};
 
 async function refreshAdvancedCounts() {
   if (!advancedDialogEl.open) return;
-  const [pending, review] = await Promise.all([
-    api.getPendingActions().then((payload) => payload?.pending?.length || 0).catch(() => 0),
-    api.listMemories({ lifecycleState: "pending_review" }).catch(() => null),
-  ]);
-  const reviews = review?.records?.length || 0;
+  const pending = await api.getPendingActions().then((payload) => payload?.pending?.length || 0).catch(() => 0);
   advancedCounts = {
     actions: pending ? { text: String(pending), title: `${pending} waiting for your approval` } : null,
-    memory: reviews ? { text: `${reviews}${review.results_truncated ? "+" : ""}`, title: "Memories waiting for your review" } : null,
   };
   renderAdvancedRail();
 }

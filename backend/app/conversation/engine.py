@@ -13,7 +13,7 @@ from uuid import uuid4
 
 import numpy as np
 from backend.app.actions.boundaries import ActionCancelledError
-from backend.app.actions.catalog import SEARCH_PRIVATE_WEB, SEARCH_PUBLIC_WEB
+from backend.app.actions.catalog import MEMORY_SEARCH, SEARCH_PRIVATE_WEB, SEARCH_PUBLIC_WEB
 from backend.app.actions.contracts import (
     ActionCancellationRecord,
     ApprovalAuditRecord,
@@ -28,7 +28,6 @@ from backend.app.agents.invocation import AgentInvocationResult
 from backend.app.agents.router import AgentRouter, ends_handoff
 from backend.app.agents.schema import AgentProfile
 from backend.app.artifacts.turn_artifact import TurnArtifact
-from backend.app.cache.manager import CacheManager
 from backend.app.cognition.prompt_assembler import assemble_prompt_envelope
 from backend.app.cognition.prompt_chat_renderer import render_flat_prompt
 from backend.app.cognition.prompt_envelope import PromptEnvelope, PromptSegment, fit_history
@@ -46,18 +45,16 @@ from backend.app.cognition.search_policy import (
 )
 from backend.app.cognition.tool_policy import (
     MAX_TURN_TOOL_CALLS,
+    MEMORY_TOOL,
     ground_tool_prompt,
+    offer_memory,
     tool_offer_budget,
 )
 from backend.app.conversation.session_manager import SessionManager
 from backend.app.conversation.states import ConversationState
 from backend.app.conversation.turn_manager import PhaseObserver, TurnContext
-from backend.app.memory.episodic import EpisodicMemory
-from backend.app.memory.retrieval import RetrievalManager, RetrievedFact
-from backend.app.memory.semantic import SemanticMemory
-from backend.app.memory.write_policy import WritePolicy
 from backend.app.runtimes.internetsearch.page_reader import SearchCancelledError
-from backend.app.runtimes.llm.base import LLMBase, ToolCallResult, ToolDefinition
+from backend.app.runtimes.llm.base import LLMBase, ToolCall, ToolCallResult, ToolDefinition
 from backend.app.runtimes.stt.barge_in import BargeInDetector
 from backend.app.runtimes.stt.base import STTBase
 from backend.app.runtimes.tts import playback
@@ -148,7 +145,6 @@ class PendingAgentTool:
     envelope: PromptEnvelope
 
 
-# Which memory layers an agent's memory scope lets it read: (working, episodic, semantic).
 # Context left free of history for the reply, tool schemas and results.
 _REPLY_ROOM = 2048
 
@@ -156,15 +152,6 @@ _REPLY_ROOM = 2048
 def _history_reserve(llm: LLMBase) -> int:
     # A small context cannot give up a fixed amount and still hold a conversation.
     return min(_REPLY_ROOM, llm.context_window() // 4)
-
-_AGENT_MEMORY_LAYERS = {
-    "none": (False, False, False),
-    "working": (True, False, False),
-    "episodic": (True, True, False),
-    "semantic": (True, False, True),
-    "full": (True, True, True),
-}
-
 
 @dataclass(frozen=True, slots=True)
 class ActiveHandoff:
@@ -185,13 +172,9 @@ class TurnEngine:
         llm: LLMBase,
         session_id: str | None = None,
         session_manager: SessionManager | None = None,
-        write_policy: WritePolicy | None = None,
         barge_in_detector: BargeInDetector | None = None,
         interruption_audio_chunks: Callable[[], Iterable[np.ndarray] | None] | Iterable[np.ndarray] | None = None,
         playback_api: Any | None = None,
-        episodic: EpisodicMemory | None = None,
-        cache_manager: CacheManager | None = None,
-        semantic: SemanticMemory | None = None,
         llm_coordinator: LLMExecutionCoordinator | None = None,
         search_service: SearchService | None = None,
         search_secret_values: tuple[str, ...] = (),
@@ -203,16 +186,11 @@ class TurnEngine:
         self.tts = tts
         self.llm = llm
         self.session_manager = session_manager
-        self.write_policy = write_policy or WritePolicy()
         self.session_id = session_manager.session_id if session_manager is not None else session_id or uuid4().hex
         self.barge_in_detector = barge_in_detector
         self.interruption_audio_chunks = interruption_audio_chunks
         self.playback_api = playback_api or playback
-        self.episodic = episodic
-        self.cache_manager = cache_manager
-        self.semantic = semantic
         self.llm_coordinator = llm_coordinator
-        self.retrieval = RetrievalManager()
         self.phase_observer: PhaseObserver | None = None
         self.search_service = search_service
         self.capability_service = capability_service
@@ -451,36 +429,14 @@ class TurnEngine:
     def _agent_envelope(
         self, context: TurnContext, profile: AgentProfile, prompt: str
     ) -> PromptEnvelope:
-        """The agent's prompt, with only the memory layers its scope allows.
-
-        Agents read memory; they never write it. What a turn teaches is retained only through
-        the host turn's own write path, so retention stays under the operator's policy.
-        """
-        read_history, read_episodic, read_semantic = _AGENT_MEMORY_LAYERS[profile.memory_scope]
+        """The agent's prompt, with the conversation so far when its scope allows it."""
         history = (
             self.session_manager.history()
-            if read_history and self.session_manager is not None
+            if profile.memory_scope == "working" and self.session_manager is not None
             else []
         )
-        episodic = self.episodic if read_episodic else None
-        semantic = self.semantic if read_semantic else None
-        retrieved: list[RetrievedFact] = []
-        if episodic is not None or semantic is not None:
-            try:
-                retrieved = self.retrieval.retrieve(
-                    query=prompt, n=3, cache_manager=self.cache_manager,
-                    episodic=episodic, semantic=semantic,
-                )
-            except Exception:
-                logger.warning("agent memory retrieval failed; continuing without retrieved memory")
-        if profile.memory_scope != "none":
-            context.runtime_context["agent_memory"] = {
-                "profile_id": profile.profile_id,
-                "scope": profile.memory_scope,
-                "retrieved": [fact.to_artifact_evidence() for fact in retrieved],
-            }
         envelope = assemble_prompt_envelope(
-            prompt, history=history, retrieved_context=retrieved,
+            prompt, history=history,
         ).with_segment(PromptSegment(
             authority="application",
             content_type="instruction",
@@ -802,36 +758,9 @@ class TurnEngine:
         self._emit_hook("transcript_committed", context)
         try:
             context.advance(ConversationState.REASONING)
-            history: list[dict[str, str]] = []
-            recalled_here: set[str] = set()
-            if self.session_manager is not None:
-                history = self.session_manager.history()
-                recalled_here = {turn.turn_id for turn in self.session_manager.conversation_turns()}
-            retrieved_context: list[RetrievedFact] = []
-            if self.episodic is not None or self.semantic is not None:
-                try:
-                    retrieved_context = self.retrieval.retrieve(
-                        query=transcript,
-                        n=3,
-                        cache_manager=self.cache_manager,
-                        episodic=self.episodic,
-                        semantic=self.semantic,
-                    )
-                except Exception:
-                    logger.warning("memory retrieval failed; continuing without retrieved memory")
-                    retrieved_context = []
-            # A turn already in the conversation is not recalled a second time.
-            retrieved_context = [
-                fact for fact in retrieved_context
-                if fact.source_kind != "episodic" or fact.turn_id not in recalled_here
-            ]
-            retrieved_memory_refs = [fact.turn_id for fact in retrieved_context]
-            retrieved_memory_evidence = [
-                fact.to_artifact_evidence() for fact in retrieved_context
-            ]
+            history = self.session_manager.history() if self.session_manager is not None else []
             prompt_envelope = fit_history(
-                assemble_prompt_envelope(transcript, history=history, retrieved_context=retrieved_context),
-                self.llm, _history_reserve(self.llm),
+                assemble_prompt_envelope(transcript, history=history), self.llm, _history_reserve(self.llm),
             )
 
             llm_started_at = time.perf_counter()
@@ -869,8 +798,6 @@ class TurnEngine:
                     response_text=stored_response,
                     voice_text=voice_text,
                     final_prompt_text=prompt,
-                    retrieved_memory_refs=retrieved_memory_refs,
-                    retrieved_memory_evidence=retrieved_memory_evidence,
                     raw_audio_path=raw_audio_path,
                     phase_durations_ms=phase_durations_ms,
                     voice_turn_started_at=voice_turn_started_at,
@@ -889,8 +816,6 @@ class TurnEngine:
                 context,
                 result,
                 final_prompt_text=prompt,
-                retrieved_memory_refs=retrieved_memory_refs,
-                retrieved_memory_evidence=retrieved_memory_evidence,
             )
             return result
         except SearchCancelledError:
@@ -991,10 +916,18 @@ class TurnEngine:
             return False
         if self.search_gate.has_secret(transcript):
             return False
-        if self.capability_service is None:
-            return True
+        return self.capability_service is None or self._ready(SEARCH_PUBLIC_WEB)
+
+    def _memory_offered(self) -> bool:
+        return (
+            self.capability_service is not None and self.llm.supports_tool_calling()
+            and self._ready(MEMORY_SEARCH)
+        )
+
+    def _ready(self, capability_id: str) -> bool:
+        assert self.capability_service is not None
         return any(
-            view.capability_id == SEARCH_PUBLIC_WEB and view.availability == "available"
+            view.capability_id == capability_id and view.availability == "available"
             and view.readiness != "unavailable"
             for view in self.capability_service.catalog().capabilities
         )
@@ -1051,8 +984,10 @@ class TurnEngine:
         """Answer, offering eligible capabilities when the runtime can call tools."""
         tools = self._tool_definitions(envelope)
         offered = envelope
+        if self._memory_offered():
+            offered, tools = offer_memory(offered), (MEMORY_TOOL, *tools)
         if self._search_offered(transcript):
-            offered, tools = offer_search(envelope), (*SEARCH_TOOLS, *tools)
+            offered, tools = offer_search(offered), (*SEARCH_TOOLS, *tools)
         if not tools:
             return self.llm.generate_envelope(envelope), envelope
         context.runtime_context["tools_offered"] = [tool.name for tool in tools]
@@ -1065,9 +1000,12 @@ class TurnEngine:
             return self.llm.generate_envelope(envelope), envelope
         if not isinstance(result, ToolCallResult) or result.call is None:
             return result.text if isinstance(result, ToolCallResult) else "", offered
-        if offered is not envelope and result.call.name in {tool.name for tool in SEARCH_TOOLS}:
+        if result.call.name in {tool.name for tool in SEARCH_TOOLS} and SEARCH_TOOLS[0] in tools:
             return self._search_call(context, envelope, result.call)
-        response = self._run_selected_tool(context, envelope, result.call)
+        call = result.call
+        if call.name == MEMORY_TOOL.name:
+            call = ToolCall(MEMORY_SEARCH, call.arguments)
+        response = self._run_selected_tool(context, envelope, call)
         if response is not None:
             return response, envelope
         grounded = self._ground_last_tool(context, envelope)
@@ -1639,8 +1577,6 @@ class TurnEngine:
         response_text: str,
         final_prompt_text: str,
         voice_text: str | None = None,
-        retrieved_memory_refs: list[str] | None = None,
-        retrieved_memory_evidence: list[dict[str, object]] | None = None,
         raw_audio_path: str | None = None,
         phase_durations_ms: dict[str, float] | None = None,
         voice_turn_started_at: float | None = None,
@@ -1663,8 +1599,6 @@ class TurnEngine:
                 context,
                 result,
                 final_prompt_text=final_prompt_text,
-                retrieved_memory_refs=retrieved_memory_refs,
-                retrieved_memory_evidence=retrieved_memory_evidence,
             )
             return result
 
@@ -1678,8 +1612,6 @@ class TurnEngine:
                 transcript=transcript,
                 response_text=response_text,
                 final_prompt_text=final_prompt_text,
-                retrieved_memory_refs=retrieved_memory_refs,
-                retrieved_memory_evidence=retrieved_memory_evidence,
                 raw_audio_path=raw_audio_path,
                 phase_durations_ms=phase_durations_ms,
                 voice_turn_started_at=voice_turn_started_at,
@@ -1699,8 +1631,6 @@ class TurnEngine:
             transcript=transcript,
             response_text=response_text,
             final_prompt_text=final_prompt_text,
-            retrieved_memory_refs=retrieved_memory_refs,
-            retrieved_memory_evidence=retrieved_memory_evidence,
             raw_audio_path=raw_audio_path,
             phase_durations_ms=phase_durations_ms,
             voice_turn_started_at=voice_turn_started_at,
@@ -1733,8 +1663,6 @@ class TurnEngine:
         transcript: str,
         response_text: str,
         final_prompt_text: str,
-        retrieved_memory_refs: list[str] | None = None,
-        retrieved_memory_evidence: list[dict[str, object]] | None = None,
         raw_audio_path: str | None = None,
         phase_durations_ms: dict[str, float] | None = None,
         voice_turn_started_at: float | None = None,
@@ -1753,8 +1681,6 @@ class TurnEngine:
                         audio=audio,
                         sample_rate=sample_rate,
                         interruption_chunks=interruption_chunks,
-                        retrieved_memory_refs=retrieved_memory_refs,
-                        retrieved_memory_evidence=retrieved_memory_evidence,
                         raw_audio_path=raw_audio_path,
                         phase_durations_ms=phase_durations_ms,
                         voice_turn_started_at=voice_turn_started_at,
@@ -1783,8 +1709,6 @@ class TurnEngine:
             context,
             result,
             final_prompt_text=final_prompt_text,
-            retrieved_memory_refs=retrieved_memory_refs,
-            retrieved_memory_evidence=retrieved_memory_evidence,
         )
         return result
 
@@ -1797,8 +1721,6 @@ class TurnEngine:
         transcript: str,
         response_text: str,
         final_prompt_text: str,
-        retrieved_memory_refs: list[str] | None = None,
-        retrieved_memory_evidence: list[dict[str, object]] | None = None,
         raw_audio_path: str | None = None,
         phase_durations_ms: dict[str, float] | None = None,
         voice_turn_started_at: float | None = None,
@@ -1929,8 +1851,6 @@ class TurnEngine:
             context,
             result,
             final_prompt_text=final_prompt_text,
-            retrieved_memory_refs=retrieved_memory_refs,
-            retrieved_memory_evidence=retrieved_memory_evidence,
         )
         return result
 
@@ -1944,8 +1864,6 @@ class TurnEngine:
         audio: np.ndarray,
         sample_rate: int,
         interruption_chunks: Iterator[np.ndarray],
-        retrieved_memory_refs: list[str] | None = None,
-        retrieved_memory_evidence: list[dict[str, object]] | None = None,
         raw_audio_path: str | None = None,
         phase_durations_ms: dict[str, float] | None = None,
         voice_turn_started_at: float | None = None,
@@ -1988,8 +1906,6 @@ class TurnEngine:
                     context,
                     result,
                     final_prompt_text=final_prompt_text,
-                    retrieved_memory_refs=retrieved_memory_refs,
-                    retrieved_memory_evidence=retrieved_memory_evidence,
                 )
                 return result
 
@@ -2009,8 +1925,6 @@ class TurnEngine:
             context,
             result,
             final_prompt_text=final_prompt_text,
-            retrieved_memory_refs=retrieved_memory_refs,
-            retrieved_memory_evidence=retrieved_memory_evidence,
         )
         return result
 
@@ -2089,8 +2003,6 @@ class TurnEngine:
         result: TurnResult,
         *,
         final_prompt_text: str | None,
-        retrieved_memory_refs: list[str] | None = None,
-        retrieved_memory_evidence: list[dict[str, object]] | None = None,
     ) -> None:
         operation = context.search_operation
         with operation.lock if operation else nullcontext():
@@ -2099,13 +2011,10 @@ class TurnEngine:
                 if result.failure_reason:
                     operation.evidence.outcome = "failed"
                 operation.evidence.stage = "complete"
-            self._persist_artifact(context, result, final_prompt_text=final_prompt_text,
-                retrieved_memory_refs=retrieved_memory_refs, retrieved_memory_evidence=retrieved_memory_evidence)
+            self._persist_artifact(context, result, final_prompt_text=final_prompt_text,)
 
     def _persist_artifact(
         self, context: TurnContext, result: TurnResult, *, final_prompt_text: str | None,
-        retrieved_memory_refs: list[str] | None = None,
-        retrieved_memory_evidence: list[dict[str, object]] | None = None,
     ) -> None:
         if self.session_manager is None:
             return
@@ -2118,10 +2027,6 @@ class TurnEngine:
             agent=self._answering_agent(context),
             transcript=result.transcript,
             final_prompt_text=final_prompt_text,
-            retrieved_memory_refs=list(retrieved_memory_refs or []),
-            retrieved_memory_evidence=[
-                dict(record) for record in (retrieved_memory_evidence or [])
-            ],
             raw_audio_path=result.raw_audio_path,
             response_text=result.response_text,
             final_state=result.final_state.value,
@@ -2145,11 +2050,6 @@ class TurnEngine:
         )
         self.session_manager.record_turn_artifact(artifact)
         self._emit_hook("turn_persisted", context)
-        if self.episodic is not None:
-            try:
-                self.episodic.write_entry(artifact, self.write_policy)
-            except Exception:
-                logger.warning("episodic memory write failed; continuing without episodic storage")
 
     def _runtime_context(self, context: TurnContext, result: TurnResult) -> dict[str, object]:
         phases = set(context.phase_timestamps)
