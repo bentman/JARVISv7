@@ -360,6 +360,26 @@ fn save_local_model_settings(
 
 // The backend names the file, so the window cannot open a path of its own choosing.
 #[tauri::command]
+async fn open_memory_notes(
+    app: tauri::AppHandle,
+    state: State<'_, DesktopState>,
+) -> Result<(), String> {
+    let base_url = backend_base_url(&state)?;
+    let client = state.http_client.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let notes: Value = serde_json::from_str(&backend::open_memory_notes(&client, &base_url)?)
+            .map_err(|error| error.to_string())?;
+        let path = notes["path"].as_str().ok_or("the backend named no notes file")?;
+        app.opener()
+            .open_path(path, None::<&str>)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+// The backend names the file, so the window cannot open a path of its own choosing.
+#[tauri::command]
 async fn open_model_folder(
     model_id: String,
     app: tauri::AppHandle,
@@ -1015,6 +1035,7 @@ pub fn run() {
             choose_local_model,
             save_local_model_settings,
             open_model_folder,
+            open_memory_notes,
             delete_local_model,
             search_model_hub,
             get_hub_repository,

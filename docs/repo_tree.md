@@ -19,7 +19,7 @@ JARVISv7/
 │  │  ├─ core/            # settings, paths, logging, capability types
 │  │  ├─ extensions/      # extension catalog, MCP, ACP, skills, hooks, plugins
 │  │  ├─ hardware/        # detection, preflight, readiness, provisioning decisions
-│  │  ├─ memory/          # full-text search over saved conversations
+│  │  ├─ memory/          # the notes file and search over saved conversations
 │  │  ├─ models/          # speech catalogs and local model discovery
 │  │  ├─ routing/         # runtime selection trace
 │  │  ├─ runtimes/        # STT, TTS, LLM, wake, and search adapters

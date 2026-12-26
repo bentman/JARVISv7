@@ -1052,6 +1052,7 @@ def execute_operator_action(
 def build_capability_handlers(
     *,
     conversation_index: Any = None,
+    memory_notes: Any = None,
     operator_config: Any = None,
     store_factory: Callable[[], Any] | None = None,
     env_file: Any = None,
@@ -1067,6 +1068,12 @@ def build_capability_handlers(
             return {"results": conversation_index.search(str(arguments["query"]))}
 
         handlers[catalog.MEMORY_SEARCH] = search_memory
+
+    if memory_notes is not None:
+        def save_note(arguments: dict[str, Any], _operation: ActionOperation) -> dict[str, Any]:
+            return {"saved": memory_notes.add(str(arguments["note"]))}
+
+        handlers[catalog.MEMORY_NOTE_SAVE] = save_note
 
     if operator_config is not None and env_file is not None:
         def write_operator_config(
@@ -1316,6 +1323,7 @@ def observe_capabilities(
     *,
     settings_provider: Callable[[], Any],
     conversation_index_present: bool = False,
+    memory_notes_present: bool = False,
     store_factory: Callable[[], Any] | None = None,
     operator_config_keys: tuple[str, ...] = (),
     env_file: Any = None,
@@ -1353,6 +1361,7 @@ def observe_capabilities(
             ("tavily", bool(getattr(settings, "use_tavily", False))),
         ),
         conversation_index_present=conversation_index_present,
+        memory_notes_present=memory_notes_present,
         secret_store_present=store_present,
         secret_store_locked=store_locked,
         operator_config_present=bool(env_file is not None and env_file.is_file()),

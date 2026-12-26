@@ -119,7 +119,7 @@ export const APPROVAL_LABELS = {
 
 export const MEMORY_SCOPE_LABELS = {
   none: "No memory",
-  working: "This conversation",
+  working: "This conversation and your notes",
 };
 
 const PROFILE_DEFAULTS = {
@@ -1139,7 +1139,7 @@ function renderEditor(state) {
     element,
     "Memory it can read",
     selectControl(state, "memory_scope", MEMORY_SCOPE_LABELS),
-    "Whether the agent sees the conversation it is answering in.",
+    "Whether the agent sees the conversation it is answering in and your memory notes.",
   );
   element.appendChild(renderToolChoices(state));
   const timeout = document.createElement("input");

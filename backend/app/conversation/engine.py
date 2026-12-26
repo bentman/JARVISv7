@@ -13,7 +13,12 @@ from uuid import uuid4
 
 import numpy as np
 from backend.app.actions.boundaries import ActionCancelledError
-from backend.app.actions.catalog import MEMORY_SEARCH, SEARCH_PRIVATE_WEB, SEARCH_PUBLIC_WEB
+from backend.app.actions.catalog import (
+    MEMORY_NOTE_SAVE,
+    MEMORY_SEARCH,
+    SEARCH_PRIVATE_WEB,
+    SEARCH_PUBLIC_WEB,
+)
 from backend.app.actions.contracts import (
     ActionCancellationRecord,
     ApprovalAuditRecord,
@@ -30,7 +35,12 @@ from backend.app.agents.schema import AgentProfile
 from backend.app.artifacts.turn_artifact import TurnArtifact
 from backend.app.cognition.prompt_assembler import assemble_prompt_envelope
 from backend.app.cognition.prompt_chat_renderer import render_flat_prompt
-from backend.app.cognition.prompt_envelope import PromptEnvelope, PromptSegment, fit_history
+from backend.app.cognition.prompt_envelope import (
+    PromptEnvelope,
+    PromptSegment,
+    fit_history,
+    note_before_request,
+)
 from backend.app.cognition.responder import sanitize_for_tts
 from backend.app.cognition.search_policy import (
     CANCEL_REPLY,
@@ -46,13 +56,16 @@ from backend.app.cognition.search_policy import (
 from backend.app.cognition.tool_policy import (
     MAX_TURN_TOOL_CALLS,
     MEMORY_TOOL,
+    NOTE_TOOL,
     ground_tool_prompt,
     offer_memory,
+    offer_notes,
     tool_offer_budget,
 )
 from backend.app.conversation.session_manager import SessionManager
 from backend.app.conversation.states import ConversationState
 from backend.app.conversation.turn_manager import PhaseObserver, TurnContext
+from backend.app.memory.notes import MemoryNotes, saved_line, without_saved_lines
 from backend.app.runtimes.internetsearch.page_reader import SearchCancelledError
 from backend.app.runtimes.llm.base import LLMBase, ToolCall, ToolCallResult, ToolDefinition
 from backend.app.runtimes.stt.barge_in import BargeInDetector
@@ -181,6 +194,7 @@ class TurnEngine:
         capability_service: CapabilityService | None = None,
         extension_runtime: Any | None = None,
         agent_registry: Any | None = None,
+        notes: MemoryNotes | None = None,
     ) -> None:
         self.stt = stt
         self.tts = tts
@@ -196,6 +210,7 @@ class TurnEngine:
         self.capability_service = capability_service
         self.extension_runtime = extension_runtime
         self.agent_registry = agent_registry
+        self.notes = notes
         self._extension_operation = None
         self._agent_operation = None
         self._active_context: TurnContext | None = None
@@ -429,14 +444,11 @@ class TurnEngine:
     def _agent_envelope(
         self, context: TurnContext, profile: AgentProfile, prompt: str
     ) -> PromptEnvelope:
-        """The agent's prompt, with the conversation so far when its scope allows it."""
-        history = (
-            self.session_manager.history()
-            if profile.memory_scope == "working" and self.session_manager is not None
-            else []
-        )
+        """The agent's prompt, with the conversation and notes when its scope allows them."""
+        remembers = profile.memory_scope == "working"
+        history = self._history() if remembers else []
         envelope = assemble_prompt_envelope(
-            prompt, history=history,
+            prompt, history=history, notes=self._notes_text() if remembers else "",
         ).with_segment(PromptSegment(
             authority="application",
             content_type="instruction",
@@ -758,9 +770,10 @@ class TurnEngine:
         self._emit_hook("transcript_committed", context)
         try:
             context.advance(ConversationState.REASONING)
-            history = self.session_manager.history() if self.session_manager is not None else []
+            history = self._history()
             prompt_envelope = fit_history(
-                assemble_prompt_envelope(transcript, history=history), self.llm, _history_reserve(self.llm),
+                assemble_prompt_envelope(transcript, history=history, notes=self._notes_text()),
+                self.llm, _history_reserve(self.llm),
             )
 
             llm_started_at = time.perf_counter()
@@ -883,6 +896,8 @@ class TurnEngine:
         if routed is not None:
             return routed, envelope
         response, grounded = self._respond_with_tools(context, transcript, envelope)
+        if MEMORY_NOTE_SAVE not in context.tools_invoked:
+            response = without_saved_lines(response)
         return response.strip(), grounded
 
     def _settle_search(
@@ -922,6 +937,23 @@ class TurnEngine:
         return (
             self.capability_service is not None and self.llm.supports_tool_calling()
             and self._ready(MEMORY_SEARCH)
+        )
+
+    def _history(self) -> list[dict[str, str]]:
+        if self.session_manager is None:
+            return []
+        return [
+            {**message, "content": without_saved_lines(message["content"])} if message["role"] == "assistant" else message
+            for message in self.session_manager.history()
+        ]
+
+    def _notes_text(self) -> str:
+        return self.notes.read() if self.notes is not None else ""
+
+    def _notes_offered(self) -> bool:
+        return (
+            self.notes is not None and self.capability_service is not None
+            and self.llm.supports_tool_calling() and self._ready(MEMORY_NOTE_SAVE)
         )
 
     def _ready(self, capability_id: str) -> bool:
@@ -984,6 +1016,8 @@ class TurnEngine:
         """Answer, offering eligible capabilities when the runtime can call tools."""
         tools = self._tool_definitions(envelope)
         offered = envelope
+        if self._notes_offered():
+            offered, tools = offer_notes(offered), (NOTE_TOOL, *tools)
         if self._memory_offered():
             offered, tools = offer_memory(offered), (MEMORY_TOOL, *tools)
         if self._search_offered(transcript):
@@ -1003,6 +1037,8 @@ class TurnEngine:
         if result.call.name in {tool.name for tool in SEARCH_TOOLS} and SEARCH_TOOLS[0] in tools:
             return self._search_call(context, envelope, result.call)
         call = result.call
+        if call.name == NOTE_TOOL.name and NOTE_TOOL in tools:
+            return self._remember(context, transcript, envelope, call)
         if call.name == MEMORY_TOOL.name:
             call = ToolCall(MEMORY_SEARCH, call.arguments)
         response = self._run_selected_tool(context, envelope, call)
@@ -1012,6 +1048,26 @@ class TurnEngine:
         if grounded is None:
             return "That action returned more than I can reason over in one turn.", envelope
         return self.llm.generate_envelope(grounded), grounded
+
+    def _remember(
+        self, context: TurnContext, transcript: str, envelope: PromptEnvelope, call: Any
+    ) -> tuple[str, PromptEnvelope]:
+        """Save the note, answer the message, and always say what was saved."""
+        note = str(call.arguments.get("note") or "")
+        if self.search_gate.has_secret(f"{transcript}\n{note}"):
+            return "I don't keep passwords or keys in your memory notes.", envelope
+        response = self._run_selected_tool(context, envelope, ToolCall(MEMORY_NOTE_SAVE, {"note": note}))
+        if response is not None:
+            return response, envelope
+        assert self._last_tool_result is not None
+        saved = self._last_tool_result[1]["saved"]
+        self._last_tool_result = None
+        noted = note_before_request(envelope, (
+            f"This was just saved to the user's memory notes: {saved}\n"
+            "The app tells them so. Reply to their message."
+        ))
+        answer = without_saved_lines(self.llm.generate_envelope(noted))
+        return f"{answer}\n\n{saved_line(saved)}".strip(), noted
 
     def _run_selected_tool(
         self, context: TurnContext, envelope: PromptEnvelope, call: Any

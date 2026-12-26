@@ -457,6 +457,15 @@ pub fn list_conversations(client: &Client, base_url: &str) -> Result<String, Str
     api_response(operation, response)
 }
 
+pub fn open_memory_notes(client: &Client, base_url: &str) -> Result<String, String> {
+    let operation = "POST /memory/notes";
+    let response = client
+        .post(format!("{base_url}/memory/notes"))
+        .send()
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
+}
+
 pub fn open_conversation(client: &Client, base_url: &str, session_id: &str) -> Result<String, String> {
     let operation = "POST /session/open";
     let response = client

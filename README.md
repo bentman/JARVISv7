@@ -160,6 +160,8 @@ Hardware acceleration is welcome. Hardware fan fiction is not.
 
 Every conversation is saved on this computer. JARVISv7 continues the last one on startup, the desktop lists the earlier ones to continue or delete, and the model can search all of them when asked about something said before.
 
+What it should always know about you lives in one short file, `data/memory/MEMORY.md`. It adds to it when you ask it to remember something, says what it saved, and you can edit the file yourself from the desktop's **Memory** button.
+
 > It remembers more than before. It does not yet have a soul. Please stop checking.
 
 * * *

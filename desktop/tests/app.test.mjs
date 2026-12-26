@@ -695,6 +695,8 @@ test("saved conversations must be continued, started and deleted from the list, 
     await app.until(() => log().includes(turns["session-0"]), "the reopened conversation");
     assert.ok(!log().includes(turns["session-1"]), "the previous conversation must leave the log");
 
+    app.$("#open-memory").click();
+    await app.until(() => app.calls.some((call) => call.command === "open_memory_notes"), "the notes to open");
     app.$("#new-conversation").click();
     await app.until(() => !log().includes(turns["session-0"]), "an empty log for a new conversation");
     assert.equal(text(app, "#session-id"), "session-2");

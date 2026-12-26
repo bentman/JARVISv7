@@ -90,6 +90,10 @@ backend/.venv/bin/python scripts/provision.py explain
 backend/.venv/bin/python scripts/provision.py dry-run
 ```
 
+## Memory
+
+The desktop's **Memory** button opens your notes, `data/memory/MEMORY.md`, in your editor. Every conversation reads them, so keep them short; JARVIS uses the first 4,000 characters. Ask it to remember something and it adds a line and tells you. Edit or delete lines at any time.
+
 ## Models
 
 Open **Advanced Controls -> Models** in the desktop app.

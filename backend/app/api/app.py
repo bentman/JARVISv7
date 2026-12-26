@@ -12,6 +12,7 @@ from backend.app.core.settings import SETTING_ENV_CLASSIFICATION, Settings, load
 from backend.app.extensions.store import ExtensionOverlayStore
 from backend.app.hardware.preflight import PreflightResult
 from backend.app.memory.index import ConversationIndex
+from backend.app.memory.notes import MemoryNotes
 from backend.app.routing.runtime_selector import SelectionTrace
 from backend.app.runtimes.llm.base import LLMBase
 from backend.app.runtimes.stt.barge_in import BargeInDetector
@@ -100,7 +101,12 @@ def build_engine(state: ApiState, session_manager: SessionManager | None = None)
         capability_service=getattr(state, "capability_service", None),
         extension_runtime=getattr(state, "extension_runtime", None),
         agent_registry=getattr(state, "agent_registry", None),
+        notes=_memory_notes(),
     )
+
+
+def _memory_notes() -> MemoryNotes:
+    return MemoryNotes(DATA_DIR / "memory" / "MEMORY.md")
 
 
 def _search_secrets(settings: Settings) -> tuple[str, ...]:
@@ -148,6 +154,7 @@ def build_startup_state() -> ApiState:
         observe=lambda: observe_capabilities(
             settings_provider=load_settings,
             conversation_index_present=True,
+            memory_notes_present=True,
             store_factory=SecretStore,
             operator_config_keys=operator_config.keys,
             env_file=ENV_FILE,
@@ -156,6 +163,7 @@ def build_startup_state() -> ApiState:
         ),
         handlers=build_capability_handlers(
             conversation_index=ConversationIndex(session_manager.turns_base_dir),
+            memory_notes=_memory_notes(),
             operator_config=operator_config,
             store_factory=SecretStore,
             env_file=ENV_FILE,
@@ -188,6 +196,7 @@ def build_startup_state() -> ApiState:
         capability_service=capability_service,
         extension_runtime=extension_runtime,
         agent_registry=agent_registry,
+        notes=_memory_notes(),
     )
     session_service: SessionService
     session_service = SessionService(

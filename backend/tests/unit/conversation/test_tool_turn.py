@@ -12,6 +12,7 @@ from backend.app.cognition.prompt_chat_renderer import render_flat_prompt
 from backend.app.conversation.engine import TurnEngine
 from backend.app.conversation.session_manager import SessionManager
 from backend.app.memory.index import ConversationIndex
+from backend.app.memory.notes import MemoryNotes
 from backend.app.runtimes.llm.base import LLMBase, ToolCall, ToolCallResult
 from backend.app.services.capability_service import CapabilityService, build_capability_handlers
 from backend.app.services.llm_execution_coordinator import LLMExecutionCoordinator
@@ -473,11 +474,44 @@ def test_an_agent_reads_the_conversation_only_when_its_scope_allows(tmp_path, sc
     engine, _ = _agent_engine(
         tmp_path, model, {"notes": (["router_selected"], "none")}, fields={"notes": {"memory_scope": scope}},
     )
+    engine.notes = MemoryNotes(tmp_path / "MEMORY.md")
+    engine.notes.add("Keeps bees.")
     engine.run_text_turn("hello there")
 
     engine.run_text_turn("Notes, tidy these bullets")
 
     assert bool(model.grounded[-1].history) is (scope == "working")
+    assert ("Keeps bees." in render_flat_prompt(model.grounded[-1])) is (scope == "working")
+
+
+def test_the_model_saves_a_note_says_so_and_later_turns_read_it(tmp_path):
+    notes = MemoryNotes(tmp_path / "MEMORY.md")
+    capabilities = CapabilityService(
+        observe=lambda: CapabilityObservation(memory_notes_present=True),
+        handlers=build_capability_handlers(memory_notes=notes),
+    )
+    model = ToolModel(call=ToolCall("remember", {"note": "Prefers metric units."}), answer="Will do.")
+    manager = SessionManager(session_id="now", turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions")
+    engine = TurnEngine(
+        stt=None, tts=None, llm=model, session_manager=manager, capability_service=capabilities, notes=notes,
+    )
+
+    saved = engine.run_text_turn("I prefer metric units.")
+
+    assert saved.response_text == "Will do.\n\nSaved to memory: Prefers metric units."
+    assert manager.turn_artifacts[0].tools_invoked == ["memory-note-save"]
+
+    # The user owns the file, so the next turn reads what is in it now.
+    notes.path.write_text(notes.path.read_text(encoding="utf-8") + "- Lives in Leeds.\n", encoding="utf-8")
+    engine.run_text_turn("How far is a mile?")
+    assert "Lives in Leeds." in manager.turn_artifacts[1].final_prompt_text
+    model.answer = "Sure. Saved to memory: Lives on Mars."
+    assert engine.run_text_turn("I live on Mars.").response_text == "Sure."
+    model.call = ToolCall("remember", {"note": "password: hunter2"})
+
+    refused = engine.run_text_turn("Remember my password: hunter2")
+
+    assert "hunter2" not in notes.read() and "Saved to memory" not in refused.response_text
 
 
 def test_the_model_can_look_up_an_earlier_conversation(tmp_path):

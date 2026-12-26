@@ -5,10 +5,12 @@ from dataclasses import asdict
 from backend.app.actions import catalog
 from backend.app.api.dependencies import get_optional_capability_service
 from backend.app.api.schemas.config import (
+    MemoryNotesResponse,
     OperatorConfigResponse,
     OperatorConfigWriteRequest,
     OperatorConfigWriteResponse,
 )
+from backend.app.memory.notes import MemoryNotes
 from backend.app.services.capability_service import CapabilityService, execute_operator_action
 from backend.app.services.operator_config_service import (
     ENV_FILE,
@@ -53,3 +55,9 @@ def write_operator_config(
         )
     )
     return OperatorConfigWriteResponse.model_validate(asdict(view))
+
+
+@router.post("/memory/notes", response_model=MemoryNotesResponse)
+def open_memory_notes() -> MemoryNotesResponse:
+    """Name the notes file for the desktop to open, creating it when there is none."""
+    return MemoryNotesResponse(path=str(MemoryNotes().ensure()))

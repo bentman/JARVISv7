@@ -32,3 +32,6 @@ class OperatorConfigRejectedField(BaseModel):
 class OperatorConfigWriteResponse(BaseModel):
     written: list[str]
     rejected: list[OperatorConfigRejectedField]
+
+class MemoryNotesResponse(BaseModel):
+    path: str

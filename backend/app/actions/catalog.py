@@ -20,6 +20,7 @@ AgentCapabilityRecord = tuple[
 SEARCH_PUBLIC_WEB = "search-public-web"
 SEARCH_PRIVATE_WEB = "search-private-web"
 MEMORY_SEARCH = "memory-search"
+MEMORY_NOTE_SAVE = "memory-note-save"
 SECRET_STORE_ROTATE = "secret-store-rotate"
 LOCAL_MODEL_CHOOSE = "local-model-choose"
 LOCAL_MODEL_SETTINGS = "local-model-settings"
@@ -41,6 +42,7 @@ SEARCH_UNAVAILABLE = (
     "No web search provider is enabled. Enable DDGS, SearXNG, or Tavily in operator configuration."
 )
 MEMORY_UNAVAILABLE = "The saved conversations cannot be searched."
+NOTES_UNAVAILABLE = "The memory notes cannot be written."
 SECRET_STORE_LOCKED = "The secret store is locked; complete or roll back the key rotation."
 SECRET_STORE_UNAVAILABLE = "The operator database is unavailable."
 EXTENSION_CATALOG_UNAVAILABLE = "The extension catalog is unavailable."
@@ -64,6 +66,7 @@ _MODEL_ID = {"type": "string", "minLength": 1, "maxLength": 300}
 class CapabilityObservation:
     search_providers: tuple[tuple[str, bool], ...] = ()
     conversation_index_present: bool = False
+    memory_notes_present: bool = False
     secret_store_present: bool = False
     secret_store_locked: bool = False
     operator_config_present: bool = False
@@ -165,7 +168,28 @@ def _search(observation: CapabilityObservation) -> tuple[CapabilityDescriptor, .
 
 def _memory(observation: CapabilityObservation) -> tuple[CapabilityDescriptor, ...]:
     present = observation.conversation_index_present
+    writable = observation.memory_notes_present
     return (
+        _capability(
+            MEMORY_NOTE_SAVE,
+            "local_write",
+            source="builtin",
+            provenance="backend.app.memory.notes",
+            input_schema={
+                "type": "object",
+                "properties": {"note": {"type": "string", "minLength": 1, "maxLength": 512}},
+                "required": ["note"],
+                "additionalProperties": False,
+            },
+            result_schema={"type": "object", "properties": {"saved": {"type": "string"}}},
+            readiness="ready" if writable else "unavailable",
+            availability="available" if writable else "disabled",
+            execution_owner="backend.app.memory.notes.MemoryNotes",
+            timeout_policy={"timeout_ms": MEMORY_TIMEOUT_MS},
+            cancellation_policy={"cancellable": False, "owner": "MemoryNotes"},
+            unavailable_explanation="" if writable else NOTES_UNAVAILABLE,
+            approval_mode="turn_boundary",
+        ),
         _capability(
             MEMORY_SEARCH,
             "local_read",

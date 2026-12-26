@@ -319,6 +319,14 @@ const conversationList = createConversationList({
   onError: (message) => showError(message),
 });
 
+document.querySelector("#open-memory").addEventListener("click", async () => {
+  try {
+    await api.openMemoryNotes();
+  } catch (error) {
+    showError(errorMessage(error, "Your memory notes could not be opened."));
+  }
+});
+
 function appendMessage(role, text) {
   conversation.note(role, text);
 }

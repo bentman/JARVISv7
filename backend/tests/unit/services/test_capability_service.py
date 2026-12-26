@@ -81,6 +81,7 @@ def test_every_operator_drivable_capability_has_an_executor_or_names_its_owner()
     instance = service()
     instance._handlers = build_capability_handlers(
         conversation_index=object(),
+        memory_notes=object(),
         operator_config=object(),
         store_factory=lambda: object(),
         env_file=object(),

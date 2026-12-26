@@ -10,6 +10,7 @@ from backend.app.actions.contracts import validate_arguments
 READY = CapabilityObservation(
     search_providers=(("ddgs", True), ("searxng", True)),
     conversation_index_present=True,
+    memory_notes_present=True,
     secret_store_present=True,
     operator_config_present=True,
     extension_catalog_present=True,
