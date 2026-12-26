@@ -124,7 +124,7 @@ test("every advanced-control category must be registered, including Agents and M
     };
   }
   const advancedCategories = [
-    advancedCategory("providers"),
+    advancedCategory("models"),
     advancedCategory("settings", true),
     advancedCategory("memory"),
     advancedCategory("actions"),
@@ -140,7 +140,7 @@ test("every advanced-control category must be registered, including Agents and M
   });
   assert.deepEqual(
     coordinator.categoryIds(),
-    ["providers", "settings", "memory", "actions", "extensions", "agents"],
+    ["models", "settings", "memory", "actions", "extensions", "agents"],
     "every advanced-control category must be registered, including Agents and Models",
   );
   assert.equal(coordinator.activeCategoryId(), "settings", "the rail must report which category is showing");

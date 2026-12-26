@@ -16,7 +16,6 @@ if str(REPO_ROOT) not in sys.path:
 from backend.app.core.capabilities import HardwareProfile
 from backend.app.core.logging import configure_logging, emit_host_fingerprint
 from backend.app.core.paths import REPO_ROOT as APP_REPO_ROOT
-from backend.app.core.settings import load_settings
 from backend.app.hardware.llama_runtime import (
     LlamaRuntimeError,
     host_servers,
@@ -216,11 +215,6 @@ def _run_server_install(command: list[str], environment: dict[str, str]) -> int:
 
 def _ensure_llm_server(profile: HardwareProfile, *, install: bool) -> int:
     """Install the host's LLM server when it is missing, trying llama.cpp when GenieX cannot be installed."""
-    # The dotenv package may have been installed by this same run.
-    importlib.invalidate_caches()
-    if not load_settings().use_local_model:
-        print("llm_server=not required (USE_LOCAL_MODEL=false)")
-        return 0
     for command in host_servers(profile):
         try:
             print(f"llm_server={_installed_llm_server(profile, command)}")

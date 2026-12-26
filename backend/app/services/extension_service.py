@@ -291,7 +291,6 @@ def observe_extensions(
     *,
     settings_provider: Callable[[], Any],
     personality_provider: Callable[[], Any],
-    provider_store_factory: Callable[[], Any] | None = None,
     capability_service_provider: Callable[[], Any] | None = None,
     operator_config_keys: tuple[str, ...] = (),
     config_dir: Path | None = None,
@@ -300,7 +299,6 @@ def observe_extensions(
     agent_registry_provider: Callable[[], Any] | None = None,
 ) -> ExtensionObservation:
     from backend.app.core.settings import SETTING_ENV_CLASSIFICATION
-    from backend.app.services.llm_provider_profiles import SecretStoreLockedError
 
     settings = settings_provider()
     personality = personality_provider()
@@ -316,20 +314,6 @@ def observe_extensions(
     personality_errors = tuple(
         (error.profile_path, error.reason) for error in getattr(personality, "errors", [])
     )
-
-    providers: tuple[tuple[str, str, str, bool], ...] = ()
-    store_locked = False
-    if provider_store_factory is not None:
-        try:
-            profiles = provider_store_factory().list_profiles(settings)
-            providers = tuple(
-                (profile.profile_id, profile.name, profile.readiness_state, profile.builtin)
-                for profile in profiles
-            )
-        except SecretStoreLockedError:
-            store_locked = True
-        except Exception:
-            providers = ()
 
     capabilities: tuple[tuple[str, str, str, str], ...] = ()
     if capability_service_provider is not None:
@@ -365,8 +349,6 @@ def observe_extensions(
         ),
         personalities=personalities,
         personality_errors=personality_errors,
-        providers=providers,
-        provider_store_locked=store_locked,
         search_providers=(
             ("ddgs", bool(getattr(settings, "use_ddgs", False))),
             ("searxng", bool(getattr(settings, "use_searxng", False))),

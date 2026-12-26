@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import wave
-from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -10,16 +9,13 @@ from backend.app.conversation.engine import TurnEngine
 from backend.app.conversation.states import ConversationState
 from backend.app.personality.loader import load_default_personality
 from backend.app.runtimes.llm.local_runtime import LlamaCppLLM
-from backend.app.runtimes.llm.ollama_runtime import OllamaLLM
 from backend.app.runtimes.stt.base import STTBase
 from backend.app.runtimes.stt.onnx_whisper_runtime import OnnxWhisperRuntime
 from backend.app.runtimes.tts.tts_runtime import NullTTSRuntime
 from backend.tests.conftest import (
     LLAMA_CPP_READY_PROMPT,
     SKIP_UNLESS_LIVE,
-    SKIP_UNLESS_OLLAMA,
     assert_llama_cpp_ready_contract,
-    ollama_base_url,
 )
 
 FIXTURE_PATH = Path(__file__).resolve().parents[2] / "fixtures" / "hello_world.wav"
@@ -34,11 +30,6 @@ class UnusedSTT(STTBase):
 
     def is_available(self) -> bool:
         return False
-
-
-@dataclass(frozen=True)
-class OllamaTurnCase:
-    mode: str
 
 
 def _load_mono_pcm16_wav(path: Path) -> tuple[np.ndarray, int]:
@@ -82,39 +73,17 @@ def _text_engine(llm: LlamaCppLLM) -> TurnEngine:
     )
 
 
-@pytest.mark.parametrize(
-    "case",
-    [
-        pytest.param(OllamaTurnCase(mode="text"), id="text"),
-        pytest.param(OllamaTurnCase(mode="voice"), marks=pytest.mark.stt, id="voice"),
-    ],
-)
 @pytest.mark.live
 @pytest.mark.turn
-@pytest.mark.requires_ollama
+@pytest.mark.stt
+@pytest.mark.llm
+@pytest.mark.requires_llama_cpp
 @pytest.mark.skipif(SKIP_UNLESS_LIVE, reason="JARVISV7_LIVE_TESTS not set")
-@pytest.mark.skipif(SKIP_UNLESS_OLLAMA, reason="OLLAMA_BASE_URL not set")
-def test_ollama_turn_returns_response(case: OllamaTurnCase):
-    llm = OllamaLLM(base_url=ollama_base_url())
-    if case.mode == "text":
-        engine = TurnEngine(
-            stt=UnusedSTT(),
-            tts=NullTTSRuntime(reason="text turn does not use TTS"),
-            llm=llm,
-            personality=load_default_personality(),
-        )
-        result = engine.run_text_turn("Reply with exactly: ready")
-
-        assert result.final_state == ConversationState.IDLE
-        assert result.response_text is not None
-        assert result.response_text.strip()
-        assert result.failure_reason is None
-        return
-
+def test_voice_turn_returns_response_via_llama_cpp(live_llama_cpp_sidecar):
     engine = TurnEngine(
         stt=OnnxWhisperRuntime(device="cpu"),
-        tts=NullTTSRuntime(reason="text turn does not use TTS"),
-        llm=llm,
+        tts=NullTTSRuntime(reason="TTS runtime is unavailable"),
+        llm=_live_llama_cpp_runtime(live_llama_cpp_sidecar),
         personality=load_default_personality(),
     )
     audio, sample_rate = _load_mono_pcm16_wav(FIXTURE_PATH)

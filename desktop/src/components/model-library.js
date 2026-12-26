@@ -337,10 +337,9 @@ export function createModelLibrary(initial, handlers, callbacks = {}) {
       models.find((model) => model.model_id === shownId) ||
       models.find((model) => model.model_id === payload.selected_model_id) ||
       models[0];
-    const notes = [
-      payload.note && `${payload.note.charAt(0).toUpperCase()}${payload.note.slice(1)}.`,
-      callbacks.firstAnswer && `${callbacks.firstAnswer} answers first in Connections, so these models are used only if it fails.`,
-    ].filter(Boolean).map((text) => element("p", text, "panel-help"));
+    const notes = payload.note
+      ? [element("p", `${payload.note.charAt(0).toUpperCase()}${payload.note.slice(1)}.`, "panel-help")]
+      : [];
     if (!shown) {
       root.replaceChildren(...notes, element("p", "No models were found on this computer.", "panel-empty"));
       return;

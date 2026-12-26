@@ -56,12 +56,6 @@ def _llm_runtime_trace(state: ApiState) -> tuple[tuple[str, bool, str], Selectio
         reason = runtime_reason or (
             trace.degraded_reason if trace is not None and trace.degraded_reason else readiness[2]
         )
-    if runtime_name == "llama.cpp":
-        degraded_reason = runtime_reason or reason
-    elif available and trace is not None:
-        degraded_reason = trace.degraded_reason
-    else:
-        degraded_reason = runtime_reason or (trace.degraded_reason if trace is not None else None)
     if trace is None:
         return (str(device or "unknown"), available, reason), trace
     refreshed = SelectionTrace(
@@ -73,7 +67,7 @@ def _llm_runtime_trace(state: ApiState) -> tuple[tuple[str, bool, str], Selectio
         accelerator=accelerator,
         base_url=getattr(state.llm, "base_url", trace.base_url),
         selected_reason=getattr(state.llm, "selected_reason", trace.selected_reason),
-        degraded_reason=degraded_reason,
+        degraded_reason=runtime_reason or reason,
     )
     return (str(device or "unknown"), available, reason), refreshed
 
@@ -118,19 +112,12 @@ def build_readiness_response(state: ApiState) -> ReadinessResponse:
     # surface disagreeing with the backend it is reporting on.
     unready = sorted(name for name in REQUIRED_FAMILIES if not readiness_values.get(name, (None, False, None))[1])
     status = "ready" if not state.preflight.probe_errors and not unready else "degraded"
-    selection = getattr(state.llm, "selection", None)
-    profiles = getattr(state.llm, "profiles", {})
-    active_profile = profiles.get(getattr(selection, "primary_profile_id", ""))
     return ReadinessResponse(
         status=status,
         profile_id=state.profile.profile_id,
         arch=state.profile.arch,
         active_personality_profile_id=state.personality.profile_id,
         active_llm_runtime=state.llm.runtime_name(),
-        active_llm_profile_id=getattr(selection, "primary_profile_id", None),
-        active_llm_provider=getattr(active_profile, "kind", state.llm.runtime_name()),
-        cloud_escalation_enabled=bool(getattr(selection, "cloud_escalation_enabled", False)),
-        cloud_escalation_profile_id=getattr(selection, "cloud_profile_id", None),
         requires_degraded_mode=state.report.flags.requires_degraded_mode,
         families={
             name: _family_readiness(

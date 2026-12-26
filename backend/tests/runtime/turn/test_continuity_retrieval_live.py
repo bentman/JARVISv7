@@ -15,15 +15,12 @@ from backend.app.memory.retrieval import RetrievedFact
 from backend.app.memory.write_policy import WritePolicy
 from backend.app.personality.loader import load_default_personality
 from backend.app.runtimes.llm.local_runtime import LlamaCppLLM
-from backend.app.runtimes.llm.ollama_runtime import OllamaLLM
 from backend.app.runtimes.stt.base import STTBase
 from backend.app.runtimes.tts.tts_runtime import NullTTSRuntime
 from backend.tests.conftest import (
     LLAMA_CPP_READY_PROMPT,
     SKIP_UNLESS_LIVE,
-    SKIP_UNLESS_OLLAMA,
     assert_llama_cpp_ready_contract,
-    ollama_base_url,
 )
 
 FIXTURE_PATH = Path(__file__).resolve().parents[2] / "fixtures" / "hello_world.wav"
@@ -87,7 +84,7 @@ def _text_engine(llm: LlamaCppLLM, *, session_manager: SessionManager | None = N
     )
 
 
-def _engine(tmp_path: Path, preflight, profile) -> tuple[TurnEngine, SessionManager]:
+def _engine(tmp_path: Path, preflight, profile, llm: LlamaCppLLM) -> tuple[TurnEngine, SessionManager]:
     session_manager = SessionManager(
         session_id="runtime-multiturn-session",
         turns_base_dir=tmp_path / "turns",
@@ -104,7 +101,7 @@ def _engine(tmp_path: Path, preflight, profile) -> tuple[TurnEngine, SessionMana
     engine = TurnEngine(
         stt=stt,
         tts=NullTTSRuntime(reason="continuity test uses explicit TTS degradation"),
-        llm=OllamaLLM(base_url=ollama_base_url()),
+        llm=llm,
         personality=PersonalityProfile(
             profile_id="runtime-c4",
             display_name="JARVIS",
@@ -129,9 +126,9 @@ def _engine(tmp_path: Path, preflight, profile) -> tuple[TurnEngine, SessionMana
 
 
 def _run_two_spoken_turns(
-    tmp_path: Path, preflight, profile
+    tmp_path: Path, preflight, profile, llm: LlamaCppLLM
 ) -> tuple[TurnResult, TurnResult, SessionManager]:
-    engine, session_manager = _engine(tmp_path, preflight, profile)
+    engine, session_manager = _engine(tmp_path, preflight, profile, llm)
     audio, sample_rate = _load_mono_pcm16_wav(FIXTURE_PATH)
     first = engine.run_voice_turn(audio, sample_rate)
 
@@ -182,13 +179,17 @@ def test_text_turn_latest_request_beats_prior_turn_with_continuity(live_llama_cp
 @pytest.mark.turn
 @pytest.mark.stt
 @pytest.mark.tts
-@pytest.mark.requires_ollama
+@pytest.mark.requires_llama_cpp
 @pytest.mark.skipif(SKIP_UNLESS_LIVE, reason="JARVISV7_LIVE_TESTS not set")
-@pytest.mark.skipif(SKIP_UNLESS_OLLAMA, reason="OLLAMA_BASE_URL not set")
 def test_two_spoken_turns_in_one_session_write_artifacts_and_inject_memory(
-    preflight_fixture, profiler_fixture, tmp_path: Path
+    preflight_fixture, profiler_fixture, live_llama_cpp_sidecar, tmp_path: Path
 ):
-    first, second, session_manager = _run_two_spoken_turns(tmp_path, preflight_fixture, profiler_fixture.profile)
+    first, second, session_manager = _run_two_spoken_turns(
+        tmp_path,
+        preflight_fixture,
+        profiler_fixture.profile,
+        _live_llama_cpp_runtime(live_llama_cpp_sidecar),
+    )
 
     _assert_completed_degraded_voice_turn(first, "hello")
     _assert_completed_degraded_voice_turn(second, "jarvis")
@@ -207,11 +208,11 @@ def test_two_spoken_turns_in_one_session_write_artifacts_and_inject_memory(
 @pytest.mark.parametrize(
     "case",
     [
-        pytest.param(RetrievalCase("episodic-write"), marks=pytest.mark.requires_ollama, id="episodic-write"),
+        pytest.param(RetrievalCase("episodic-write"), marks=pytest.mark.requires_llama_cpp, id="episodic-write"),
         pytest.param(RetrievalCase("retrieve-recent"), id="retrieve-recent"),
         pytest.param(
             RetrievalCase("retrieved-memory-refs"),
-            marks=pytest.mark.requires_ollama,
+            marks=pytest.mark.requires_llama_cpp,
             id="retrieved-memory-refs",
         ),
     ],
@@ -219,16 +220,14 @@ def test_two_spoken_turns_in_one_session_write_artifacts_and_inject_memory(
 @pytest.mark.live
 @pytest.mark.turn
 @pytest.mark.skipif(SKIP_UNLESS_LIVE, reason="JARVISV7_LIVE_TESTS not set")
-def test_retrieval_memory_paths(case: RetrievalCase, tmp_path: Path) -> None:
+def test_retrieval_memory_paths(case: RetrievalCase, request: pytest.FixtureRequest, tmp_path: Path) -> None:
     if case.name == "episodic-write":
-        if SKIP_UNLESS_OLLAMA:
-            pytest.skip("OLLAMA_BASE_URL not set")
         manager = SessionManager(session_id="retrieval-live-1", turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions")
         episodic = EpisodicMemory(base_dir=tmp_path / "episodic", sessions_base_dir=tmp_path / "sessions")
         engine = TurnEngine(
             stt=UnusedSTT(),
             tts=NullTTSRuntime(reason="not used"),
-            llm=OllamaLLM(base_url=ollama_base_url()),
+            llm=_live_llama_cpp_runtime(request.getfixturevalue("live_llama_cpp_sidecar")),
             personality=load_default_personality(),
             session_manager=manager,
             episodic=episodic,
@@ -260,8 +259,6 @@ def test_retrieval_memory_paths(case: RetrievalCase, tmp_path: Path) -> None:
         assert out[0].turn_id == "prior-turn"
         return
 
-    if SKIP_UNLESS_OLLAMA:
-        pytest.skip("OLLAMA_BASE_URL not set")
     manager = SessionManager(session_id="retrieval-live-2", turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions")
     episodic = EpisodicMemory(base_dir=tmp_path / "episodic", sessions_base_dir=tmp_path / "sessions")
     prior_session_dir = tmp_path / "episodic" / "prior-session"
@@ -283,7 +280,7 @@ def test_retrieval_memory_paths(case: RetrievalCase, tmp_path: Path) -> None:
     engine = TurnEngine(
         stt=UnusedSTT(),
         tts=NullTTSRuntime(reason="not used"),
-        llm=OllamaLLM(base_url=ollama_base_url()),
+        llm=_live_llama_cpp_runtime(request.getfixturevalue("live_llama_cpp_sidecar")),
         personality=load_default_personality(),
         session_manager=manager,
         episodic=episodic,

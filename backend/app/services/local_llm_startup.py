@@ -13,11 +13,13 @@ from backend.app.models.llm_profiles import (
     resolve_llm_serve_profile,
     server_origin,
 )
+from backend.app.routing.runtime_selector import SelectionTrace
+from backend.app.runtimes.llm.base import LLMBase, UnavailableLLM
 from backend.app.runtimes.llm.local_runtime import GenieXLLM, LlamaCppLLM, reply_timeout
 from backend.app.services.geniex_server import load_model
-from backend.app.services.llm_provider_profiles import LLMProviderProfileStore
 from backend.app.services.local_llm_sidecar import LocalLLMSidecarService, LocalLLMSidecarStatus
 from backend.app.services.model_library import ModelLibrary
+from backend.app.services.secret_store import SecretStore
 
 _ORIGINAL_GET = httpx.get
 
@@ -32,6 +34,23 @@ class ManagedLocalLLMStartup:
     resolution: LLMServeProfileResolution | None = None
     degraded_reason: str | None = None
 
+    def llm(self) -> LLMBase:
+        return self.runtime or UnavailableLLM(self.degraded_reason or "managed llama.cpp is unavailable")
+
+    def trace(self) -> SelectionTrace:
+        resolution = self.resolution
+        return SelectionTrace(
+            runtime_name=self.llm().runtime_name(),
+            reason="managed local model",
+            model_id=getattr(self.runtime, "model", None),
+            route=getattr(resolution, "route", None),
+            serve_profile_id=getattr(resolution, "serve_profile_id", None),
+            accelerator=getattr(resolution, "accelerator", None),
+            base_url=getattr(resolution, "base_url", None),
+            selected_reason=getattr(resolution, "selected_reason", None),
+            degraded_reason=self.degraded_reason,
+        )
+
 
 def prepare_managed_local_llm(
     profile: HardwareProfile,
@@ -45,13 +64,7 @@ def prepare_managed_local_llm(
     library: ModelLibrary | None = None,
 ) -> ManagedLocalLLMStartup:
     resolved_settings = settings or load_settings()
-    if not resolved_settings.use_local_model:
-        return ManagedLocalLLMStartup(
-            runtime=None,
-            degraded_reason="local model disabled",
-        )
-
-    library = library or ModelLibrary(LLMProviderProfileStore(), resolved_settings)
+    library = library or ModelLibrary(SecretStore(), resolved_settings)
     choice = library.choice()
     if choice.model is None:
         return ManagedLocalLLMStartup(

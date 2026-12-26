@@ -8,7 +8,7 @@ export const backendDiagnostics = readFileSync(new URL("../src/components/backen
 export const desktopPolling = readFileSync(new URL("../src/components/desktop-polling.js", import.meta.url), "utf8");
 export const degradedList = readFileSync(new URL("../src/components/degraded-list.js", import.meta.url), "utf8");
 export const settingsPanel = readFileSync(new URL("../src/components/settings-panel.js", import.meta.url), "utf8");
-export const llmProviderSettings = readFileSync(new URL("../src/components/llm-provider-settings.js", import.meta.url), "utf8");
+export const modelsPanel = readFileSync(new URL("../src/components/models-panel.js", import.meta.url), "utf8");
 export const memoryPanel = readFileSync(new URL("../src/components/memory-panel.js", import.meta.url), "utf8");
 export const actionsPanel = readFileSync(new URL("../src/components/actions-panel.js", import.meta.url), "utf8");
 export const extensionsPanel = readFileSync(new URL("../src/components/extensions-panel.js", import.meta.url), "utf8");
@@ -191,7 +191,6 @@ export function desktopResponses() {
     start_wake_monitor: { ...wake, monitoring: true, active: true },
     stop_wake_monitor: "",
     submit_text: { final_state: "IDLE", response_text: "Hello.", active_personality_profile_id: "default", profile_epoch: 1 },
-    get_llm_config: { profiles: [], selection: {} },
     get_model_download: { download: null },
     get_hub_token: { source: null },
     get_local_models: { models: [], selected_model_id: "", loaded_model_id: null, note: null },

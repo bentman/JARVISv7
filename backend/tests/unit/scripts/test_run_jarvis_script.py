@@ -65,14 +65,14 @@ def sidecar(context: StartupContext, llm: _LLM, monkeypatch: pytest.MonkeyPatch)
     server = _Sidecar()
     trace = SelectionTrace("small-llm", "selected", model_id="small-model")
 
-    def prepare(profile: object, preflight: object, *, flags: object) -> SimpleNamespace:
-        assert (profile, preflight, flags) == (context.profile, context.preflight, context.report.flags)
-        return SimpleNamespace(runtime=llm, sidecar=server, trace=trace)
+    def prepare(profile: object, *, flags: object) -> SimpleNamespace:
+        assert (profile, flags) == (context.profile, context.report.flags)
+        return SimpleNamespace(llm=lambda: llm, sidecar=server, trace=lambda: trace)
 
     monkeypatch.setattr(run_jarvis, "load_startup_context", lambda: context)
     monkeypatch.setattr(run_jarvis, "select_stt_runtime", lambda preflight, profile: _STT())
     monkeypatch.setattr(run_jarvis, "select_tts_runtime", lambda preflight, profile: _TTS())
-    monkeypatch.setattr(run_jarvis, "prepare_llm_providers", prepare)
+    monkeypatch.setattr(run_jarvis, "prepare_managed_local_llm", prepare)
     monkeypatch.setattr(run_jarvis.voice_service, "capture_audio", lambda duration_s: (np.zeros(160), 16000))
     return server
 
@@ -82,7 +82,7 @@ def test_the_startup_plan_is_shown_without_starting_anything(
     context: StartupContext, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], option: str
 ) -> None:
     monkeypatch.setattr(run_jarvis, "load_startup_context", lambda: context)
-    monkeypatch.setattr(run_jarvis, "prepare_llm_providers", lambda *args, **kwargs: pytest.fail("a model was started"))
+    monkeypatch.setattr(run_jarvis, "prepare_managed_local_llm", lambda *args, **kwargs: pytest.fail("a model was started"))
 
     assert run_jarvis.main([option]) == 0
 

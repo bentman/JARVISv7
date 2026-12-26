@@ -103,7 +103,6 @@ export function createApiClient(invoke) {
     selectPersonality: async (profileId) => parseJson(await invoke("select_personality", { profileId })),
     getOperatorConfig: async () => parseJson(await invoke("get_operator_config")),
     writeOperatorConfig: async (fields) => parseJson(await invoke("write_operator_config", { fields })),
-    getLlmConfig: () => invokeMemory(invoke, "get_llm_config"),
     getLocalModels: () => invokeMemory(invoke, "get_local_models"),
     chooseLocalModel: (modelId) => invokeMemory(invoke, "choose_local_model", { modelId }),
     saveLocalModelSettings: (modelId, settings) =>
@@ -121,13 +120,6 @@ export function createApiClient(invoke) {
       invokeMemory(invoke, "start_model_download", { repository, quantization }),
     startDrafterDownload: (drafterId) => invokeMemory(invoke, "start_drafter_download", { drafterId }),
     cancelModelDownload: () => invokeMemory(invoke, "cancel_model_download"),
-    createLlmProfile: (profile) => invokeMemory(invoke, "create_llm_profile", { profile }),
-    updateLlmProfile: (profileId, profile) =>
-      invokeMemory(invoke, "update_llm_profile", { profileId, profile }),
-    deleteLlmProfile: (profileId) => invokeMemory(invoke, "delete_llm_profile", { profileId }),
-    testLlmProfile: (profileId, payload = null) =>
-      invokeMemory(invoke, "test_llm_profile", { profileId, payload }),
-    updateLlmSelection: (selection) => invokeMemory(invoke, "update_llm_selection", { selection }),
     rotateSecretStoreKey: () => invokeMemory(invoke, "rotate_secret_store_key"),
     getMemoryPolicy: () => invokeMemory(invoke, "get_memory_policy"),
     getMemoryLayers: () => invokeMemory(invoke, "get_memory_layers"),

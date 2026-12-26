@@ -16,7 +16,6 @@ SEARCH_DISABLED = (
     "No web search provider is enabled. Enable DDGS, SearXNG, or Tavily in operator configuration."
 )
 PERSONALITY_DISABLED = "This personality profile declares enabled: false and cannot be selected."
-PROVIDER_LOCKED = "The provider secret store is locked; complete or roll back the key rotation."
 SKILL_SCRIPTS_DISABLED = (
     "This skill declares scripts. Script execution requires a privileged_execution capability, "
     "and none is registered."
@@ -46,8 +45,6 @@ class ExtensionObservation:
     settings: tuple[tuple[str, str], ...] = ()
     personalities: tuple[tuple[str, str, bool, str], ...] = ()
     personality_errors: tuple[tuple[str, str], ...] = ()
-    providers: tuple[tuple[str, str, str, bool], ...] = ()
-    provider_store_locked: bool = False
     search_providers: tuple[tuple[str, bool], ...] = ()
     prompts: tuple[PromptTemplate, ...] = ()
     prompt_errors: tuple[PromptTemplateError, ...] = ()
@@ -69,7 +66,6 @@ def build_extension_descriptors(
     records: list[tuple[str, ObservedRecord]] = []
     records += [("setting", record) for record in _settings(observation)]
     records += [("personality", record) for record in _personalities(observation)]
-    records += [("provider", record) for record in _providers(observation)]
     records += [("search_provider", record) for record in _search_providers(observation)]
     records += [("prompt", record) for record in _prompts(observation)]
     records += [("skill", record) for record in _skills(observation)]
@@ -161,26 +157,6 @@ def _personalities(observation: ExtensionObservation) -> list[ObservedRecord]:
         )
         for profile_id, display_name, enabled, source in observation.personalities
     ]
-
-
-def _providers(observation: ExtensionObservation) -> list[ObservedRecord]:
-    locked = observation.provider_store_locked
-    records = []
-    for profile_id, name, readiness_state, builtin in observation.providers:
-        degraded = readiness_state == "credential_required"
-        records.append(
-            ObservedRecord(
-                local_id=profile_id.replace(":", "-"),
-                display_name=name,
-                source="data/operator.sqlite" if not builtin else "builtin",
-                provenance="application" if builtin else "operator",
-                trust="application" if builtin else "operator",
-                readiness="degraded" if degraded or locked else "ready",
-                availability="misconfigured" if locked else "available",
-                unavailable_explanation=PROVIDER_LOCKED if locked else "",
-            )
-        )
-    return records
 
 
 def _search_providers(observation: ExtensionObservation) -> list[ObservedRecord]:

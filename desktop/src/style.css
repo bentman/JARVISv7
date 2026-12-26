@@ -705,16 +705,6 @@ dd {
   color: var(--color-failed);
 }
 
-.readiness-escalation {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: var(--space-1);
-  padding-left: var(--space-5);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-
 .service-status-row {
   display: grid;
   grid-template-columns: auto 1fr auto;
@@ -1390,8 +1380,7 @@ button.chip:hover:not(:disabled) {
 .extensions-panel:not([hidden]),
 .agents-panel:not([hidden]),
 .model-library:not([hidden]),
-.model-explorer:not([hidden]),
-.model-provider-settings:not([hidden]) {
+.model-explorer:not([hidden]) {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -1405,14 +1394,12 @@ button.chip:hover:not(:disabled) {
 
 .advanced-panel-detail > section > *,
 .model-library > *,
-.model-explorer > *,
-.model-provider-settings > * {
+.model-explorer > * {
   flex: none;
 }
 
 .advanced-panel-detail > section > .model-library,
-.advanced-panel-detail > section > .model-explorer,
-.advanced-panel-detail > section > .model-provider-settings {
+.advanced-panel-detail > section > .model-explorer {
   flex: 1 0 auto;
   min-height: 0;
 }
@@ -1613,7 +1600,6 @@ button.chip:hover:not(:disabled) {
 .memory-filters select,
 .extensions-filters input,
 .extensions-filters select,
-.model-route select,
 .tool-filter-input {
   width: 100%;
   min-width: 0;
@@ -1990,75 +1976,6 @@ legend {
   color: var(--color-text-primary);
 }
 
-.model-route {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-4);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.model-route-step {
-  position: relative;
-  padding-top: var(--space-5);
-}
-
-.model-route-step::before {
-  content: "";
-  position: absolute;
-  top: 3px;
-  left: 0;
-  z-index: 1;
-  width: 10px;
-  height: 10px;
-  box-sizing: border-box;
-  background: var(--color-accent);
-  border: 2px solid var(--color-accent);
-  border-radius: var(--radius-pill);
-}
-
-.model-route-step::after {
-  content: "";
-  position: absolute;
-  top: 7px;
-  left: 10px;
-  right: calc(-1 * var(--space-4));
-  height: 2px;
-  background: var(--color-border-strong);
-}
-
-.model-route-step:last-child::after {
-  display: none;
-}
-
-/* A hollow stop is one the question never reaches. */
-.model-route-step:has(option[value=""]:checked)::before,
-.model-route-cloud:has(input:not(:checked))::before {
-  background: var(--color-bg-panel);
-  border-color: var(--color-border-strong);
-}
-
-.model-route-cloud > div {
-  display: grid;
-  gap: var(--space-1);
-}
-
-.model-route-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-}
-
-.model-route-footer button {
-  flex: none;
-}
-
-.model-select-dropdown {
-  margin-bottom: var(--space-1);
-}
-
 /* Settings */
 
 .settings-panel form {
@@ -2311,8 +2228,7 @@ legend {
     height: auto;
   }
 
-  .advanced-panel-detail .panel-split,
-  .model-route {
+  .advanced-panel-detail .panel-split {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: none;
   }
@@ -2325,18 +2241,5 @@ legend {
     max-height: 45vh;
     border-right: 0;
     border-bottom: var(--border-width) solid var(--color-border);
-  }
-
-  .model-route-step::after {
-    top: 10px;
-    bottom: calc(-1 * var(--space-4));
-    left: 4px;
-    right: auto;
-    width: 2px;
-    height: auto;
-  }
-
-  .model-route-step {
-    padding: 0 0 0 var(--space-5);
   }
 }

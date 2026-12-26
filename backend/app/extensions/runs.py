@@ -9,12 +9,12 @@ from uuid import uuid4
 
 from backend.app.actions.boundaries import ActionOperation
 from backend.app.services.capability_service import utc_now_iso
-from backend.app.services.llm_provider_profiles import LLMProviderProfileStore
+from backend.app.services.secret_store import SecretStore
 
 
 class ExtensionRuns:
     def __init__(self, db_path: Path | None = None) -> None:
-        self.store = LLMProviderProfileStore(db_path=db_path)
+        self.store = SecretStore(db_path=db_path)
         self._lock = threading.RLock()
         self._answers: dict[str, tuple[threading.Event, dict[str, Any]]] = {}
         for row in self.list():
@@ -107,7 +107,7 @@ class McpSnapshots:
     """
 
     def __init__(self, db_path: Path | None = None, store: Any = None) -> None:
-        self.store = store or LLMProviderProfileStore(db_path=db_path)
+        self.store = store or SecretStore(db_path=db_path)
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.store.db_path, timeout=10)

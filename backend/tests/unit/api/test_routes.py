@@ -208,8 +208,10 @@ def test_the_app_starts_answers_and_shuts_down_cleanly(
         "select_stt_runtime": lambda preflight, profile: _STT(),
         "select_tts_runtime": lambda preflight, profile: _TTS(),
         "select_wake_runtime": lambda preflight, profile: _WakeRuntime(),
-        "prepare_llm_providers": lambda profile, preflight, *, flags, settings: SimpleNamespace(
-            runtime=_LLM(), sidecar=sidecar, trace=SelectionTrace("small-llm", "selected", selected_reason="first choice")
+        "prepare_managed_local_llm": lambda profile, *, flags, settings: SimpleNamespace(
+            llm=_LLM,
+            sidecar=sidecar,
+            trace=lambda: SelectionTrace("small-llm", "selected", selected_reason="first choice"),
         ),
         "ResidentAudioStream": lambda: mic,
         "CacheManager": lambda: None,
@@ -221,7 +223,7 @@ def test_the_app_starts_answers_and_shuts_down_cleanly(
     }
     for name, stand_in in stand_ins.items():
         monkeypatch.setattr(app_module, name, stand_in)
-    for module in ("extensions.store", "services.extension_runtime_service", "services.llm_provider_profiles"):
+    for module in ("extensions.store", "services.extension_runtime_service", "services.secret_store"):
         monkeypatch.setattr(f"backend.app.{module}.DATA_DIR", tmp_path)
 
     state = app_module.build_startup_state()
@@ -230,7 +232,7 @@ def test_the_app_starts_answers_and_shuts_down_cleanly(
         for path in (
             "/readiness", "/status/desktop", "/actions/capabilities", "/agents", "/extensions", "/personality/list",
             "/memory/policy", "/memory/layers", "/memory/retention/policy", "/memory/curation/status",
-            "/config/llm", "/daemon/status",
+            "/daemon/status",
         ):
             assert client.get(path).status_code == 200, path
         # The first session and a later one both reach the same model and memory.
@@ -322,19 +324,6 @@ def test_readiness_says_what_is_running_and_what_is_missing(client: TestClient, 
             {"ready": False, "reason": "sidecar is not running", "degraded_reason": "sidecar is not running"},
             id="the server died",
         ),
-        pytest.param(
-            _LLM("ollama"),
-            SelectionTrace("ollama", "ollama available", degraded_reason="no local model"),
-            {"ready": True, "reason": "ollama available", "degraded_reason": "no local model"},
-            id="Ollama stands in for the local model",
-        ),
-        pytest.param(
-            _LLM("openai_compatible", available=False, reason="provider request failed"),
-            SelectionTrace("openai_compatible", "selected", accelerator="external", base_url="http://127.0.0.1:8080/v1"),
-            {"ready": False, "reason": "provider request failed", "device": "external",
-             "base_url": "http://127.0.0.1:8080/v1", "degraded_reason": "provider request failed"},
-            id="an outside server stopped answering",
-        ),
     ],
 )
 def test_readiness_shows_the_language_model_as_it_is_now(
@@ -348,20 +337,6 @@ def test_readiness_shows_the_language_model_as_it_is_now(
     assert {key: family[key] for key in shown} == shown
     assert payload["active_llm_runtime"] == family["runtime"] == llm.name
     assert payload["status"] == ("ready" if llm.available else "degraded")
-
-
-def test_readiness_names_the_chosen_provider_and_cloud_escalation(client: TestClient, state: ApiState) -> None:
-    state.llm = _LLM(
-        selection=SimpleNamespace(
-            primary_profile_id="mine", cloud_escalation_enabled=True, cloud_profile_id="cloud"
-        ),
-        profiles={"mine": SimpleNamespace(kind="ollama")},
-    )
-
-    payload = client.get("/readiness").json()
-
-    assert (payload["active_llm_profile_id"], payload["active_llm_provider"]) == ("mine", "ollama")
-    assert (payload["cloud_escalation_enabled"], payload["cloud_escalation_profile_id"]) == (True, "cloud")
 
 
 def test_personalities_are_listed_and_a_broken_one_is_explained(

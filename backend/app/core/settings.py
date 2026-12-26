@@ -9,16 +9,9 @@ ENV_FILE = REPO_ROOT / ".env"
 ENV_EXAMPLE_FILE = REPO_ROOT / ".env.example"
 
 SETTING_ENV_CLASSIFICATION: dict[str, str] = {
-    "USE_LOCAL_MODEL": "primary",
     "LLM_SERVE_PORT": "services",
     "JARVIS_SECRET_STORE_KEY": "secret",
     "JARVIS_SECRET_STORE_PREVIOUS_KEY": "secret",
-    "USE_OLLAMA": "primary",
-    "OLLAMA_BASE_URL": "advanced",
-    "JARVISV7_OLLAMA_URL": "compatibility",
-    "OLLAMA_MODEL": "primary",
-    "OLLAMA_NUM_CTX": "advanced",
-    "OLLAMA_KEEP_ALIVE": "advanced",
     "RESIDENT_VOICE_SPEECH_RMS_THRESHOLD": "advanced",
     "RESIDENT_VOICE_NO_SPEECH_TIMEOUT_SECONDS": "advanced",
     "RESIDENT_VOICE_SILENCE_END_SECONDS": "advanced",
@@ -90,15 +83,9 @@ def _env_str(name: str, default: str | None = None) -> str | None:
 class Settings:
     """Static, environment-independent defaults. Use load_settings() to read .env/.env.example."""
 
-    use_local_model: bool = True
     llm_serve_port: int = 8080
     jarvis_secret_store_key: str | None = None
     jarvis_secret_store_previous_key: str | None = None
-    use_ollama: bool = False
-    ollama_base_url: str = "http://127.0.0.1:11434"
-    ollama_model: str | None = "phi4-mini"
-    ollama_num_ctx: int | None = 8192
-    ollama_keep_alive: str = "5m"
     resident_voice_speech_rms_threshold: float = 0.012
     resident_voice_no_speech_timeout_seconds: float = 5.0
     resident_voice_silence_end_seconds: float = 0.5
@@ -125,18 +112,11 @@ def load_settings() -> Settings:
 
     searxng_port = _env_int("SEARXNG_PORT") or 8888
     searxng_base_url = _env_str("SEARXNG_BASE_URL") or f"http://127.0.0.1:{searxng_port}"
-    ollama_base_url = _env_str("OLLAMA_BASE_URL") or _env_str("JARVISV7_OLLAMA_URL") or "http://127.0.0.1:11434"
 
     return Settings(
-        use_local_model=_env_bool("USE_LOCAL_MODEL", True),
         llm_serve_port=_env_int("LLM_SERVE_PORT") or 8080,
         jarvis_secret_store_key=_env_str("JARVIS_SECRET_STORE_KEY"),
         jarvis_secret_store_previous_key=_env_str("JARVIS_SECRET_STORE_PREVIOUS_KEY"),
-        use_ollama=_env_bool("USE_OLLAMA", False),
-        ollama_base_url=ollama_base_url,
-        ollama_model=_env_str("OLLAMA_MODEL", "phi4-mini"),
-        ollama_num_ctx=_env_int("OLLAMA_NUM_CTX") or 8192,
-        ollama_keep_alive=_env_str("OLLAMA_KEEP_ALIVE", "5m") or "5m",
         resident_voice_speech_rms_threshold=_env_float("RESIDENT_VOICE_SPEECH_RMS_THRESHOLD") or 0.012,
         resident_voice_no_speech_timeout_seconds=_env_float("RESIDENT_VOICE_NO_SPEECH_TIMEOUT_SECONDS") or 5.0,
         resident_voice_silence_end_seconds=_env_float("RESIDENT_VOICE_SILENCE_END_SECONDS") or 0.5,

@@ -7,7 +7,6 @@ from types import SimpleNamespace
 
 import pytest
 from backend.app.core.capabilities import CapabilityFlags, FullCapabilityReport, HardwareProfile
-from backend.app.core.settings import Settings
 from backend.app.hardware.llama_runtime import LlamaRuntimeError
 from scripts import provision
 
@@ -20,7 +19,6 @@ SNAPDRAGON = HardwareProfile(os_name="windows", arch="arm64", npu_available=True
 
 @pytest.fixture(autouse=True)
 def _nothing_is_installed_for_real(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(provision, "load_settings", lambda: Settings(use_local_model=True))
     monkeypatch.setattr(provision, "_installed_llm_server", lambda *_args: "present")
     monkeypatch.setattr(provision, "_run_pip_install", lambda *_args: pytest.fail("packages must not be installed"))
     monkeypatch.setattr(provision, "_run_server_install", lambda *_args: pytest.fail("a server must not be installed"))
@@ -172,8 +170,3 @@ def test_install_adds_the_hosts_missing_llm_server(
         # Running setup again does not repeat an install that worked.
         assert provision.main(["install"]) == 0
         assert calls.count(installs[-1]) == 1
-
-    monkeypatch.setattr(provision, "load_settings", lambda: Settings(use_local_model=False))
-    calls.clear()
-    assert provision.main(["install"]) == 0
-    assert calls == []

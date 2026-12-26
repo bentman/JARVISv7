@@ -6,7 +6,6 @@ import shutil
 from functools import lru_cache
 from types import SimpleNamespace
 
-import httpx
 import pytest
 from backend.app.core.capabilities import CapabilityFlags, HardwareProfile
 from backend.app.core.settings import load_settings
@@ -14,10 +13,10 @@ from backend.app.hardware.preflight import PreflightResult, run_preflight
 from backend.app.hardware.provisioning import resolve_required_extras
 from backend.app.models.llm_profiles import resolve_llm_serve_profile
 from backend.app.runtimes.llm.local_runtime import LlamaCppLLM
-from backend.app.services.llm_provider_profiles import LLMProviderProfileStore
 from backend.app.services.local_llm_sidecar import LocalLLMSidecarService
 from backend.app.services.local_llm_startup import load_llama_model, wait_for_llama_cpp_ready
 from backend.app.services.model_library import ModelLibrary
+from backend.app.services.secret_store import SecretStore
 
 
 def _load_profiler():
@@ -56,10 +55,6 @@ def _observed_installed_extras() -> list[str]:
     return resolve_required_extras(_profile_report().profile)
 
 
-def ollama_base_url() -> str:
-    return load_settings().ollama_base_url.strip()
-
-
 @lru_cache(maxsize=1)
 def _settings():
     return load_settings()
@@ -70,20 +65,6 @@ SKIP_UNLESS_ARM64 = _profile_report().profile.arch != "arm64"
 SKIP_UNLESS_CUDA = not _has_token("ep:CUDAExecutionProvider") or _has_token("dll:cudnn:MISSING")
 SKIP_UNLESS_DIRECTML = not _has_token("ep:DmlExecutionProvider")
 SKIP_UNLESS_QNN = not _has_token("ep:QNNExecutionProvider")
-def _is_ollama_running() -> bool:
-    url = ollama_base_url()
-    if not url:
-        return False
-    try:
-        resp = httpx.get(url.rstrip("/") + "/", timeout=0.5)
-        return resp.status_code == 200
-    except Exception:
-        return False
-
-
-_ollama_run = _is_ollama_running()
-
-SKIP_UNLESS_OLLAMA = not _ollama_run
 SKIP_UNLESS_REDIS = shutil.which("redis-server") is None
 SKIP_UNLESS_SEARXNG = shutil.which("searxng") is None
 SKIP_UNLESS_DOCKER = shutil.which("docker") is None
@@ -124,7 +105,7 @@ def preflight_fixture():
 @pytest.fixture(scope="session")
 def live_llama_cpp_sidecar(profiler_fixture):
     settings = _settings()
-    library = ModelLibrary(LLMProviderProfileStore(), settings)
+    library = ModelLibrary(SecretStore(), settings)
     choice = library.choice()
     if choice.model is None:
         pytest.skip(f"requires the selected local model: {choice.note}")

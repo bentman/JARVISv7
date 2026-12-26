@@ -46,9 +46,8 @@ from backend.app.services.daemon_registry import DaemonRegistry
 from backend.app.services.extension_runtime_service import ExtensionRuntimeService
 from backend.app.services.extension_service import ExtensionService, observe_extensions
 from backend.app.services.llm_execution_coordinator import LLMExecutionCoordinator
-from backend.app.services.llm_provider_profiles import LLMProviderProfileStore
-from backend.app.services.llm_provider_service import prepare_llm_providers
 from backend.app.services.local_llm_sidecar import LocalLLMSidecarService
+from backend.app.services.local_llm_startup import prepare_managed_local_llm
 from backend.app.services.memory_curation_processor import ReviewOnlyMemoryCurationProcessor
 from backend.app.services.memory_curation_service import MemoryCurationService
 from backend.app.services.memory_service import MemoryService
@@ -60,6 +59,7 @@ from backend.app.services.resident_voice_invocation import (
     resident_interruption_chunks,
 )
 from backend.app.services.search_service import SearchService
+from backend.app.services.secret_store import SecretStore
 from backend.app.services.session_service import SessionService
 from backend.app.services.startup_context import ReadinessMap, load_startup_context
 from backend.app.services.utterance_segmenter import (
@@ -155,14 +155,9 @@ def build_startup_state() -> ApiState:
     tts = select_tts_runtime(preflight, profile)
     tts.warmup()
     settings = load_settings()
-    llm_startup = prepare_llm_providers(
-        profile,
-        preflight,
-        flags=report.flags,
-        settings=settings,
-    )
-    llm = llm_startup.runtime
-    llm_trace = llm_startup.trace
+    llm_startup = prepare_managed_local_llm(profile, flags=report.flags, settings=settings)
+    llm = llm_startup.llm()
+    llm_trace = llm_startup.trace()
     session_manager = SessionManager()
     cache_manager = CacheManager()
     episodic_memory = EpisodicMemory()
@@ -183,7 +178,7 @@ def build_startup_state() -> ApiState:
         observe=lambda: observe_capabilities(
             settings_provider=load_settings,
             memory_service_provider=lambda: memory_service,
-            provider_store_factory=LLMProviderProfileStore,
+            store_factory=SecretStore,
             operator_config_keys=operator_config.keys,
             env_file=ENV_FILE,
             extension_catalog_present=True,
@@ -192,7 +187,7 @@ def build_startup_state() -> ApiState:
         handlers=build_capability_handlers(
             memory_service_provider=lambda: memory_service,
             operator_config=operator_config,
-            provider_store_factory=LLMProviderProfileStore,
+            store_factory=SecretStore,
             env_file=ENV_FILE,
             model_downloads=model_downloads,
             loaded_model_provider=lambda: loaded_model_id(state),
@@ -204,7 +199,6 @@ def build_startup_state() -> ApiState:
         observe=lambda: observe_extensions(
             settings_provider=load_settings,
             personality_provider=list_personality_profiles_with_errors,
-            provider_store_factory=LLMProviderProfileStore,
             capability_service_provider=lambda: capability_service,
             runtime_provider=lambda: extension_runtime,
             operator_config_keys=operator_config.keys,

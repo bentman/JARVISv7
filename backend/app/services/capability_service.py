@@ -1053,7 +1053,7 @@ def build_capability_handlers(
     *,
     memory_service_provider: Callable[[], Any],
     operator_config: Any = None,
-    provider_store_factory: Callable[[], Any] | None = None,
+    store_factory: Callable[[], Any] | None = None,
     env_file: Any = None,
     model_downloads: Any = None,
     loaded_model_provider: Callable[[], str | None] = lambda: None,
@@ -1096,59 +1096,19 @@ def build_capability_handlers(
 
         handlers[catalog.OPERATOR_CONFIG_WRITE] = write_operator_config
 
-    if provider_store_factory is not None:
-        def profile_write(
-            arguments: dict[str, Any], _operation: ActionOperation
-        ) -> dict[str, Any]:
-            arguments = dict(arguments)
-            profile_id = arguments.pop("profile_id", None)
-            store = provider_store_factory()
-            profile = (
-                store.update_profile(profile_id, **arguments)
-                if profile_id
-                else store.create_profile(**arguments)
-            )
-            return {"profile_id": profile.profile_id, "readiness_state": profile.readiness_state}
-
-        def profile_delete(
-            arguments: dict[str, Any], _operation: ActionOperation
-        ) -> dict[str, Any]:
-            provider_store_factory().delete_profile(arguments["profile_id"])
-            return {"deleted": True}
-
-        def selection_update(
-            arguments: dict[str, Any], _operation: ActionOperation
-        ) -> dict[str, Any]:
-            return asdict(provider_store_factory().set_selection(**arguments))
-
+    if store_factory is not None:
         def rotate_secret(
             _arguments: dict[str, Any], _operation: ActionOperation
         ) -> dict[str, Any]:
-            provider_store_factory().rotate_key()
+            store_factory().rotate_key()
             return {"rotated": True}
-
-        def connectivity_test(
-            arguments: dict[str, Any], _operation: ActionOperation
-        ) -> dict[str, Any]:
-            from backend.app.services.llm_provider_service import (
-                provider_model_discovery,
-                resolve_provider_test_target,
-            )
-
-            store = provider_store_factory()
-            draft = {key: value for key, value in arguments.items() if key != "profile_id"}
-            profile, api_key = resolve_provider_test_target(store, arguments["profile_id"], draft)
-            if profile.kind == "managed_llama_cpp":
-                return {"status": "configured", "models": []}
-            models = provider_model_discovery(store, profile, api_key=api_key)
-            return {"status": "ready", "models": [item.get("id") for item in models]}
 
         def choose_local_model(
             arguments: dict[str, Any], _operation: ActionOperation
         ) -> dict[str, Any]:
             from backend.app.services.model_library import ModelLibrary
 
-            library = ModelLibrary(provider_store_factory())
+            library = ModelLibrary(store_factory())
             return {"model_id": library.choose(arguments["model_id"])}
 
         def save_local_model_settings(
@@ -1156,7 +1116,7 @@ def build_capability_handlers(
         ) -> dict[str, Any]:
             from backend.app.services.model_library import ModelLibrary
 
-            library = ModelLibrary(provider_store_factory())
+            library = ModelLibrary(store_factory())
             settings, _ = library.save_settings(arguments["model_id"], arguments["settings"])
             return {"model_id": arguments["model_id"], "settings": settings}
 
@@ -1168,7 +1128,7 @@ def build_capability_handlers(
 
             if model_downloads is None:
                 raise CapabilityServiceError(503, "unavailable", "model downloads are unavailable")
-            hub = ModelHub(provider_store_factory())
+            hub = ModelHub(store_factory())
             if drafter_id := arguments.get("drafter_id"):
                 return asdict(model_downloads.start_drafter(hub, drafter_id))
             return asdict(
@@ -1188,7 +1148,7 @@ def build_capability_handlers(
             from backend.app.services.model_library import ModelLibrary
 
             delete_local_model(
-                ModelLibrary(provider_store_factory()),
+                ModelLibrary(store_factory()),
                 arguments["model_id"],
                 run_profiler().profile,
                 loaded_model_provider(),
@@ -1200,7 +1160,7 @@ def build_capability_handlers(
         ) -> dict[str, Any]:
             from backend.app.services.model_hub import ModelHub
 
-            ModelHub(provider_store_factory()).save_token(arguments["token"])
+            ModelHub(store_factory()).save_token(arguments["token"])
             return {"saved": True}
 
         def remove_hub_token(
@@ -1208,7 +1168,7 @@ def build_capability_handlers(
         ) -> dict[str, Any]:
             from backend.app.services.model_hub import ModelHub
 
-            ModelHub(provider_store_factory()).remove_token()
+            ModelHub(store_factory()).remove_token()
             return {"deleted": True}
 
         handlers[catalog.LOCAL_MODEL_DOWNLOAD] = download_local_model
@@ -1217,11 +1177,7 @@ def build_capability_handlers(
         handlers[catalog.MODEL_HUB_TOKEN_DELETE] = remove_hub_token
         handlers[catalog.LOCAL_MODEL_CHOOSE] = choose_local_model
         handlers[catalog.LOCAL_MODEL_SETTINGS] = save_local_model_settings
-        handlers[catalog.PROVIDER_PROFILE_WRITE] = profile_write
-        handlers[catalog.PROVIDER_PROFILE_DELETE] = profile_delete
-        handlers[catalog.PROVIDER_SELECTION_UPDATE] = selection_update
-        handlers[catalog.PROVIDER_SECRET_ROTATE] = rotate_secret
-        handlers[catalog.PROVIDER_CONNECTIVITY_TEST] = connectivity_test
+        handlers[catalog.SECRET_STORE_ROTATE] = rotate_secret
 
     return handlers
 
@@ -1380,33 +1336,21 @@ def observe_capabilities(
     *,
     settings_provider: Callable[[], Any],
     memory_service_provider: Callable[[], Any],
-    provider_store_factory: Callable[[], Any] | None = None,
+    store_factory: Callable[[], Any] | None = None,
     operator_config_keys: tuple[str, ...] = (),
     env_file: Any = None,
     extension_catalog_present: bool = False,
     agent_registry_provider: Callable[[], Any] | None = None,
 ) -> CapabilityObservation:
-    from backend.app.actions.catalog import ProviderObservation
-    from backend.app.services.llm_provider_profiles import SecretStoreLockedError
+    from backend.app.services.secret_store import SecretStoreLockedError
 
     settings = settings_provider()
     memory_service = memory_service_provider()
-    providers: tuple[ProviderObservation, ...] = ()
     store_present = False
     store_locked = False
-    if provider_store_factory is not None:
+    if store_factory is not None:
         try:
-            profiles = provider_store_factory().list_profiles(settings)
-            providers = tuple(
-                ProviderObservation(
-                    profile_id=profile.profile_id,
-                    kind=profile.kind,
-                    readiness_state=profile.readiness_state,
-                    cloud_eligible=profile.cloud_eligible,
-                    builtin=profile.builtin,
-                )
-                for profile in profiles
-            )
+            store_factory()
             store_present = True
         except SecretStoreLockedError:
             store_present, store_locked = True, True
@@ -1431,9 +1375,8 @@ def observe_capabilities(
         ),
         memory_service_present=memory_service is not None,
         memory_curation_present=getattr(memory_service, "curation_service", None) is not None,
-        provider_store_present=store_present,
-        provider_store_locked=store_locked,
-        providers=providers,
+        secret_store_present=store_present,
+        secret_store_locked=store_locked,
         operator_config_present=bool(env_file is not None and env_file.is_file()),
         operator_config_keys=operator_config_keys,
         extension_catalog_present=extension_catalog_present,

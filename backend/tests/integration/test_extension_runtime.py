@@ -16,7 +16,7 @@ from backend.app.conversation.engine import TurnEngine
 from backend.app.conversation.session_manager import SessionManager
 from backend.app.extensions.discovery import definitions_directory
 from backend.app.extensions.plugins import PluginInstaller
-from backend.app.services import llm_provider_profiles
+from backend.app.services import secret_store
 from backend.app.services.capability_service import CapabilityService, CapabilityServiceError
 from backend.app.services.extension_runtime_service import ExtensionRuntimeService
 from fastapi import HTTPException
@@ -26,7 +26,7 @@ def _runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ExtensionRuntim
     repo = tmp_path / "repo"
     (repo / "data").mkdir(parents=True)
     monkeypatch.setattr(boundaries, "REPO_ROOT", repo)
-    monkeypatch.setattr(llm_provider_profiles, "REPO_ROOT", repo)
+    monkeypatch.setattr(secret_store, "REPO_ROOT", repo)
     (repo / ".env").touch()
     config = tmp_path / "config"
     data = repo / "data"

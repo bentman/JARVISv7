@@ -70,22 +70,6 @@ def test_the_wake_word_runs_on_the_cpu() -> None:
 
 
 @pytest.mark.parametrize(
-    ("setting", "device", "why"),
-    [
-        ({"use_local_model": False}, "disabled", "USE_LOCAL_MODEL=false"),
-        ({"use_ollama": True}, "custom", "ollama provider configured"),
-    ],
-)
-def test_the_built_in_model_steps_aside_for_the_operators_choice(setting, device, why) -> None:
-    settings = Settings(**{"use_local_model": True, "use_ollama": False, **setting})  # type: ignore[arg-type]
-
-    selected, ready, reason = derive_llm_device_readiness(_preflight(), PLAIN, settings=settings)
-
-    assert (selected, ready) == (device, False)
-    assert why in reason
-
-
-@pytest.mark.parametrize(
     ("model", "degraded", "expected"),
     [
         (True, None, ("gpu.cuda", True, "selected gpu.cuda")),
@@ -100,7 +84,7 @@ def test_the_local_model_reports_its_device_or_what_stops_it(monkeypatch, model,
         )
 
     monkeypatch.setattr("backend.app.models.llm_profiles.resolve_llm_serve_profile", resolve)
-    settings = Settings(use_local_model=True, use_ollama=False)  # type: ignore[call-arg]
+    settings = Settings()
     choice = SimpleNamespace(model=SimpleNamespace(entry=None) if model else None, note="nothing to serve")
     library = SimpleNamespace(choice=lambda: choice)
 

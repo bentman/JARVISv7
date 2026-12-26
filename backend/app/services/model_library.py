@@ -35,8 +35,8 @@ from backend.app.models.library import (
     validate_overrides,
 )
 from backend.app.models.llm_profiles import LLMServeProfileResolution, launch_options
-from backend.app.services.llm_provider_profiles import LLMProviderProfileStore
 from backend.app.services.local_llm_sidecar import DRAFTER_MIN_CONTEXT, fit_flags
+from backend.app.services.secret_store import SecretStore
 
 # Settings the server reads when it starts; every other one applies to the next reply.
 _LAUNCH_SETTINGS = {
@@ -64,7 +64,7 @@ class DrafterChoice:
 
 
 class ModelLibrary:
-    def __init__(self, store: LLMProviderProfileStore, settings: Settings | None = None) -> None:
+    def __init__(self, store: SecretStore, settings: Settings | None = None) -> None:
         self._store = store
         self._settings = settings or load_settings()
 

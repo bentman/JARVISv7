@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 from backend.app.actions.catalog import (
-    PROVIDER_LOCKED,
+    SECRET_STORE_LOCKED,
     CapabilityObservation,
-    ProviderObservation,
     build_descriptors,
 )
 from backend.app.actions.contracts import validate_arguments
@@ -12,7 +11,7 @@ READY = CapabilityObservation(
     search_providers=(("ddgs", True), ("searxng", True)),
     memory_service_present=True,
     memory_curation_present=True,
-    provider_store_present=True,
+    secret_store_present=True,
     operator_config_present=True,
     extension_catalog_present=True,
     agent_registry_present=True,
@@ -24,9 +23,8 @@ ASKS_FIRST = {
     "local-model-delete",
     "memory-record-forget",
     "model-hub-token-delete",
-    "provider-profile-delete",
-    "provider-secret-rotate",
     "search-private-web",
+    "secret-store-rotate",
 }
 
 
@@ -57,12 +55,11 @@ def test_an_action_is_offered_only_while_what_it_needs_is_there() -> None:
         assert item.unavailable_explanation
 
     partly = CapabilityObservation(
-        search_providers=(("ddgs", True), ("searxng", False)), memory_service_present=True, provider_store_present=True,
-        providers=(ProviderObservation("cloud", "openai", "credential_required", True, False),),
+        search_providers=(("ddgs", True), ("searxng", False)), memory_service_present=True, secret_store_present=True,
     )
-    for capability_id in ("search-public-web", "memory-record-confirm", "provider-profile-write"):
+    for capability_id in ("search-public-web", "memory-record-confirm"):
         assert states(partly)[capability_id] == ("degraded", "available")
 
-    locked = build_descriptors(CapabilityObservation(provider_store_present=True, provider_store_locked=True))
-    write = next(item for item in locked if item.capability_id == "provider-profile-write")
-    assert (write.availability, write.unavailable_explanation) == ("misconfigured", PROVIDER_LOCKED)
+    locked = build_descriptors(CapabilityObservation(secret_store_present=True, secret_store_locked=True))
+    write = next(item for item in locked if item.capability_id == "local-model-choose")
+    assert (write.availability, write.unavailable_explanation) == ("misconfigured", SECRET_STORE_LOCKED)

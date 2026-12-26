@@ -22,8 +22,8 @@ from backend.app.routing.runtime_selector import SelectionTrace
 from backend.app.runtimes.stt.stt_runtime import select_stt_runtime
 from backend.app.runtimes.tts.tts_runtime import select_tts_runtime
 from backend.app.services import turn_service, voice_service
-from backend.app.services.llm_provider_service import prepare_llm_providers
 from backend.app.services.local_llm_sidecar import LocalLLMSidecarService
+from backend.app.services.local_llm_startup import prepare_managed_local_llm
 from backend.app.services.startup_context import load_startup_context, readiness_summary
 
 TEXT_DIAGNOSTIC_PROMPT = "Briefly confirm the JARVIS text path is operational."
@@ -138,15 +138,11 @@ def _mode_name(args: argparse.Namespace) -> str:
 def _build_engine(context: StartupContext) -> TurnEngine:
     stt = select_stt_runtime(context.preflight, context.profile)
     tts = select_tts_runtime(context.preflight, context.profile)
-    llm_startup = prepare_llm_providers(
-        context.profile,
-        context.preflight,
-        flags=context.report.flags,
-    )
+    llm_startup = prepare_managed_local_llm(context.profile, flags=context.report.flags)
     context.local_llm_sidecar = llm_startup.sidecar
-    context.llm_trace = llm_startup.trace
+    context.llm_trace = llm_startup.trace()
     personality = load_default_personality()
-    return TurnEngine(stt=stt, tts=tts, llm=llm_startup.runtime, personality=personality)
+    return TurnEngine(stt=stt, tts=tts, llm=llm_startup.llm(), personality=personality)
 
 
 def _stop_local_llm_sidecar(context: StartupContext) -> None:

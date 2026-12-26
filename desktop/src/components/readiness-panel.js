@@ -13,21 +13,6 @@ const FAMILY_LABELS = {
 
 const FAILED_REASON_TOKENS = ["MISSING", "unavailable"];
 
-function appendCloudEscalation(payload, containerEl) {
-  const escalation = document.createElement("div");
-  escalation.className = "readiness-escalation";
-  const escalationLabel = document.createElement("span");
-  escalationLabel.className = "readiness-escalation-label";
-  escalationLabel.textContent = "Cloud escalation";
-  const escalationValue = document.createElement("span");
-  escalationValue.className = "readiness-escalation-value status-value";
-  const isEnabled = Boolean(payload?.cloud_escalation_enabled);
-  escalationValue.dataset.status = isEnabled ? "positive" : "neutral";
-  escalationValue.textContent = isEnabled ? "On" : "Off";
-  escalation.append(escalationLabel, escalationValue);
-  containerEl.appendChild(escalation);
-}
-
 function orderedFamilies(families) {
   const entries = families || {};
   const ordered = FAMILY_ORDER.filter((name) => entries[name]).map((name) => entries[name]);
@@ -90,5 +75,4 @@ export function renderReadiness(readinessPayload, containerEl) {
     appendFamilyRow(family, list);
   }
   containerEl.appendChild(list);
-  appendCloudEscalation(readinessPayload, containerEl);
 }

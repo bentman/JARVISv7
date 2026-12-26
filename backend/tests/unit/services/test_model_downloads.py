@@ -11,10 +11,10 @@ from backend.app.models import library
 from backend.app.models.gguf import GgufDetails
 from backend.app.models.library import list_local_models
 from backend.app.services import model_downloads, model_hub, model_library
-from backend.app.services.llm_provider_profiles import LLMProviderProfileStore
 from backend.app.services.model_downloads import ModelDownloads, delete_local_model
 from backend.app.services.model_hub import ModelHub, ModelHubError
 from backend.app.services.model_library import ModelLibrary
+from backend.app.services.secret_store import SecretStore
 from backend.tests.unit.models.test_library import write_gguf
 
 _GPU = HardwareProfile(
@@ -53,7 +53,7 @@ def _hub(tmp_path: Path, monkeypatch, files: dict[str, float]) -> ModelHub:
         siblings=[SimpleNamespace(rfilename=name, size=int(size * 1e9)) for name, size in files.items()],
     )
     monkeypatch.setattr(model_hub, "HfApi", lambda token: SimpleNamespace(model_info=lambda *_a, **_k: info))
-    return ModelHub(LLMProviderProfileStore(tmp_path / "operator.sqlite", tmp_path / ".env"))
+    return ModelHub(SecretStore(tmp_path / "operator.sqlite", tmp_path / ".env"))
 
 
 @pytest.mark.parametrize(("profile", "expected"), [(_GPU, "Q5_K_M"), (_NPU, "Q4_0")])
@@ -224,7 +224,7 @@ def test_deleting_one_version_keeps_the_others_and_never_the_model_in_use(
     write_gguf(folder / "snapshots" / "abc" / "M-Q4_K_M.gguf")
     write_gguf(folder / "snapshots" / "older" / "M-Q4_K_M.gguf")
     write_gguf(folder / "snapshots" / "abc" / "M-Q8_0.gguf")
-    models = ModelLibrary(LLMProviderProfileStore(tmp_path / "operator.sqlite", tmp_path / ".env"))
+    models = ModelLibrary(SecretStore(tmp_path / "operator.sqlite", tmp_path / ".env"))
 
     def listed() -> set[str]:
         return {model.model_id for model in list_local_models() if model.store == "huggingface"}
@@ -266,7 +266,7 @@ def test_declared_drafters_are_offered_downloaded_and_kept_while_in_use(
     monkeypatch.setattr(model_library, "draft_methods", lambda: frozenset({"draft-dflash"}))
     monkeypatch.setattr(model_library, "memory_estimate", lambda *_a, **_k: None)
     write_gguf(cache / "models--org--M-GGUF" / "snapshots" / "abc" / "M-Q4_K_M.gguf")
-    store = LLMProviderProfileStore(tmp_path / "operator.sqlite", tmp_path / ".env")
+    store = SecretStore(tmp_path / "operator.sqlite", tmp_path / ".env")
     hub, models = ModelHub(store), ModelLibrary(store)
     model_id, drafter_id = "org/M-GGUF:Q4_K_M", "org/D/m-dflash-Q4_0.gguf"
     model = models.model(model_id)
@@ -318,7 +318,7 @@ def test_a_refused_token_is_not_stored(cache: Path, tmp_path: Path, monkeypatch)
     monkeypatch.delenv("JARVIS_SECRET_STORE_KEY", raising=False)
     monkeypatch.delenv("JARVIS_SECRET_STORE_PREVIOUS_KEY", raising=False)
     (tmp_path / ".env").write_text("", encoding="utf-8")
-    hub = ModelHub(LLMProviderProfileStore(tmp_path / "operator.sqlite", tmp_path / ".env"))
+    hub = ModelHub(SecretStore(tmp_path / "operator.sqlite", tmp_path / ".env"))
 
     def refuse() -> None:
         raise OSError("offline")

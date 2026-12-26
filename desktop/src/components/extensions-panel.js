@@ -10,7 +10,7 @@ const TRUST_TEXT = { application: "built in", operator: "added by you" };
 
 // These come with JARVIS and are managed in their own section or the main window, so the list
 // leaves them out until asked for.
-const MANAGED_ELSEWHERE = ["agent", "capability", "personality", "provider", "search_provider", "setting"];
+const MANAGED_ELSEWHERE = ["agent", "capability", "personality", "search_provider", "setting"];
 const EVERYTHING = "*";
 
 export function extensionStateEnabled(extension, mutationPending) {

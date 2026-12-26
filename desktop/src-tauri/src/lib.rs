@@ -5,8 +5,6 @@ use backend::{
     confirm_memory as backend_confirm_memory,
     correct_memory as backend_correct_memory, create_session,
     decide_action as backend_decide_action,
-    create_llm_profile as backend_create_llm_profile,
-    delete_llm_profile as backend_delete_llm_profile,
     dispute_memory as backend_dispute_memory, drain_memory_curation,
     forget_memory as backend_forget_memory,
     get_action_audit as backend_action_audit,
@@ -55,7 +53,7 @@ use backend::{
     get_model_download as backend_get_model_download,
     start_model_download as backend_start_model_download,
     cancel_model_download as backend_cancel_model_download,
-    choose_local_model as backend_choose_local_model, get_llm_config as backend_llm_config,
+    choose_local_model as backend_choose_local_model,
     get_local_models as backend_local_models,
     save_local_model_settings as backend_save_local_model_settings,
     get_operator_config as backend_operator_config,
@@ -72,10 +70,7 @@ use backend::{
     start_wake_monitor as backend_start_wake_monitor,
     stop_resident_voice_stream as backend_stop_resident_voice_stream,
     stop_wake_monitor as backend_stop_wake_monitor, submit_text_turn,
-    test_llm_profile as backend_test_llm_profile,
     toggle_wake_monitor as backend_toggle_wake_monitor,
-    update_llm_profile as backend_update_llm_profile,
-    update_llm_selection as backend_update_llm_selection,
     update_memory_policy as backend_update_memory_policy, wait_healthy,
     write_operator_config as backend_write_operator_config, BackendProcessManager,
 };
@@ -335,20 +330,6 @@ fn write_operator_config(fields: Value, state: State<'_, DesktopState>) -> Resul
     backend_write_operator_config(&state.http_client, &base_url, fields)
 }
 
-fn required_profile_id(profile_id: String) -> Result<String, String> {
-    let trimmed = profile_id.trim();
-    if trimmed.is_empty() {
-        return Err("LLM profile_id is empty".to_string());
-    }
-    Ok(trimmed.to_string())
-}
-
-#[tauri::command]
-fn get_llm_config(state: State<'_, DesktopState>) -> Result<String, String> {
-    let base_url = backend_base_url(&state)?;
-    backend_llm_config(&state.http_client, &base_url)
-}
-
 #[tauri::command]
 fn get_local_models(state: State<'_, DesktopState>) -> Result<String, String> {
     let base_url = backend_base_url(&state)?;
@@ -530,53 +511,6 @@ async fn start_model_download(
 fn cancel_model_download(state: State<'_, DesktopState>) -> Result<String, String> {
     let base_url = backend_base_url(&state)?;
     backend_cancel_model_download(&state.http_client, &base_url)
-}
-
-#[tauri::command]
-fn create_llm_profile(profile: Value, state: State<'_, DesktopState>) -> Result<String, String> {
-    let base_url = backend_base_url(&state)?;
-    backend_create_llm_profile(&state.http_client, &base_url, profile)
-}
-
-#[tauri::command]
-fn update_llm_profile(
-    profile_id: String,
-    profile: Value,
-    state: State<'_, DesktopState>,
-) -> Result<String, String> {
-    let profile_id = required_profile_id(profile_id)?;
-    let base_url = backend_base_url(&state)?;
-    backend_update_llm_profile(&state.http_client, &base_url, &profile_id, profile)
-}
-
-#[tauri::command]
-fn delete_llm_profile(
-    profile_id: String,
-    state: State<'_, DesktopState>,
-) -> Result<String, String> {
-    let profile_id = required_profile_id(profile_id)?;
-    let base_url = backend_base_url(&state)?;
-    backend_delete_llm_profile(&state.http_client, &base_url, &profile_id)
-}
-
-#[tauri::command]
-fn test_llm_profile(
-    profile_id: String,
-    payload: Option<Value>,
-    state: State<'_, DesktopState>,
-) -> Result<String, String> {
-    let profile_id = required_profile_id(profile_id)?;
-    let base_url = backend_base_url(&state)?;
-    backend_test_llm_profile(&state.http_client, &base_url, &profile_id, payload)
-}
-
-#[tauri::command]
-fn update_llm_selection(
-    selection: Value,
-    state: State<'_, DesktopState>,
-) -> Result<String, String> {
-    let base_url = backend_base_url(&state)?;
-    backend_update_llm_selection(&state.http_client, &base_url, selection)
 }
 
 #[tauri::command]
@@ -1243,7 +1177,6 @@ pub fn run() {
             select_personality,
             get_operator_config,
             write_operator_config,
-            get_llm_config,
             get_local_models,
             choose_local_model,
             save_local_model_settings,
@@ -1259,11 +1192,6 @@ pub fn run() {
             get_model_download,
             start_model_download,
             cancel_model_download,
-            create_llm_profile,
-            update_llm_profile,
-            delete_llm_profile,
-            test_llm_profile,
-            update_llm_selection,
             rotate_secret_store_key,
             get_memory_policy,
             get_memory_layers,

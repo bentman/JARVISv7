@@ -105,7 +105,6 @@ const EFFECT_TEXT = {
   local_write: "Changes local data",
   external_read: "Reads from an external service",
   external_write: "Sends data to an external service",
-  cloud_model: "Sends context to a cloud model",
   privileged_execution: "Runs a program on this computer",
   destructive_action: "Deletes or replaces data",
 };

@@ -55,7 +55,7 @@ export function clearRestartRequired() {
 export function markRestartRequired(scope) {
   restartScopes.add(scope);
   notifyRestartRequiredChange();
-  // Only the operator form is rendered here; a provider-scoped mark must not repaint it.
+  // Only the operator form is rendered here; a model-scoped mark must not repaint it.
   if (activeContainer && scope === "operator") renderPanel(activeContainer, loadedFields);
 }
 

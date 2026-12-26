@@ -3,10 +3,10 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { strict as assert } from "node:assert";
 import { createApiClient } from "../src/api-client.js";
 import { restartScopeDisables } from "../src/components/settings-panel.js";
-import { main, apiClient, settingsPanel, llmProviderSettings, memoryPanel, actionsPanel, extensionsPanel, agentsPanel, backend, lib, index, style, cargoToml, tauriConfig, desktopSource } from "./support.mjs";
+import { main, apiClient, settingsPanel, modelsPanel, memoryPanel, actionsPanel, extensionsPanel, agentsPanel, backend, lib, index, style, cargoToml, tauriConfig, desktopSource } from "./support.mjs";
 
 test("operator panels must render through DOM text APIs and the api client only", async () => {
-  for (const [panel, source] of Object.entries({ agentsPanel, memoryPanel, actionsPanel, extensionsPanel, llmProviderSettings })) {
+  for (const [panel, source] of Object.entries({ agentsPanel, memoryPanel, actionsPanel, extensionsPanel, modelsPanel })) {
     for (const banned of ["innerHTML", "fetch(", "localStorage", "style.display"]) {
       assert.ok(!source.includes(banned), `${panel} must not use ${banned}`);
     }
@@ -68,7 +68,7 @@ test("desktop PTT must not capture WebView microphone audio", async () => {
     index.indexOf("service-status") < index.indexOf("advanced-controls-trigger"),
     "Backend, Readiness and Services must stay above the advanced-control launch button",
   );
-  for (const category of ["providers", "settings", "memory", "actions", "extensions", "agents"]) {
+  for (const category of ["models", "settings", "memory", "actions", "extensions", "agents"]) {
     assert.ok(
       index.includes(`data-category="${category}"`),
       `advanced-control rail missing category: ${category}`,
@@ -124,10 +124,10 @@ test("desktop PTT must not capture WebView microphone audio", async () => {
     !settingsPanel.includes('querySelectorAll("input, select, button")'),
     "an operator-config save must not blanket-disable another category's controls",
   );
-  assert.ok(!settingsPanel.includes("llm-provider-settings.js"), "Models must not be nested inside the operator settings form");
+  assert.ok(!settingsPanel.includes("models-panel.js"), "Models must not be nested inside the operator settings form");
   assert.equal(restartScopeDisables(["operator"], "operator"), true);
-  assert.equal(restartScopeDisables(["operator"], "provider"), false, "restart scopes must not leak across categories");
-  assert.equal(restartScopeDisables(new Set(["provider"]), "provider"), true);
+  assert.equal(restartScopeDisables(["operator"], "model"), false, "restart scopes must not leak across categories");
+  assert.equal(restartScopeDisables(new Set(["model"]), "model"), true);
   assert.equal(restartScopeDisables(null, "operator"), false);
 });
 

@@ -33,9 +33,9 @@ class ExtensionOverlayStore:
         self.schema_error: str | None = None
         try:
             # The provider store owns operator.sqlite's schema and migrations.
-            from backend.app.services.llm_provider_profiles import LLMProviderProfileStore
+            from backend.app.services.secret_store import SecretStore
 
-            LLMProviderProfileStore(db_path=self.db_path)
+            SecretStore(db_path=self.db_path)
         except Exception as exc:
             # A corrupt catalog must degrade with a reason, never kill startup.
             self.schema_error = str(exc)

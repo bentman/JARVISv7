@@ -101,22 +101,6 @@ def derive_tts_device_readiness(
     return ("cpu", False, "import:kokoro_onnx:MISSING; cpu unavailable in slice_a")
 
 
-def _custom_llm_provider_reason(settings: Settings) -> tuple[str, str] | None:
-    """Detect an operator-customized LLM provider that replaces the local model.
-
-    Returns (device_label, reason) when a non-catalog provider is configured,
-    or None when the local model applies.
-    """
-    if not settings.use_local_model:
-        return ("disabled", "local model disabled (USE_LOCAL_MODEL=false)")
-    if settings.use_ollama:
-        return (
-            "custom",
-            f"ollama provider configured ({settings.ollama_base_url}); reported as custom",
-        )
-    return None
-
-
 def derive_llm_device_readiness(
     preflight: PreflightResult,
     profile: HardwareProfile,
@@ -127,18 +111,13 @@ def derive_llm_device_readiness(
 ) -> tuple[str, bool, str]:
     from backend.app.hardware.profiler import derive_capability_flags
     from backend.app.models.llm_profiles import resolve_llm_serve_profile
-    from backend.app.services.llm_provider_profiles import LLMProviderProfileStore
     from backend.app.services.model_library import ModelLibrary
+    from backend.app.services.secret_store import SecretStore
 
     resolved_settings = settings or load_settings()
 
-    custom = _custom_llm_provider_reason(resolved_settings)
-    if custom is not None:
-        device, reason = custom
-        return (device, False, reason)
-
     resolved_flags = flags or derive_capability_flags(profile)
-    choice = (library or ModelLibrary(LLMProviderProfileStore(), resolved_settings)).choice()
+    choice = (library or ModelLibrary(SecretStore(), resolved_settings)).choice()
     if choice.model is None:
         return ("cpu", False, f"Degraded-no-local-model-artifact: {choice.note}")
     resolution = resolve_llm_serve_profile(

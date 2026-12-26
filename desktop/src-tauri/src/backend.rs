@@ -651,15 +651,6 @@ pub fn write_operator_config(
     Ok(body)
 }
 
-pub fn get_llm_config(client: &Client, base_url: &str) -> Result<String, String> {
-    let operation = "GET /config/llm";
-    let response = client
-        .get(format!("{base_url}/config/llm"))
-        .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
-}
-
 pub fn get_local_models(client: &Client, base_url: &str) -> Result<String, String> {
     let operation = "GET /config/llm/models";
     let response = client
@@ -841,78 +832,6 @@ pub fn cancel_model_download(
     let operation = "POST /config/llm/download/cancel";
     let response = client
         .post(format!("{base_url}/config/llm/download/cancel"))
-        .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
-}
-
-pub fn create_llm_profile(
-    client: &Client,
-    base_url: &str,
-    profile: Value,
-) -> Result<String, String> {
-    let operation = "POST /config/llm/profiles";
-    let response = client
-        .post(format!("{base_url}/config/llm/profiles"))
-        .json(&profile)
-        .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
-}
-
-pub fn update_llm_profile(
-    client: &Client,
-    base_url: &str,
-    profile_id: &str,
-    profile: Value,
-) -> Result<String, String> {
-    let operation = "PUT /config/llm/profiles";
-    let response = client
-        .put(format!("{base_url}/config/llm/profiles/{profile_id}"))
-        .json(&profile)
-        .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
-}
-
-pub fn delete_llm_profile(
-    client: &Client,
-    base_url: &str,
-    profile_id: &str,
-) -> Result<String, String> {
-    let operation = "DELETE /config/llm/profiles";
-    let response = client
-        .delete(format!("{base_url}/config/llm/profiles/{profile_id}"))
-        .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
-}
-
-pub fn test_llm_profile(
-    client: &Client,
-    base_url: &str,
-    profile_id: &str,
-    payload: Option<Value>,
-) -> Result<String, String> {
-    let operation = "POST /config/llm/profiles/test";
-    let body = payload.unwrap_or_else(|| json!({}));
-    let response = client
-        .post(format!("{base_url}/config/llm/profiles/{profile_id}/test"))
-        .json(&body)
-        .send()
-        .map_err(|error| memory_transport_error(operation, error))?;
-    memory_response(operation, response)
-}
-
-pub fn update_llm_selection(
-    client: &Client,
-    base_url: &str,
-    selection: Value,
-) -> Result<String, String> {
-    let operation = "PUT /config/llm/selection";
-    let response = client
-        .put(format!("{base_url}/config/llm/selection"))
-        .json(&selection)
         .send()
         .map_err(|error| memory_transport_error(operation, error))?;
     memory_response(operation, response)

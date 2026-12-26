@@ -34,7 +34,6 @@ test("startup must render backend readiness, session, personality, and voice con
     assert.equal(text(app, "#backend-arch"), "amd64", "backend summary must show Arch");
     const readiness = text(app, "#readiness-panel");
     assert.ok(readiness.includes("Language model"), "readiness must show the language model");
-    assert.ok(readiness.includes("Cloud escalation"), "readiness must show Cloud escalation");
     assert.ok(!readiness.includes("Status"), "readiness must not repeat the status fact");
     assert.ok(!readiness.includes("Profile"), "readiness must not include removed Profile fact");
     assert.equal(app.$("#degraded-conditions").hidden, true, "a ready host must not show degraded rows");
@@ -322,9 +321,9 @@ test("Advanced Controls must open one dialog, switch categories through the rail
 
     app.$("#advanced-controls-trigger").click();
     assert.equal(dialog.open, true);
-    await app.until(() => selected().join() === "providers", "the providers category");
-    assert.ok(app.commands().includes("get_llm_config"), "Models must mount from the backend config");
-    assert.equal(app.$("#providers-panel").hidden, false);
+    await app.until(() => selected().join() === "models", "the models category");
+    assert.ok(app.commands().includes("get_local_models"), "Models must mount from the backend");
+    assert.equal(app.$("#models-panel").hidden, false);
     const detailPane = app.document.querySelector(".advanced-panel-detail");
     const choose = async (category) => {
       app.document.querySelector(`#advanced-panel-rail button[data-category="${category}"]`).click();
@@ -343,12 +342,12 @@ test("Advanced Controls must open one dialog, switch categories through the rail
 
     await choose("agents");
     assert.ok(app.commands().includes("list_agents"), "the Agents category must mount");
-    assert.equal(app.$("#providers-panel").hidden, true, "switching must close the previous category");
+    assert.equal(app.$("#models-panel").hidden, true, "switching must close the previous category");
     assert.equal(app.$("#extensions-panel").hidden, true);
 
     await choose("extensions");
     await app.until(() => draft()?.value === "Changelog writer", "the unsent draft to survive a category switch");
-    await choose("providers");
+    await choose("models");
     assert.equal(detailPane.scrollTop, 150, "returning to a category must restore where it was scrolled");
     await choose("agents");
 

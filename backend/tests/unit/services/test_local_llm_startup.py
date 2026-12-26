@@ -10,9 +10,9 @@ from backend.app.core.settings import Settings
 from backend.app.models.drafters import make_drafter
 from backend.app.models.llm_profiles import LLMServeProfileResolution
 from backend.app.services import geniex_server, local_llm_startup
-from backend.app.services.llm_provider_profiles import LLMProviderProfileStore
 from backend.app.services.local_llm_startup import prepare_managed_local_llm
 from backend.app.services.model_library import ModelLibrary
+from backend.app.services.secret_store import SecretStore
 from backend.tests.unit.models.test_library import write_gguf
 
 
@@ -27,25 +27,14 @@ class _Response:
         return self._payload
 
 
-def _settings(*, use_local_model: bool = True) -> Settings:
-    return Settings(use_local_model=use_local_model)
+def _settings() -> Settings:
+    return Settings()
 
 
 # Stands in for the library where the test replaces how the model is resolved.
 _ANY_MODEL = SimpleNamespace(
     choice=lambda: SimpleNamespace(model=SimpleNamespace(entry=None), note=None), configure=lambda item: item
 )
-
-
-def test_prepare_managed_local_llm_returns_no_candidate_when_local_model_disabled() -> None:
-    result = prepare_managed_local_llm(
-        HardwareProfile(os_name="windows", arch="amd64"),
-        settings=_settings(use_local_model=False),
-    )
-
-    assert result.runtime is None
-    assert result.sidecar is None
-    assert result.degraded_reason == "local model disabled"
 
 
 @pytest.mark.parametrize(("models", "ready"), [({"data": []}, True), ({}, False)])
@@ -235,7 +224,7 @@ def test_a_chosen_model_that_was_removed_gives_way_to_the_default(
     if default_downloaded:
         snapshot = tmp_path / "hub" / "models--unsloth--Qwen3.5-2B-GGUF" / "snapshots" / "abc"
         write_gguf(snapshot / "Qwen3.5-2B-Q4_K_M.gguf")
-    store = LLMProviderProfileStore(tmp_path / "operator.sqlite", tmp_path / ".env")
+    store = SecretStore(tmp_path / "operator.sqlite", tmp_path / ".env")
     store.choose_model("org/Removed:Q4_K_M")
     monkeypatch.setattr(
         local_llm_startup,
@@ -252,6 +241,11 @@ def test_a_chosen_model_that_was_removed_gives_way_to_the_default(
     )
 
     assert result.runtime is None
+    # The app still gets a model object, which says why it cannot answer.
+    assert result.llm().is_available() is False
+    assert result.trace().degraded_reason == result.degraded_reason
+    with pytest.raises(RuntimeError, match=str(result.degraded_reason)[:20]):
+        result.llm().generate("hello")
     if default_downloaded:
         assert result.resolution is not None
         assert result.resolution.model_id == "unsloth/Qwen3.5-2B-GGUF:Q4_K_M"

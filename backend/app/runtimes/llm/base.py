@@ -31,21 +31,6 @@ class ToolCallResult:
     call: ToolCall | None = None
 
 
-class ToolCallingUnavailableError(RuntimeError):
-    """A runtime has no tool-calling protocol.
-
-    This is a capability fact, not a provider failure, so it must not be recorded as
-    provider failure pressure with an invented escalation eligibility.
-    """
-
-    def __init__(self, runtime_name: str) -> None:
-        super().__init__(f"native tool calling is unavailable on {runtime_name}")
-
-
-# The reply limit for providers whose requests carry none of their own.
-DEFAULT_REPLY_TOKENS = 512
-
-
 class LLMBase(ABC):
     @abstractmethod
     def generate(self, prompt: str, **kwargs: object) -> str:
@@ -60,7 +45,7 @@ class LLMBase(ABC):
     def generate_with_tools(
         self, envelope: PromptEnvelope, tools: tuple[ToolDefinition, ...], **kwargs: object
     ) -> ToolCallResult:
-        raise ToolCallingUnavailableError(self.runtime_name())
+        raise RuntimeError(f"native tool calling is unavailable on {self.runtime_name()}")
 
     def supports_tool_calling(self) -> bool:
         # Support is derived from the implementation rather than declared, so a runtime
@@ -84,3 +69,19 @@ class LLMBase(ABC):
     @abstractmethod
     def runtime_name(self) -> str:
         raise NotImplementedError
+
+
+class UnavailableLLM(LLMBase):
+    """Stands in when no model could be served, carrying the reason."""
+
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+
+    def generate(self, prompt: str, **kwargs: object) -> str:
+        raise RuntimeError(self.reason)
+
+    def is_available(self) -> bool:
+        return False
+
+    def runtime_name(self) -> str:
+        return "llama.cpp"

@@ -7,14 +7,14 @@ from backend.app.hardware.llama_runtime import (
     require_installed_llama,
 )
 from backend.app.models.llm_profiles import resolve_llm_serve_profile
-from backend.app.services.llm_provider_profiles import LLMProviderProfileStore
 from backend.app.services.model_library import ModelLibrary
+from backend.app.services.secret_store import SecretStore
 
 
 @pytest.mark.llm
 def test_current_host_llm_serve_profile_resolution_uses_real_evidence(profiler_fixture) -> None:
     profile = profiler_fixture.profile
-    choice = ModelLibrary(LLMProviderProfileStore()).choice()
+    choice = ModelLibrary(SecretStore()).choice()
     if choice.model is None:
         pytest.skip(f"requires the selected local model: {choice.note}")
     resolution = resolve_llm_serve_profile("voice_chat", choice.model.entry, profile, flags=profiler_fixture.flags)

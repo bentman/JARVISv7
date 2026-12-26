@@ -26,31 +26,6 @@ def test_search_readiness_follows_the_live_provider_flags() -> None:
     assert "Enable DDGS, SearXNG, or Tavily" in disabled.unavailable_explanation  # type: ignore[attr-defined]
 
 
-def test_a_locked_secret_store_degrades_the_provider_family() -> None:
-    built = descriptors(
-        providers=(("builtin:managed-llama-cpp", "Managed", "configured", True),),
-        provider_store_locked=True,
-    )
-    provider = built["provider:builtin-managed-llama-cpp"]
-
-    assert provider.availability == "misconfigured"  # type: ignore[attr-defined]
-    assert provider.readiness == "degraded"  # type: ignore[attr-defined]
-    assert "secret store is locked" in provider.unavailable_explanation  # type: ignore[attr-defined]
-
-
-def test_operator_authored_and_application_providers_are_distinguished() -> None:
-    built = descriptors(
-        providers=(
-            ("builtin:managed-llama-cpp", "Managed", "configured", True),
-            ("abc123", "My Cloud", "credential_required", False),
-        )
-    )
-
-    assert built["provider:builtin-managed-llama-cpp"].trust == "application"  # type: ignore[attr-defined]
-    cloud = built["provider:abc123"]
-    assert (cloud.trust, cloud.readiness, cloud.availability) == ("operator", "degraded", "available")  # type: ignore[attr-defined]
-
-
 def test_a_personality_declaring_itself_disabled_is_reported_disabled() -> None:
     built = descriptors(
         personalities=(

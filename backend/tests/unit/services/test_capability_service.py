@@ -13,7 +13,6 @@ from backend.app.actions.catalog import (
     SEARCH_PRIVATE_WEB,
     SEARCH_PUBLIC_WEB,
     CapabilityObservation,
-    ProviderObservation,
     build_descriptors,
 )
 from backend.app.actions.contracts import default_authorization
@@ -29,8 +28,7 @@ READY = CapabilityObservation(
     search_providers=(("ddgs", True), ("searxng", True), ("tavily", False)),
     memory_service_present=True,
     memory_curation_present=True,
-    provider_store_present=True,
-    providers=(ProviderObservation("p1", "openai", "configured", True, False),),
+    secret_store_present=True,
     operator_config_present=True,
     operator_config_keys=("USE_DDGS", "TAVILY_API_KEY"),
 )
@@ -86,7 +84,7 @@ def test_every_operator_drivable_capability_has_an_executor_or_names_its_owner()
     instance._handlers = build_capability_handlers(
         memory_service_provider=lambda: object(),
         operator_config=object(),
-        provider_store_factory=lambda: object(),
+        store_factory=lambda: object(),
         env_file=object(),
     )
     instance._handlers.update(build_extension_handlers(extension_service_provider=lambda: object()))

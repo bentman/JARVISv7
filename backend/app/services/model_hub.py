@@ -16,7 +16,7 @@ from backend.app.hardware.llama_runtime import host_servers, memory_fit
 from backend.app.models.drafters import Drafter, make_drafter, original_model
 from backend.app.models.gguf import GgufDetails, parse_gguf_header
 from backend.app.models.library import LocalModel, gguf_versions, is_drafter, is_weights
-from backend.app.services.llm_provider_profiles import LLMProviderProfileStore
+from backend.app.services.secret_store import SecretStore
 from huggingface_hub import HfApi, get_token, hf_hub_url
 from huggingface_hub.errors import (
     GatedRepoError,
@@ -82,7 +82,7 @@ class HubRepository:
 
 
 class ModelHub:
-    def __init__(self, store: LLMProviderProfileStore) -> None:
+    def __init__(self, store: SecretStore) -> None:
         self._store = store
 
     def token(self) -> str | None:

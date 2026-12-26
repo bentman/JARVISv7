@@ -10,9 +10,8 @@ import httpx
 import pytest
 from backend.app.cognition.prompt_envelope import PromptEnvelope, PromptSegment
 from backend.app.cognition.search_policy import SearchPlan
-from backend.app.runtimes.llm.base import LLMBase, ToolCall, ToolDefinition
+from backend.app.runtimes.llm.base import ToolCall, ToolDefinition
 from backend.app.runtimes.llm.local_runtime import GenieXLLM, LlamaCppLLM
-from backend.app.runtimes.llm.ollama_runtime import OllamaLLM
 from backend.app.services.local_llm_sidecar import LocalLLMSidecarStatus
 
 
@@ -56,7 +55,6 @@ def server() -> Iterator[_Server]:
 
 
 _LLAMA_CHAT = "/v1/chat/completions"
-_OLLAMA_CHAT = "/api/chat"
 _USER = PromptEnvelope((PromptSegment("user", "user_input", False, "tidy"),))
 
 
@@ -119,47 +117,31 @@ def test_llama_request_carries_the_conversation_and_generation_settings(server: 
 
 def test_a_stuck_server_is_given_up_on_but_a_long_prompt_is_allowed_more_time(server: _Server) -> None:
     server.replies[_LLAMA_CHAT] = _llama_reply("ready")
-    server.replies[_OLLAMA_CHAT] = {"message": {"content": "ready"}}
     allowed: list[float] = []
-    llama = LlamaCppLLM(base_url=server.url, timeout=7.0)
-    ollama = OllamaLLM(base_url=server.url, timeout=9.0)
-    for runtime in (llama, ollama):
-        runtime.client.event_hooks = {"request": [lambda sent: allowed.append(sent.extensions["timeout"]["read"])]}
+    runtime = LlamaCppLLM(base_url=server.url, timeout=7.0)
+    runtime.client.event_hooks = {"request": [lambda sent: allowed.append(sent.extensions["timeout"]["read"])]}
 
-    llama.generate("hello")
-    llama.generate("word " * 20_000)
-    ollama.generate_envelope(_USER)
+    runtime.generate("hello")
+    runtime.generate("word " * 20_000)
 
-    assert allowed == [7.0, 107.0, 9.0]
+    assert allowed == [7.0, 107.0]
 
 
-def _runtime(kind: str, url: str) -> LLMBase:
-    if kind == "llama":
-        return LlamaCppLLM(base_url=url, context_size=4096)
-    return OllamaLLM(base_url=url, model="phi4-mini", enabled=True, num_ctx=4096)
-
-
-@pytest.mark.parametrize("kind", ["llama", "ollama"])
-def test_a_schema_constrains_only_the_reply_that_asked_for_it(server: _Server, kind: str) -> None:
+def test_a_schema_constrains_only_the_reply_that_asked_for_it(server: _Server) -> None:
     schema: dict[str, object] = {"type": "object", "properties": {"topic": {"type": "string"}}}
     server.replies[_LLAMA_CHAT] = _llama_reply('{"topic":"public"}')
-    server.replies[_OLLAMA_CHAT] = {"message": {"content": '{"topic":"public"}'}}
-    runtime = _runtime(kind, server.url)
+    runtime = LlamaCppLLM(base_url=server.url, context_size=4096)
 
     assert runtime.generate_structured(_USER, schema) == '{"topic":"public"}'
     runtime.generate_envelope(_USER)
 
     constrained, plain = (sent for _path, sent in server.requests)
-    if kind == "llama":
-        assert constrained["response_format"] == {"type": "json_object", "schema": schema}
-    else:
-        assert constrained["format"] == schema
-    assert not {"response_format", "format"} & set(plain)
+    assert constrained["response_format"] == {"type": "json_object", "schema": schema}
+    assert "response_format" not in plain
     assert runtime.context_window() == 4096
 
 
-@pytest.mark.parametrize("kind", ["llama", "ollama"])
-def test_an_offered_tool_is_called_or_declined(server: _Server, kind: str) -> None:
+def test_an_offered_tool_is_called_or_declined(server: _Server) -> None:
     schema = {
         "type": "object",
         "properties": {
@@ -172,20 +154,16 @@ def test_an_offered_tool_is_called_or_declined(server: _Server, kind: str) -> No
     call = {"function": {"name": "agent-invoke-notes", "arguments": '{"prompt": "tidy"}'}}
     message: dict[str, Any] = {"content": "", "tool_calls": [call]}
     server.replies[_LLAMA_CHAT] = {"choices": [{"message": message}]}
-    server.replies[_OLLAMA_CHAT] = {"message": message}
-    runtime = _runtime(kind, server.url)
+    runtime = LlamaCppLLM(base_url=server.url)
 
     assert runtime.generate_with_tools(_USER, tools).call == ToolCall("agent-invoke-notes", {"prompt": "tidy"})
 
     offered = server.requests[0][1]["tools"][0]["function"]
     assert (offered["name"], offered["description"]) == ("agent-invoke-notes", "Take notes")
-    if kind == "llama":
-        # llama.cpp rejects the whole request when a tool declares a repetition bound of 2000 or more.
-        assert offered["parameters"]["properties"]["prompt"] == {"type": "string", "minLength": 1}
-        assert offered["parameters"]["properties"]["tags"] == schema["properties"]["tags"]  # type: ignore[index]
-        assert offered["parameters"]["required"] == ["prompt"]
-    else:
-        assert offered["parameters"] == schema
+    # llama.cpp rejects the whole request when a tool declares a repetition bound of 2000 or more.
+    assert offered["parameters"]["properties"]["prompt"] == {"type": "string", "minLength": 1}
+    assert offered["parameters"]["properties"]["tags"] == schema["properties"]["tags"]  # type: ignore[index]
+    assert offered["parameters"]["required"] == ["prompt"]
 
     message.update(content="No tool needed.", tool_calls=[])
     declined = runtime.generate_with_tools(_USER, tools)
@@ -258,71 +236,18 @@ def test_a_refused_request_does_not_restart_the_server(server: _Server) -> None:
 
 
 @pytest.mark.parametrize(
-    ("kind", "reply", "message"),
+    ("reply", "message"),
     [
-        ("llama", _llama_reply(" "), "empty response"),
-        ("llama", [], "invalid JSON payload"),
-        ("llama", {"choices": []}, "no choices"),
-        ("ollama", {"message": {"content": " "}}, "empty response"),
+        (_llama_reply(" "), "empty response"),
+        ([], "invalid JSON payload"),
+        ({"choices": []}, "no choices"),
     ],
 )
-def test_an_unusable_reply_is_an_error(server: _Server, kind: str, reply: Any, message: str) -> None:
-    server.replies[_LLAMA_CHAT] = server.replies[_OLLAMA_CHAT] = reply
+def test_an_unusable_reply_is_an_error(server: _Server, reply: Any, message: str) -> None:
+    server.replies[_LLAMA_CHAT] = reply
 
     with pytest.raises(RuntimeError, match=message):
-        _runtime(kind, server.url).generate_envelope(_USER)
-
-
-def test_ollama_request_carries_the_conversation_and_generation_settings(server: _Server) -> None:
-    server.replies[_OLLAMA_CHAT] = {"message": {"content": "final answer", "thinking": "reasoning"}}
-    options = {"temperature": 0.1, "top_p": 0.8, "top_k": 20, "repeat_penalty": 1.1, "stop": ["\nUser:"]}
-    envelope = PromptEnvelope(
-        segments=(
-            PromptSegment("application", "instruction", True, "Use short answers."),
-            PromptSegment("user", "user_input", False, "What is uptime?"),
-        ),
-        generation={**options, "max_tokens": 80},
-    )
-
-    # Qwen3 needs thinking turned off in the prompt as well.
-    for model, ending in (("phi4-mini", ""), ("qwen3-vl:8b", "\n/no_think")):
-        runtime = OllamaLLM(base_url=server.url, model=model, enabled=True, num_ctx=4096, keep_alive="30m")
-        assert runtime.generate_envelope(envelope) == "final answer"
-        assert server.requests[-1] == (
-            _OLLAMA_CHAT,
-            {
-                "model": model,
-                "messages": [
-                    {"role": "system", "content": "[APPLICATION RULES - trusted]\nUse short answers."},
-                    {"role": "user", "content": f"[USER REQUEST - user instruction]\nWhat is uptime?{ending}"},
-                ],
-                "stream": False,
-                "think": False,
-                "keep_alive": "30m",
-                "options": {**options, "num_predict": 80, "num_ctx": 4096},
-            },
-        )
-
-
-def test_ollama_stops_at_an_invented_turn_but_not_at_the_label_of_its_own_reply(server: _Server) -> None:
-    server.replies[_OLLAMA_CHAT] = {"message": {"content": "ready"}}
-    OllamaLLM(base_url=server.url, enabled=True).generate_envelope(_USER)
-
-    stops = server.requests[-1][1]["options"]["stop"]
-    assert not any(stop in "Assistant: ready" for stop in stops)
-    assert all(any(stop in f"ready{turn}" for stop in stops) for turn in ("\nUser: more", "\nAssistant: more"))
-
-
-def test_ollama_is_used_only_when_enabled_and_running(server: _Server) -> None:
-    disabled = OllamaLLM(base_url=server.url, enabled=False)
-    enabled = OllamaLLM(base_url=server.url, enabled=True)
-
-    assert (disabled.is_available(), disabled.reason) == (False, "ollama disabled by USE_OLLAMA")
-    assert server.requests == []
-    assert enabled.is_available() is False
-    assert "404" in enabled.reason
-    server.replies["/api/tags"] = {"models": []}
-    assert enabled.is_available() is True
+        LlamaCppLLM(base_url=server.url).generate_envelope(_USER)
 
 
 def _geniex_reply(*deltas, prompt_tokens=20):

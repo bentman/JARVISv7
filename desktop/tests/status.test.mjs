@@ -79,13 +79,12 @@ test("desktop statuses must share one adaptive poll timer", async () => {
   Date.now = originalDateNow;
 });
 
-test("provider api calls must use their Tauri commands", async () => {
+test("model api calls must use their Tauri commands", async () => {
   const providerInvocations = [];
   const providerApi = createApiClient(async (command, args) => {
     providerInvocations.push({ command, args });
     return JSON.stringify({ ok: true });
   });
-  await providerApi.getLlmConfig();
   await providerApi.getLocalModels();
   await providerApi.chooseLocalModel("org/m:Q4_0");
   await providerApi.saveLocalModelSettings("org/m:Q4_0", { top_k: 5 });
@@ -100,10 +99,7 @@ test("provider api calls must use their Tauri commands", async () => {
   await providerApi.getModelDrafters("org/m:Q4_0");
   await providerApi.startDrafterDownload("org/d/d-dflash.gguf");
   await providerApi.cancelModelDownload();
-  await providerApi.updateLlmProfile("profile-1", { name: "Lab" });
-  await providerApi.updateLlmSelection({ primary_profile_id: "profile-1" });
   assert.deepEqual(providerInvocations, [
-    { command: "get_llm_config", args: {} },
     { command: "get_local_models", args: {} },
     { command: "choose_local_model", args: { modelId: "org/m:Q4_0" } },
     { command: "save_local_model_settings", args: { modelId: "org/m:Q4_0", settings: { top_k: 5 } } },
@@ -118,8 +114,6 @@ test("provider api calls must use their Tauri commands", async () => {
     { command: "get_model_drafters", args: { modelId: "org/m:Q4_0" } },
     { command: "start_drafter_download", args: { drafterId: "org/d/d-dflash.gguf" } },
     { command: "cancel_model_download", args: {} },
-    { command: "update_llm_profile", args: { profileId: "profile-1", profile: { name: "Lab" } } },
-    { command: "update_llm_selection", args: { selection: { primary_profile_id: "profile-1" } } },
   ]);
 });
 
@@ -235,9 +229,9 @@ test("ready desktop payload must not show degraded detail rows", async () => {
 test("degraded detail must include selected-path blockers, resident audio reasons, and optional services separately", async () => {
   const degradedConditions = collectDegradedConditions({
     status: "degraded",
-    active_llm_runtime: "ollama",
+    active_llm_runtime: "llama.cpp",
     families: {
-      llm: { family: "llm", ready: true, reason: "test ollama available", degraded_reason: "Degraded-no-sidecar-binary" },
+      llm: { family: "llm", ready: true, reason: "test model available", degraded_reason: "Degraded-no-sidecar-binary" },
       stt: { family: "stt", ready: false, reason: "STT model missing" },
       tts: { family: "tts", ready: true, reason: "tts ready" },
     },
@@ -542,10 +536,6 @@ test("the readiness panel must render family readiness", async () => {
       }
     }, container);
     
-    const escalation = findElement(container, (n) => String(n.className).includes("readiness-escalation"));
-    assert.ok(escalation, "readiness panel must render cloud escalation");
-    const escalationLabel = findElement(escalation, (n) => String(n.className).includes("readiness-escalation-label"));
-    assert.ok(escalationLabel && escalationLabel.textContent.includes("Cloud escalation"), "cloud escalation label must be present");
     const labels = findElements(container, (n) => n.tagName === "dt").map(n => n.textContent);
     assert.equal(labels.length, 0, "readiness panel must not render legacy dl facts");
     

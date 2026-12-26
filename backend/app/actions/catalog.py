@@ -24,11 +24,7 @@ MEMORY_RECORD_DISPUTE = "memory-record-dispute"
 MEMORY_RECORD_CORRECT = "memory-record-correct"
 MEMORY_RECORD_FORGET = "memory-record-forget"
 MEMORY_POLICY_UPDATE = "memory-policy-update"
-PROVIDER_PROFILE_WRITE = "provider-profile-write"
-PROVIDER_PROFILE_DELETE = "provider-profile-delete"
-PROVIDER_SELECTION_UPDATE = "provider-selection-update"
-PROVIDER_SECRET_ROTATE = "provider-secret-rotate"
-PROVIDER_CONNECTIVITY_TEST = "provider-connectivity-test"
+SECRET_STORE_ROTATE = "secret-store-rotate"
 LOCAL_MODEL_CHOOSE = "local-model-choose"
 LOCAL_MODEL_SETTINGS = "local-model-settings"
 LOCAL_MODEL_DOWNLOAD = "local-model-download"
@@ -49,8 +45,8 @@ SEARCH_UNAVAILABLE = (
     "No web search provider is enabled. Enable DDGS, SearXNG, or Tavily in operator configuration."
 )
 MEMORY_UNAVAILABLE = "Memory service is unavailable, so memory lifecycle actions cannot run."
-PROVIDER_LOCKED = "The provider secret store is locked; complete or roll back the key rotation."
-PROVIDER_STORE_UNAVAILABLE = "Provider profile storage is unavailable."
+SECRET_STORE_LOCKED = "The secret store is locked; complete or roll back the key rotation."
+SECRET_STORE_UNAVAILABLE = "The operator database is unavailable."
 EXTENSION_CATALOG_UNAVAILABLE = "The extension catalog is unavailable."
 AGENT_REGISTRY_UNAVAILABLE = "The agent registry is unavailable."
 OPERATOR_CONFIG_UNAVAILABLE = (
@@ -59,7 +55,7 @@ OPERATOR_CONFIG_UNAVAILABLE = (
 
 SEARCH_TIMEOUT_MS = 30_000
 MEMORY_TIMEOUT_MS = 10_000
-PROVIDER_TIMEOUT_MS = 15_000
+STORE_TIMEOUT_MS = 15_000
 CONFIG_TIMEOUT_MS = 5_000
 RESULT_BYTES = 16_000
 
@@ -67,16 +63,6 @@ _REVISION = {"type": "integer", "minimum": 1}
 _REASON = {"type": "string", "maxLength": 256}
 _FACT_ID = {"type": "string", "minLength": 1, "maxLength": 128}
 _MODEL_ID = {"type": "string", "minLength": 1, "maxLength": 300}
-_PROFILE_ID = {"type": "string", "minLength": 1, "maxLength": 128}
-
-
-@dataclass(frozen=True, slots=True)
-class ProviderObservation:
-    profile_id: str
-    kind: str
-    readiness_state: str
-    cloud_eligible: bool
-    builtin: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,9 +70,8 @@ class CapabilityObservation:
     search_providers: tuple[tuple[str, bool], ...] = ()
     memory_service_present: bool = False
     memory_curation_present: bool = False
-    provider_store_present: bool = False
-    provider_store_locked: bool = False
-    providers: tuple[ProviderObservation, ...] = ()
+    secret_store_present: bool = False
+    secret_store_locked: bool = False
     operator_config_present: bool = False
     operator_config_keys: tuple[str, ...] = ()
     extension_catalog_present: bool = False
@@ -103,7 +88,7 @@ def build_descriptors(observation: CapabilityObservation) -> tuple[CapabilityDes
     return (
         *_search(observation),
         *_memory(observation),
-        *_provider(observation),
+        *_operator_store(observation),
         _operator(observation),
         *_extension(observation),
         *_extension_definitions(observation),
@@ -261,112 +246,40 @@ def _memory(observation: CapabilityObservation) -> tuple[CapabilityDescriptor, .
     )
 
 
-def _provider(observation: CapabilityObservation) -> tuple[CapabilityDescriptor, ...]:
-    present = observation.provider_store_present
-    locked = observation.provider_store_locked
+def _operator_store(observation: CapabilityObservation) -> tuple[CapabilityDescriptor, ...]:
+    """Actions that write the operator database: local models, the hub token and its key."""
+    present = observation.secret_store_present
+    locked = observation.secret_store_locked
     availability = "available" if present and not locked else "misconfigured" if locked else "disabled"
     explanation = "" if availability == "available" else (
-        PROVIDER_LOCKED if locked else PROVIDER_STORE_UNAVAILABLE
+        SECRET_STORE_LOCKED if locked else SECRET_STORE_UNAVAILABLE
     )
-    degraded = any(
-        provider.readiness_state == "credential_required" for provider in observation.providers
-    )
-    readiness = "unavailable" if not present else "degraded" if degraded or locked else "ready"
-    profile_write_schema = {
-        "type": "object",
-        "properties": {
-            "profile_id": _PROFILE_ID,
-            "name": {"type": "string", "minLength": 1, "maxLength": 80},
-            "kind": {"type": "string", "maxLength": 40},
-            "endpoint": {"type": ["string", "null"], "maxLength": 2048},
-            "model": {"type": ["string", "null"], "minLength": 1, "maxLength": 240},
-            "context_window": {"type": "integer", "minimum": 512, "maximum": 2_000_000},
-            "timeout_seconds": {"type": "number", "minimum": 1, "maximum": 600},
-            "api_key": {"type": ["string", "null"], "maxLength": 512},
-            "clear_api_key": {"type": "boolean"},
-        },
-        "required": ["name", "kind", "endpoint", "model", "context_window", "timeout_seconds"],
-        "additionalProperties": False,
-    }
+    readiness = "unavailable" if not present else "degraded" if locked else "ready"
     common: dict[str, Any] = {
         "source": "builtin",
-        "provenance": "backend.app.services.llm_provider_profiles",
+        "provenance": "backend.app.services.secret_store",
         "readiness": readiness,
         "availability": availability,
-        "execution_owner": "backend.app.services.llm_provider_profiles.LLMProviderProfileStore",
-        "timeout_policy": {"timeout_ms": PROVIDER_TIMEOUT_MS},
-        "cancellation_policy": {"cancellable": False, "owner": "LLMProviderProfileStore"},
+        "execution_owner": "backend.app.services.secret_store.SecretStore",
+        "timeout_policy": {"timeout_ms": STORE_TIMEOUT_MS},
+        "cancellation_policy": {"cancellable": False, "owner": "SecretStore"},
         "result_schema": {"type": "object"},
         "unavailable_explanation": explanation,
         "approval_mode": "same_turn",
     }
     destructive: dict[str, Any] = {
         **common,
-        "cancellation_policy": {"cancellable": True, "owner": "LLMProviderProfileStore"},
-        "boundaries": _boundaries(PROVIDER_TIMEOUT_MS, cancellable=True),
-    }
-    profile_ref = {
-        "type": "object",
-        "properties": {"profile_id": _PROFILE_ID},
-        "required": ["profile_id"],
-        "additionalProperties": False,
-    }
-    profile_test_schema = {
-        "type": "object",
-        "properties": {
-            "profile_id": _PROFILE_ID,
-            "name": {"type": ["string", "null"], "maxLength": 80},
-            "kind": {"type": ["string", "null"], "maxLength": 40},
-            "endpoint": {"type": ["string", "null"], "maxLength": 2048},
-            "model": {"type": ["string", "null"], "maxLength": 240},
-            "context_window": {"type": ["integer", "null"], "minimum": 512, "maximum": 2_000_000},
-            "timeout_seconds": {"type": ["number", "null"], "minimum": 1, "maximum": 600},
-            "api_key": {"type": ["string", "null"], "maxLength": 512},
-        },
-        "required": ["profile_id"],
-        "additionalProperties": False,
+        "cancellation_policy": {"cancellable": True, "owner": "SecretStore"},
+        "boundaries": _boundaries(STORE_TIMEOUT_MS, cancellable=True),
     }
     return (
         _capability(
-            PROVIDER_PROFILE_WRITE,
-            "local_write",
-            **{**common, "input_schema": profile_write_schema},
-        ),
-        _capability(
-            PROVIDER_PROFILE_DELETE,
-            "destructive_action",
-            **{**destructive, "input_schema": profile_ref},
-        ),
-        _capability(
-            PROVIDER_SELECTION_UPDATE,
-            "local_write",
-            **{
-                **common,
-                "input_schema": {
-                    "type": "object",
-                    "properties": {
-                        "primary_profile_id": _PROFILE_ID,
-                        "local_fallback_profile_id": {"type": ["string", "null"], "maxLength": 128},
-                        "cloud_escalation_enabled": {"type": "boolean"},
-                        "cloud_profile_id": {"type": ["string", "null"], "maxLength": 128},
-                    },
-                    "required": ["primary_profile_id", "cloud_escalation_enabled"],
-                    "additionalProperties": False,
-                },
-            },
-        ),
-        _capability(
-            PROVIDER_SECRET_ROTATE,
+            SECRET_STORE_ROTATE,
             "destructive_action",
             **{
                 **destructive,
                 "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
             },
-        ),
-        _capability(
-            PROVIDER_CONNECTIVITY_TEST,
-            "external_read",
-            **{**common, "input_schema": profile_test_schema},
         ),
         _capability(
             LOCAL_MODEL_CHOOSE,

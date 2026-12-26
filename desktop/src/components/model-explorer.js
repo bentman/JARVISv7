@@ -122,7 +122,7 @@ export function createModelDownload(handlers, { onChange = () => {}, onInstalled
   };
 }
 
-function tokenSettings(handlers, { onError }) {
+function tokenSettings(handlers, { onError, confirm }) {
   const box = disclosure("Hugging Face token", "models:hub-token", "model-token");
   const status = element("p", "", "panel-help");
   status.setAttribute("aria-live", "polite");
@@ -158,6 +158,19 @@ function tokenSettings(handlers, { onError }) {
     change(() => handlers.saveHubToken(input.value.trim()));
   });
   remove.addEventListener("click", () => change(() => handlers.deleteHubToken()));
+  const rotate = button("Rotate encryption key", { variant: "ghost", focusKey: "model:key-rotate" });
+  rotate.addEventListener("click", async () => {
+    if (!(await confirm("Rotate the encryption key? Your stored keys are encrypted again with a new one."))) return;
+    status.className = "panel-help";
+    status.textContent = "Rotating the encryption key…";
+    try {
+      await handlers.rotateSecretStoreKey();
+      status.textContent = "Encryption key rotated.";
+    } catch (error) {
+      status.className = "panel-error";
+      status.textContent = `Key rotation failed: ${errorMessage(error)}`;
+    }
+  });
   remove.hidden = true;
   form.append(
     status,
@@ -165,7 +178,7 @@ function tokenSettings(handlers, { onError }) {
     buttonRow(save, remove, button("Get a token", {
       variant: "ghost",
       onClick: () => handlers.openWebPage(`${HUB_URL}/settings/tokens`).catch(onError),
-    })),
+    }), rotate),
   );
   box.append(form);
   return {
@@ -194,7 +207,7 @@ export function createModelExplorer(state, handlers, download, { confirm = confi
     status.textContent = text;
     status.className = failed ? "panel-error" : "panel-help";
   };
-  const token = tokenSettings(handlers, { onError: (error) => report(errorMessage(error), true) });
+  const token = tokenSettings(handlers, { onError: (error) => report(errorMessage(error), true), confirm });
 
   const query = element("input");
   query.type = "search";

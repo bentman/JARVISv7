@@ -11,11 +11,10 @@ from backend.app.conversation.engine import TurnEngine
 from backend.app.conversation.states import ConversationState
 from backend.app.core.capabilities import HardwareProfile
 from backend.app.core.paths import REPO_ROOT
-from backend.app.core.settings import load_settings
 from backend.app.hardware.preflight import PreflightResult
 from backend.app.models.catalog import get_model_path
 from backend.app.personality.loader import load_default_personality
-from backend.app.runtimes.llm.ollama_runtime import OllamaLLM
+from backend.app.runtimes.llm.local_runtime import LlamaCppLLM
 from backend.app.runtimes.stt.onnx_whisper_runtime import OnnxWhisperRuntime, QnnWhisperRuntime
 from backend.app.runtimes.tts.kokoro_onnx_runtime import KOKORO_SAMPLE_RATE, KokoroOnnxRuntime
 from backend.app.runtimes.tts.tts_runtime import NullTTSRuntime
@@ -24,10 +23,8 @@ from backend.tests.conftest import (
     SKIP_UNLESS_CUDA,
     SKIP_UNLESS_DIRECTML,
     SKIP_UNLESS_LIVE,
-    SKIP_UNLESS_OLLAMA,
     SKIP_UNLESS_QNN,
     SKIP_UNLESS_X64,
-    ollama_base_url,
 )
 
 ALLOWED_STATE_PREFIXES = ("PASS", "SKIP-", "NOT-WIRED", "N/A")
@@ -84,12 +81,6 @@ def _qnn_state(profile: HardwareProfile, preflight: PreflightResult) -> str:
     return "PASS"
 
 
-def _ollama_state() -> str:
-    if not load_settings().ollama_base_url.strip():
-        return "SKIP-no-ollama"
-    return "PASS"
-
-
 def _matrix_for_current_host(profile: HardwareProfile, preflight: PreflightResult) -> list[MatrixCell]:
     arch_evidence = f"arch={profile.arch}"
     qnn_state = _qnn_state(profile, preflight)
@@ -103,7 +94,6 @@ def _matrix_for_current_host(profile: HardwareProfile, preflight: PreflightResul
         MatrixCell("tts", "cuda", _cuda_state(preflight), "ep:CUDAExecutionProvider"),
         MatrixCell("tts", "directml", _directml_state(preflight), "ep:DmlExecutionProvider"),
         MatrixCell("tts", "qnn", _qnn_state(profile, preflight), "QNN Kokoro ORT session"),
-        MatrixCell("llm", "ollama/local", _ollama_state(), "OLLAMA_BASE_URL settings gate"),
         MatrixCell("llm", "cuda", "N/A", "LLM device is runtime, not EP"),
         MatrixCell("llm", "directml", "N/A", "LLM device is runtime, not EP"),
         MatrixCell("llm", "qnn", "N/A", "LLM device is runtime, not EP"),
@@ -177,11 +167,21 @@ def _load_mono_pcm16_wav(path: Path) -> tuple[np.ndarray, int]:
     return np.frombuffer(raw_audio, dtype="<i2").astype(np.float32) / 32768.0, sample_rate
 
 
-def _build_voice_engine(stt, reason: str) -> TurnEngine:
+def _live_llm(sidecar) -> LlamaCppLLM:
+    resolution = sidecar.resolution
+    return LlamaCppLLM(
+        base_url=resolution.base_url,
+        model=resolution.server_model,
+        generation_defaults=resolution.generation_defaults,
+        sidecar_status=sidecar.service.status,
+    )
+
+
+def _build_voice_engine(stt, reason: str, llm: LlamaCppLLM) -> TurnEngine:
     return TurnEngine(
         stt=stt,
         tts=NullTTSRuntime(reason=reason),
-        llm=OllamaLLM(base_url=ollama_base_url()),
+        llm=llm,
         personality=load_default_personality(),
     )
 
@@ -237,11 +237,10 @@ def _assert_successful_voice_turn(
 )
 @pytest.mark.live
 @pytest.mark.turn
-@pytest.mark.requires_ollama
+@pytest.mark.requires_llama_cpp
 @pytest.mark.skipif(SKIP_UNLESS_LIVE, reason="JARVISV7_LIVE_TESTS not set")
-@pytest.mark.skipif(SKIP_UNLESS_OLLAMA, reason="OLLAMA_BASE_URL not set")
 def test_voice_acceleration_matrix_live_smoke(
-    preflight_fixture, profiler_fixture, case: VoiceSmokeCase
+    preflight_fixture, profiler_fixture, live_llama_cpp_sidecar, case: VoiceSmokeCase
 ) -> None:
     audio, sample_rate = _load_mono_pcm16_wav(FIXTURE_PATH)
     if case.expected_device is None:
@@ -253,7 +252,7 @@ def test_voice_acceleration_matrix_live_smoke(
             stt = select_stt_runtime(preflight_fixture, profiler_fixture.profile)
         else:
             stt = OnnxWhisperRuntime(device=case.device)
-    engine = _build_voice_engine(stt, case.tts_reason)
+    engine = _build_voice_engine(stt, case.tts_reason, _live_llm(live_llama_cpp_sidecar))
 
     if not case.allow_qnn_cpu_fallback:
         _assert_successful_voice_turn(engine, audio, sample_rate, require_transcript=case.require_transcript)
@@ -268,7 +267,11 @@ def test_voice_acceleration_matrix_live_smoke(
         assert getattr(engine.stt, "device", None) == case.expected_device
         return
 
-    fallback_engine = _build_voice_engine(OnnxWhisperRuntime(device="cpu"), "arm64 deterministic fallback proof after qnn path failure")
+    fallback_engine = _build_voice_engine(
+        OnnxWhisperRuntime(device="cpu"),
+        "arm64 deterministic fallback proof after qnn path failure",
+        _live_llm(live_llama_cpp_sidecar),
+    )
     _assert_successful_voice_turn(fallback_engine, audio, sample_rate)
     assert getattr(fallback_engine.stt, "device", None) == "cpu"
 

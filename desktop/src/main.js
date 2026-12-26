@@ -7,7 +7,7 @@ import { renderReadiness as renderReadinessPanel } from "./components/readiness-
 import { createResidentVoicePresenter } from "./components/resident-voice.js";
 import { renderServiceStatus } from "./components/service-status.js";
 import { clearRestartRequired, closeSettings, markRestartRequired, openSettings, restartRequiredScopes } from "./components/settings-panel.js";
-import { closeProviderSettings, openProviderSettings, providerSettingsOpen } from "./components/llm-provider-settings.js";
+import { closeModelsPanel, modelsPanelOpen, openModelsPanel } from "./components/models-panel.js";
 import { createMemoryPanel } from "./components/memory-panel.js";
 import { createActionsPanel } from "./components/actions-panel.js";
 import { createExtensionsPanel } from "./components/extensions-panel.js";
@@ -35,7 +35,7 @@ const personalitySelectEl = document.querySelector("#personality-select");
 const personalityDetailEl = document.querySelector("#personality-detail");
 const settingsRestartRequiredEl = document.querySelector("#settings-restart-required");
 const settingsPanelEl = document.querySelector("#settings-panel");
-const providersPanelEl = document.querySelector("#providers-panel");
+const modelsPanelEl = document.querySelector("#models-panel");
 const memoryPanelEl = document.querySelector("#memory-panel");
 const actionsPanelEl = document.querySelector("#actions-panel");
 const extensionsPanelEl = document.querySelector("#extensions-panel");
@@ -176,12 +176,11 @@ const advancedPanel = createAdvancedPanelCoordinator({
   dismiss: () => closeAdvancedDialog(),
   categories: [
     {
-      id: "providers",
-      isOpen: () => providerSettingsOpen(),
+      id: "models",
+      isOpen: () => modelsPanelOpen(),
       open: () =>
-        openProviderSettings(providersPanelEl, {
+        openModelsPanel(modelsPanelEl, {
           handlers: {
-            getLlmConfig: api.getLlmConfig,
             getLocalModels: api.getLocalModels,
             chooseLocalModel: api.chooseLocalModel,
             saveLocalModelSettings: api.saveLocalModelSettings,
@@ -198,21 +197,15 @@ const advancedPanel = createAdvancedPanelCoordinator({
             startDrafterDownload: api.startDrafterDownload,
             cancelModelDownload: api.cancelModelDownload,
             openWebPage: api.openSearchSource,
-            createLlmProfile: api.createLlmProfile,
-            updateLlmProfile: api.updateLlmProfile,
-            deleteLlmProfile: api.deleteLlmProfile,
-            testLlmProfile: api.testLlmProfile,
-            updateLlmSelection: api.updateLlmSelection,
             rotateSecretStoreKey: api.rotateSecretStoreKey,
           },
-          restartRequiredScopes,
           markRestartRequired: (scope) => {
             markRestartRequired(scope);
             updateSettingsRestartRequired(true);
           },
           onClose: () => advancedPanel.requestClose(),
         }),
-      close: () => closeProviderSettings(),
+      close: () => closeModelsPanel(),
     },
     {
       id: "settings",
@@ -232,7 +225,7 @@ const advancedPanel = createAdvancedPanelCoordinator({
   ],
 });
 
-let lastAdvancedCategoryId = "providers";
+let lastAdvancedCategoryId = "models";
 const advancedScrollPositions = new Map();
 
 // The detail pane is shared by every category, so its scroll position belongs to whichever

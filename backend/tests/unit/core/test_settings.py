@@ -34,11 +34,11 @@ def env_files(tmp_path: Path, monkeypatch) -> Path:
 def test_the_shell_wins_over_env_which_replaces_the_example(env_files: Path, monkeypatch, sources: tuple[str, ...], model: str) -> None:
     for source in sources:
         if source == "shell":
-            monkeypatch.setenv("OLLAMA_MODEL", source)
+            monkeypatch.setenv("QAIRT_SDK_PATH", source)
         else:
-            (env_files / source).write_text(f"OLLAMA_MODEL={source}\n", encoding="utf-8")
+            (env_files / source).write_text(f"QAIRT_SDK_PATH={source}\n", encoding="utf-8")
 
-    assert load_settings().ollama_model == model
+    assert load_settings().qairt_sdk_path == model
 
 
 def test_every_setting_can_be_changed_in_env(env_files: Path) -> None:
@@ -70,17 +70,14 @@ def test_a_switch_accepts_the_usual_words(env_files: Path, written: str, enabled
     assert load_settings().use_ddgs is enabled
 
 
-def test_service_addresses_follow_the_port_and_the_older_name(env_files: Path) -> None:
-    (env_files / ".env").write_text("SEARXNG_PORT=9999\nJARVISV7_OLLAMA_URL=http://older:11434\n", encoding="utf-8")
+def test_service_addresses_follow_the_port(env_files: Path) -> None:
+    (env_files / ".env").write_text("SEARXNG_PORT=9999\n", encoding="utf-8")
 
-    settings = load_settings()
-
-    assert settings.searxng_base_url == "http://127.0.0.1:9999"
-    assert settings.ollama_base_url == "http://older:11434"
+    assert load_settings().searxng_base_url == "http://127.0.0.1:9999"
 
 
 def test_every_setting_is_classified_and_secrets_are_marked_and_shipped_empty() -> None:
-    assert set(SETTING_ENV_CLASSIFICATION) == SETTING_NAMES | {"JARVISV7_OLLAMA_URL"}
+    assert set(SETTING_ENV_CLASSIFICATION) == SETTING_NAMES
     secrets = {name for name, kind in SETTING_ENV_CLASSIFICATION.items() if kind == "secret"}
     assert secrets == {name for name in SETTING_NAMES if name.endswith("_KEY")}
 

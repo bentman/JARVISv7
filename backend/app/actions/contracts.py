@@ -15,7 +15,6 @@ EffectClass = Literal[
     "local_write",
     "external_read",
     "external_write",
-    "cloud_model",
     "privileged_execution",
     "destructive_action",
 ]
@@ -32,7 +31,6 @@ EFFECT_CLASSES = {
     "local_write",
     "external_read",
     "external_write",
-    "cloud_model",
     "privileged_execution",
     "destructive_action",
 }
@@ -52,7 +50,7 @@ DELEGATED_RUN_STATUSES = EXECUTION_STATUSES | {
 # outbound mutation, cloud transmission, privileged process execution, and hard-to-reverse work.
 # Local reads, local writes, and outbound reads record evidence and run directly.
 APPROVAL_EFFECT_CLASSES = frozenset(
-    {"external_write", "cloud_model", "privileged_execution", "destructive_action"}
+    {"external_write", "privileged_execution", "destructive_action"}
 )
 
 

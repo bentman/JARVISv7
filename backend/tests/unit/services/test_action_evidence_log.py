@@ -5,7 +5,7 @@ from pathlib import Path
 from backend.app.actions.catalog import (
     MEMORY_RECORD_CONFIRM,
     MEMORY_RECORD_FORGET,
-    PROVIDER_PROFILE_WRITE,
+    MODEL_HUB_TOKEN_WRITE,
     CapabilityObservation,
 )
 from backend.app.artifacts import storage
@@ -19,7 +19,7 @@ from backend.app.services.capability_service import CapabilityService
 READY = CapabilityObservation(
     memory_service_present=True,
     memory_curation_present=True,
-    provider_store_present=True,
+    secret_store_present=True,
 )
 
 
@@ -34,27 +34,19 @@ def confirm_arguments() -> dict:
 
 
 def test_secret_arguments_are_masked_in_views_audit_and_the_durable_log(tmp_path: Path) -> None:
-    instance = service(tmp_path, **{PROVIDER_PROFILE_WRITE: lambda args, op: {"ok": True}})
+    instance = service(tmp_path, **{MODEL_HUB_TOKEN_WRITE: lambda args, op: {"ok": True}})
 
     view = instance.propose(
-        capability_id=PROVIDER_PROFILE_WRITE,
-        arguments={
-            "name": "cloud",
-            "kind": "openai",
-            "endpoint": "https://api.openai.com/v1",
-            "model": "gpt-4",
-            "context_window": 8192,
-            "timeout_seconds": 30,
-            "api_key": "sk-do-not-leak-this-value",
-        },
+        capability_id=MODEL_HUB_TOKEN_WRITE,
+        arguments={"token": "sk-do-not-leak-this-value"},
         proposed_by="operator",
-        reason="operator added a provider profile",
+        reason="operator saved a model hub token",
     )
 
     raw = (tmp_path / ACTION_LOG_NAME).read_text(encoding="utf-8")
     assert "sk-do-not-leak-this-value" not in raw
-    assert '"api_key": "***"' in raw
-    assert view.arguments["api_key"] == "***"
+    assert '"token": "***"' in raw
+    assert view.arguments["token"] == "***"
     assert "sk-do-not-leak-this-value" not in str(instance.audit().records)
 
 
