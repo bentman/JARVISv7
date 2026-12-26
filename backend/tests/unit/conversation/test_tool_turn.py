@@ -8,7 +8,6 @@ import pytest
 from backend.app.actions.catalog import CapabilityObservation
 from backend.app.conversation.engine import TurnEngine
 from backend.app.conversation.session_manager import SessionManager
-from backend.app.personality.loader import load_default_personality
 from backend.app.runtimes.llm.base import LLMBase, ToolCall, ToolCallResult
 from backend.app.services.capability_service import CapabilityService
 from backend.app.services.llm_execution_coordinator import LLMExecutionCoordinator
@@ -124,7 +123,7 @@ def engine_at(tmp_path, model, runtime=None, capabilities=None):
         turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions"
     )
     engine = TurnEngine(
-        stt=None, tts=None, llm=model, personality=load_default_personality(),  # type: ignore[arg-type]
+        stt=None, tts=None, llm=model,
         session_manager=manager, llm_coordinator=LLMExecutionCoordinator(),
         capability_service=capabilities or _capabilities(),
         extension_runtime=runtime if runtime is not None else Runtime(),

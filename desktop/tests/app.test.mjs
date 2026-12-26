@@ -11,20 +11,12 @@ async function started(options) {
   return app;
 }
 
-test("startup must render backend readiness, session, personality, and voice controls from the backend", async () => {
+test("startup must render backend readiness, session, and voice controls from the backend", async () => {
   const session = { session_id: "session-1", state: "LISTENING", turn_count: 0, active: true };
   const app = await started({
     responses: {
       get_session_status: session,
       get_desktop_status: () => ({ session, resident_voice: desktopResponses().get_resident_voice_status, wake: desktopResponses().get_wake_status }),
-      get_personality_list: {
-        active_profile_id: "default",
-        profiles: [
-          { profile_id: "default", display_name: "JARVIS", locale: "en", description: "Balanced assistant." },
-          { profile_id: "concise", display_name: "Concise", locale: "en", description: "Short answers." },
-        ],
-        profile_errors: [{ profile_path: "config/personality/broken.yaml", reason: "missing locale" }],
-      },
     },
   });
   try {
@@ -41,13 +33,6 @@ test("startup must render backend readiness, session, personality, and voice con
     assert.ok(text(app, "#voice-detail").includes("state: LISTENING"), "conversation debug must render from session status");
     const activeRail = [...app.document.querySelectorAll(".turn-status-label.active")].map((node) => node.dataset.label);
     assert.deepEqual(activeRail, ["LISTEN"], "the turn rail must follow the backend session state");
-
-    assert.deepEqual(optionValues(app.$("#personality-select")), ["default", "concise"]);
-    assert.equal(text(app, "#personality-current"), "default");
-    const detail = text(app, "#personality-detail");
-    assert.ok(detail.startsWith("Balanced assistant."));
-    assert.ok(detail.includes("Some profiles could not be loaded") && detail.includes("config/personality/broken.yaml: missing locale"),
-      "skipped personality profiles must be reported");
 
     assert.deepEqual(optionValues(app.$("#resident-tts-voice")), ["bf_isabella", "am_adam"], "voices must come from the backend");
     assert.equal(app.$("#resident-tts-voice").value, "bf_isabella");
@@ -132,8 +117,8 @@ test("a failed backend start must show its diagnostics and Backend unavailable",
   }
 });
 
-test("a text turn must render as text with its profile metadata, and a failed turn must not fail System State", async () => {
-  let reply = { final_state: "IDLE", response_text: "<b>Hello</b>", active_personality_profile_id: "default", profile_epoch: 2 };
+test("a text turn must render as text, and a failed turn must not fail System State", async () => {
+  let reply = { final_state: "IDLE", response_text: "<b>Hello</b>" };
   let presenceWhilePending = [];
   let wordWhilePending = "";
   const app = await started({ responses: {
@@ -167,9 +152,7 @@ test("a text turn must render as text with its profile metadata, and a failed tu
     const assistant = [...app.document.querySelectorAll("#conversation-log .message.assistant")].at(-1);
     assert.equal(assistant.querySelector("p").textContent, "<b>Hello</b>", "backend text must render as text, not markup");
     assert.equal(assistant.querySelector("b"), null);
-    assert.equal(assistant.dataset.profileId, "default", "turn profile metadata belongs in the dataset");
-    assert.ok(!assistant.textContent.includes("[profile:"), "profile metadata must not be appended to the reply");
-    assert.deepEqual(presenceWhilePending, ["Understood."], "the default profile's reasoning presence must show while the turn runs");
+    assert.deepEqual(presenceWhilePending, ["Understood."], "the reasoning presence line must show while the turn runs");
     assert.equal(wordWhilePending, "Thinking", "the turn status must agree with the pending turn");
     assert.deepEqual(presence(), [], "presence must leave with the turn");
 
@@ -188,7 +171,7 @@ test("a text turn must render as text with its profile metadata, and a failed tu
 test("the conversation must show every interface's turns and let the approval it waits on be decided from the card or Actions", async () => {
   const turn = (fields) => ({ input_modality: "text", agent: null, final_state: "IDLE", failure_reason: null, actions: [], ...fields });
   const history = [
-    turn({ turn_id: "t1", origin: "desktop", transcript: "hello", response_text: "Hi.", personality_profile_id: "default" }),
+    turn({ turn_id: "t1", origin: "desktop", transcript: "hello", response_text: "Hi." }),
     turn({
       turn_id: "t2", origin: "acp", transcript: "write the notes", response_text: "Shall I run it?",
       actions: [{ proposal_id: "p-1", capability_id: "fs.write_file", status: "pending" }],
@@ -245,49 +228,19 @@ test("the conversation must show every interface's turns and let the approval it
   }
 });
 
-test("switching personality must apply through the backend, persist, and hold sends until confirmed", async () => {
-  let confirmSelection;
-  const app = await started({
-    responses: {
-      select_personality: (args) => new Promise((resolve) => {
-        confirmSelection = () => resolve({ active: { profile_id: args.profileId, locale: "en", description: "Short answers." } });
-      }),
-    },
-  });
-  try {
-    const select = app.$("#personality-select");
-    select.value = "concise";
-    select.dispatchEvent(new app.window.Event("change"));
-    await app.until(() => typeof confirmSelection === "function", "the selection request");
-    assert.equal(app.$("#text-input").disabled, true, "text entry must wait for the backend to confirm the profile");
-
-    confirmSelection();
-    await app.until(() => !app.$("#text-input").disabled, "the confirmed selection");
-    assert.deepEqual(app.calls.find((call) => call.command === "select_personality").args, { profileId: "concise" });
-    assert.equal(text(app, "#personality-current"), "concise");
-    assert.equal(app.window.localStorage.getItem("jarvisv7_active_personality"), "concise");
-    const system = [...app.document.querySelectorAll("#conversation-log .message.system p")].map((node) => node.textContent);
-    assert.ok(system.some((line) => line.startsWith("Personality changed to Concise")));
-  } finally {
-    app.close();
-  }
-});
-
 test("saved preferences must be restored only when the backend still offers them", async () => {
   const restored = await started({
-    storage: { jarvisv7_active_personality: "concise", jarvisv7_active_tts_voice: "am_adam" },
+    storage: { jarvisv7_active_tts_voice: "am_adam" },
   });
   try {
-    assert.deepEqual(restored.calls.find((call) => call.command === "select_personality")?.args, { profileId: "concise" });
     assert.deepEqual(restored.calls.find((call) => call.command === "set_resident_voice_tts_voice")?.args, { voice: "am_adam" });
     assert.equal(restored.$("#resident-tts-voice").value, "am_adam");
   } finally {
     restored.close();
   }
 
-  const stale = await started({ storage: { jarvisv7_active_personality: "retired", jarvisv7_active_tts_voice: "gone_voice" } });
+  const stale = await started({ storage: { jarvisv7_active_tts_voice: "gone_voice" } });
   try {
-    assert.ok(!stale.commands().includes("select_personality"), "an unknown saved personality must not be applied");
     assert.ok(!stale.commands().includes("set_resident_voice_tts_voice"));
     assert.equal(stale.window.localStorage.getItem("jarvisv7_active_tts_voice"), null, "an unsupported saved voice must be cleared");
   } finally {
@@ -461,15 +414,18 @@ test("status refreshes must leave the voice controls and open details alone", as
 });
 
 test("a reader who has scrolled up must be told about new messages, not moved", async () => {
-  const app = await started();
+  let scrollUp = () => undefined;
+  const app = await started({ responses: { submit_text: () => {
+    scrollUp();
+    return { final_state: "IDLE", response_text: "Hello." };
+  } } });
   try {
     const log = app.$("#conversation-log");
     const jump = app.$("#new-messages");
     Object.defineProperties(log, { scrollHeight: { value: 1000 }, clientHeight: { value: 200 } });
-    log.scrollTop = 100;
-    const select = app.$("#personality-select");
-    select.value = "concise";
-    select.dispatchEvent(new app.window.Event("change"));
+    scrollUp = () => { log.scrollTop = 100; };
+    app.$("#text-input").value = "hello";
+    app.$("#text-form").dispatchEvent(new app.window.Event("submit", { cancelable: true }));
     await app.until(() => !jump.hidden, "the new-messages button");
     assert.equal(log.scrollTop, 100);
     jump.click();
@@ -486,7 +442,7 @@ test("prompt draft must be restored on submit_text failure, and prompt history r
     responses: {
       submit_text: () => {
         if (shouldFail) throw new Error("IPC transport timeout");
-        return { final_state: "IDLE", response_text: "Done", active_personality_profile_id: "default", profile_epoch: 1 };
+        return { final_state: "IDLE", response_text: "Done" };
       },
     },
   });

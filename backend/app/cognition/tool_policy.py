@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from backend.app.cognition.prompt_envelope import PromptEnvelope, PromptSegment
+from backend.app.cognition.prompt_envelope import PromptEnvelope, PromptSegment, fit_history
 from backend.app.runtimes.llm.base import LLMBase, ToolDefinition
 
 # One tool call per turn. A second round is an agent loop, which agents own.
@@ -54,7 +54,7 @@ def ground_tool_prompt(
     required = tuple(
         segment
         for segment in envelope.segments
-        if segment.authority in {"application", "persona", "user", "output"}
+        if segment.authority in {"application", "user"}
     )
     if not required:
         return None
@@ -65,8 +65,9 @@ def ground_tool_prompt(
         body = json.dumps({"tool": tool_name, "result": result}, ensure_ascii=False, default=str)
         tool = PromptSegment("tool", "tool_result", False, body[:width])
         candidate = PromptEnvelope(
-            segments=(*required[:-1], instruction, tool, required[-1]), generation=generation
+            segments=(*required[:-1], instruction, tool, required[-1]), history=envelope.history, generation=generation
         )
+        candidate = fit_history(candidate, llm, output_tokens)
         if llm.prompt_token_bound(candidate) + output_tokens <= llm.context_window():
             return candidate
     return None

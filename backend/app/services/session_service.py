@@ -12,7 +12,6 @@ from backend.app.conversation.states import ConversationState
 from backend.app.core.paths import DATA_DIR
 from backend.app.memory.curation import OperationStatus
 from backend.app.memory.semantic import SemanticMemory
-from backend.app.personality.schema import PersonalityProfile
 from backend.app.services.llm_execution_coordinator import LLMExecutionCoordinator
 from backend.app.services.memory_curation_service import MemoryCurationService
 from backend.app.services.wake_status import (
@@ -84,7 +83,6 @@ class SessionService:
         engine: TurnEngine,
         engine_factory: Callable[[SessionManager], TurnEngine],
         active: bool = True,
-        personality: PersonalityProfile | None = None,
         semantic_memory: SemanticMemory | None = None,
         memory_curation_service: MemoryCurationService | None = None,
         llm_coordinator: LLMExecutionCoordinator | None = None,
@@ -93,7 +91,6 @@ class SessionService:
         self._engine = engine
         self._engine_factory = engine_factory
         self._active = active
-        self._personality = personality or engine.personality
         self._state = "IDLE"
         self._last_transcript: str | None = None
         self._last_response: str | None = None
@@ -122,17 +119,6 @@ class SessionService:
 
 
 
-    def active_personality(self) -> PersonalityProfile:
-        return self._personality
-
-    def select_personality(self, profile: PersonalityProfile) -> PersonalityProfile:
-        previous_profile_id = self._personality.profile_id
-        self._personality = profile
-        self._engine.personality = profile
-        if profile.profile_id != previous_profile_id:
-            self._session_manager.mark_profile_switch(profile.profile_id)
-        return self._personality
-
     def start_session(self, client_id: str | None = None) -> SessionStatus:
         _ = client_id
         if self._llm_coordinator is not None and self._llm_coordinator.shutdown_drain_active:
@@ -141,7 +127,6 @@ class SessionService:
             self.end_session(self._session_manager.session_id)
         self._session_manager = SessionManager()
         self._engine = self._engine_factory(self._session_manager)
-        self._engine.personality = self._personality
         self._active = True
         self._state = "IDLE"
         self._failure_reason = None
@@ -430,7 +415,6 @@ def turn_summary(artifact) -> dict[str, Any]:
         "final_state": artifact.final_state,
         "failure_reason": artifact.failure_reason,
         "started_at": started,
-        "personality_profile_id": artifact.active_personality_profile_id,
         "search": artifact.search,
         "actions": actions,
     }

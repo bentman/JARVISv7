@@ -9,12 +9,6 @@ from backend.app.artifacts.turn_artifact import TurnArtifact
 from backend.app.conversation.engine import TurnEngine
 from backend.app.conversation.session_manager import SessionManager
 from backend.app.memory.curation import OperationStatus, StoreResult
-from backend.app.personality.schema import (
-    PersonalityExample,
-    PersonalityProfile,
-    PersonalityStyle,
-    PersonalityTraits,
-)
 from backend.app.services.session_service import SessionService
 
 
@@ -62,26 +56,7 @@ def _engine(manager: SessionManager) -> TurnEngine:
         stt=_FakeSTT(),  # type: ignore[arg-type]
         tts=_FakeTTS(),  # type: ignore[arg-type]
         llm=_FakeLLM(),  # type: ignore[arg-type]
-        personality=_personality(),
         session_manager=manager,
-    )
-
-
-def _personality(profile_id: str = "default", display_name: str = "Morgan") -> PersonalityProfile:
-    return PersonalityProfile(
-        profile_id=profile_id,
-        display_name=display_name,
-        description="Balanced assistant.",
-        locale="en",
-        system="Answer directly.",
-        style=PersonalityStyle(
-            max_words_default=120,
-            structure="Answer first, then context.",
-            do=("Lead with the answer.",),
-            avoid=("Filler.",),
-        ),
-        traits=PersonalityTraits(warmth="medium", assertiveness="medium", detail="medium", humor="light"),
-        examples=(PersonalityExample(user="Status?", assistant="Ready."),),
     )
 
 
@@ -231,21 +206,3 @@ def test_end_session_disabled_policy_does_not_enqueue(tmp_path: Path) -> None:
     assert closed.curation_enqueue_status == "not_authorized"
     assert artifact.memory_curation_authorized_at is None
     assert curation.calls == []
-
-
-def test_select_personality_updates_engine_without_resetting_session_or_wake(tmp_path: Path) -> None:
-    service = _service(tmp_path)
-    service.configure_wake_status(provider="onnx-wakeword", available=True, reason="wake ready")
-    before = service.status()
-    selected = _personality("warm", "Avery")
-
-    active = service.select_personality(selected)
-    after = service.status()
-
-    assert active == selected
-    assert service.active_personality() == selected
-    assert service.engine().personality == selected
-    assert after.session_id == before.session_id
-    assert after.turn_count == before.turn_count
-    assert service.wake_status().reason == "wake ready"
-    assert service.session_manager.profile_epoch == 1

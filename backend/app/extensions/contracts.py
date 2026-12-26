@@ -14,14 +14,13 @@ from backend.app.actions.contracts import (
 )
 
 ExtensionFamily = Literal[
-    "setting", "personality", "search_provider",
+    "setting", "search_provider",
     "prompt", "skill", "capability", "hook", "plugin", "mcp", "acp", "tool", "agent",
 ]
 TrustStatus = Literal["application", "operator", "external", "untrusted"]
 ExtensionState = Literal["enabled", "disabled", "retired"]
-
 EXTENSION_FAMILIES = {
-    "setting", "personality", "search_provider",
+    "setting", "search_provider",
     "prompt", "skill", "capability", "hook", "plugin", "mcp", "acp", "tool", "agent",
 }
 TRUST_STATUSES = {"application", "operator", "external", "untrusted"}
@@ -29,14 +28,9 @@ EXTENSION_STATES = {"enabled", "disabled", "retired"}
 READINESS_STATES = {"ready", "degraded", "unavailable"}
 AVAILABILITY_STATES = {"available", "disabled", "misconfigured", "unknown"}
 DEFINED_FAMILIES = {"hook", "plugin", "mcp", "acp", "tool"}
-
 SAFE_LOCAL_ID = re.compile(r"^[a-z0-9][a-z0-9_.-]*$")
-
-
 class ExtensionError(ValueError):
     pass
-
-
 @dataclass(frozen=True, slots=True)
 class ExtensionDescriptor:
     extension_id: str
@@ -55,7 +49,6 @@ class ExtensionDescriptor:
     collisions: tuple[str, ...] = ()
     metadata_claims: dict[str, Any] = field(default_factory=dict)
     definition: dict[str, Any] = field(default_factory=dict)
-
     def __post_init__(self) -> None:
         for name in (
             "extension_id", "family", "local_id", "version",
@@ -76,22 +69,16 @@ class ExtensionDescriptor:
         if self.availability != "available":
             _require_non_empty("unavailable_explanation", self.unavailable_explanation)
         _validate_untrusted_claims(self.metadata_claims)
-
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
         payload["dependencies"] = list(self.dependencies)
         payload["collisions"] = list(self.collisions)
         return payload
-
-
 def extension_id(family: str, local_id: str) -> str:
     return f"{family}:{local_id}"
-
-
 class ExtensionCatalog:
     def __init__(self) -> None:
         self._descriptors: dict[str, ExtensionDescriptor] = {}
-
     def register(self, descriptor: ExtensionDescriptor) -> ExtensionDescriptor:
         if descriptor.family in DEFINED_FAMILIES and not descriptor.definition:
             raise ExtensionError(
@@ -101,13 +88,10 @@ class ExtensionCatalog:
             raise ExtensionError(f"extension already registered: {descriptor.extension_id}")
         self._descriptors[descriptor.extension_id] = descriptor
         return descriptor
-
     def get(self, extension_id_value: str) -> ExtensionDescriptor | None:
         return self._descriptors.get(extension_id_value)
-
     def snapshot(self) -> list[dict[str, Any]]:
         return [self._descriptors[key].to_dict() for key in sorted(self._descriptors)]
-
     def families(self) -> dict[str, int]:
         counts: dict[str, int] = {}
         for descriptor in self._descriptors.values():

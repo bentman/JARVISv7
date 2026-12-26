@@ -133,10 +133,6 @@ class ExtensionService:
         for descriptor in build_extension_descriptors(observation, overlay):
             catalog.register(descriptor)
         errors = [
-            ExtensionLoadErrorView("personality", source, reason)
-            for source, reason in observation.personality_errors
-        ]
-        errors += [
             ExtensionLoadErrorView("prompt", error.prompt_path, error.reason)
             for error in observation.prompt_errors
         ]
@@ -290,7 +286,6 @@ class ExtensionService:
 def observe_extensions(
     *,
     settings_provider: Callable[[], Any],
-    personality_provider: Callable[[], Any],
     capability_service_provider: Callable[[], Any] | None = None,
     operator_config_keys: tuple[str, ...] = (),
     config_dir: Path | None = None,
@@ -301,20 +296,6 @@ def observe_extensions(
     from backend.app.core.settings import SETTING_ENV_CLASSIFICATION
 
     settings = settings_provider()
-    personality = personality_provider()
-    personalities = tuple(
-        (
-            profile.profile_id,
-            profile.display_name,
-            bool(getattr(profile, "enabled", True)),
-            f"config/personality/{profile.profile_id}.yaml",
-        )
-        for profile in getattr(personality, "profiles", [])
-    )
-    personality_errors = tuple(
-        (error.profile_path, error.reason) for error in getattr(personality, "errors", [])
-    )
-
     capabilities: tuple[tuple[str, str, str, str], ...] = ()
     if capability_service_provider is not None:
         service = capability_service_provider()
@@ -347,8 +328,6 @@ def observe_extensions(
         settings=tuple(
             (key, SETTING_ENV_CLASSIFICATION.get(key, "advanced")) for key in operator_config_keys
         ),
-        personalities=personalities,
-        personality_errors=personality_errors,
         search_providers=(
             ("ddgs", bool(getattr(settings, "use_ddgs", False))),
             ("searxng", bool(getattr(settings, "use_searxng", False))),

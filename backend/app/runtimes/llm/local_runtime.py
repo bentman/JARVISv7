@@ -14,7 +14,6 @@ from backend.app.runtimes.llm.base import (
     ToolCallResult,
     ToolDefinition,
 )
-from backend.app.runtimes.llm.json_grammar import schema_grammar
 from backend.app.services.local_llm_sidecar import LocalLLMSidecarStatus
 
 _HEALTH_PATHS = ("/health", "/healthz")
@@ -124,9 +123,6 @@ class LlamaCppLLM(LLMBase):
 
     def context_window(self) -> int:
         return self.context_size
-
-    def generate_structured(self, envelope: PromptEnvelope, schema: dict[str, object]) -> str:
-        return self.generate_envelope(envelope, response_format={"type": "json_object", "schema": schema})
 
     def generate_with_tools(
         self, envelope: PromptEnvelope, tools: tuple[ToolDefinition, ...], **kwargs: object
@@ -288,9 +284,6 @@ class GenieXLLM(LlamaCppLLM):
         request["enable_think"] = bool(template.get("enable_thinking", False))
         if "repeat_penalty" in request:
             request["repetition_penalty"] = request.pop("repeat_penalty")
-        response_format = request.pop("response_format", None)
-        if response_format is not None:
-            request["grammar_string"] = schema_grammar(response_format["schema"])
         stop = request.pop("stop", None) or []
 
         content: list[str] = []

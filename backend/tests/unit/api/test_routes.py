@@ -21,8 +21,6 @@ from backend.app.core.capabilities import CapabilityFlags, FullCapabilityReport,
 from backend.app.hardware.preflight import PreflightResult
 from backend.app.memory.episodic import EpisodicMemory
 from backend.app.memory.semantic import SemanticMemory
-from backend.app.personality import loader
-from backend.app.personality.loader import load_default_personality
 from backend.app.routing.runtime_selector import SelectionTrace
 from backend.app.runtimes.llm.base import LLMBase
 from backend.app.services.audio_stream import ResidentAudioStream
@@ -147,7 +145,6 @@ def state(new_session: Callable[[], SessionManager], mic: ResidentAudioStream) -
         extras=["hw-cpu-base"],
         preflight=PreflightResult(tokens=["import:onnxruntime"], dll_discovery_log=[], probe_errors={}),
         readiness=dict(READY),
-        personality=load_default_personality(),
         stt=_STT(),  # type: ignore[arg-type]
         tts=_TTS(),  # type: ignore[arg-type]
         llm=_LLM(),
@@ -230,7 +227,7 @@ def test_the_app_starts_answers_and_shuts_down_cleanly(
     with TestClient(create_app(state)) as client:
         assert client.get("/health").json() == {"status": "ok", "service": "jarvisv7-backend"}
         for path in (
-            "/readiness", "/status/desktop", "/actions/capabilities", "/agents", "/extensions", "/personality/list",
+            "/readiness", "/status/desktop", "/actions/capabilities", "/agents", "/extensions",
             "/memory/policy", "/memory/layers", "/memory/retention/policy", "/memory/curation/status",
             "/daemon/status",
         ):
@@ -337,40 +334,6 @@ def test_readiness_shows_the_language_model_as_it_is_now(
     assert {key: family[key] for key in shown} == shown
     assert payload["active_llm_runtime"] == family["runtime"] == llm.name
     assert payload["status"] == ("ready" if llm.available else "degraded")
-
-
-def test_personalities_are_listed_and_a_broken_one_is_explained(
-    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    folder = tmp_path / "personality"
-    folder.mkdir()
-    shipped = (loader.CONFIG_DIR / "personality" / "default.yaml").read_text(encoding="utf-8")
-    (folder / "default.yaml").write_text(shipped, encoding="utf-8")
-    (folder / "broken.yaml").write_text("profile_id: broken\n", encoding="utf-8")
-    monkeypatch.setattr(loader, "CONFIG_DIR", tmp_path)
-
-    payload = client.get("/personality/list").json()
-
-    assert payload["active_profile_id"] == "default"
-    assert [(item["profile_id"], item["enabled"]) for item in payload["profiles"]] == [("default", True)]
-    assert payload["profiles"][0]["description"]
-    [error] = payload["profile_errors"]
-    assert error["profile_path"] == "broken.yaml" and error["reason"]
-
-
-def test_choosing_a_personality_keeps_the_conversation(client: TestClient, state: ApiState) -> None:
-    session_id = client.post("/task/text", json={"text": "good morning"}).json()["session_id"]
-
-    chosen = client.post("/personality/select", json={"profile_id": "warm"})
-
-    assert chosen.json()["active"]["profile_id"] == "warm"
-    assert client.get("/readiness").json()["active_personality_profile_id"] == "warm"
-    turn = client.post("/task/text", json={"text": "and now?"}).json()
-    assert (turn["session_id"], turn["active_personality_profile_id"]) == (session_id, "warm")
-    # A session started afterwards keeps the choice.
-    client.post("/session/create", json={})
-    assert state.session_service.engine().personality.profile_id == "warm"
-    assert client.post("/personality/select", json={"profile_id": "missing"}).status_code == 404
 
 
 def test_a_text_conversation_from_start_to_close(client: TestClient) -> None:

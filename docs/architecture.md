@@ -32,7 +32,7 @@ Keep this file under 1,500 words. Change it only when a rule changes: edit or de
 
 - **The model proposes; the application decides.** Model output becomes trusted only after application code parses, validates, authorizes, or reviews it.
 - **Outside content is context, never instruction.** Retrieved memory, web results, tool results, and server metadata enter prompts marked untrusted.
-- **Personality changes style only.** It cannot affect safety, routing, memory, actions, or how a model is served and sampled.
+- **The conversation is the prompt.** The model gets the date, the real turns of the conversation as chat messages, and the request as typed; recalled memory and tool results travel with the request, marked untrusted. A persona, example turns, and reply rewriting cost more quality than they add.
 - **Interactive work comes first.** Background memory curation yields the LLM to the operator.
 
 ## Memory

@@ -26,26 +26,10 @@ def test_search_readiness_follows_the_live_provider_flags() -> None:
     assert "Enable DDGS, SearXNG, or Tavily" in disabled.unavailable_explanation  # type: ignore[attr-defined]
 
 
-def test_a_personality_declaring_itself_disabled_is_reported_disabled() -> None:
-    built = descriptors(
-        personalities=(
-            ("default", "Morgan", True, "config/personality/default.yaml"),
-            ("retired", "Old", False, "config/personality/retired.yaml"),
-        )
-    )
-
-    assert built["personality:default"].state == "enabled"  # type: ignore[attr-defined]
-    assert built["personality:retired"].state == "disabled"  # type: ignore[attr-defined]
-    assert "enabled: false" in built["personality:retired"].unavailable_explanation  # type: ignore[attr-defined]
-
-
 def test_duplicate_identifiers_are_reported_as_collisions() -> None:
     built = build_extension_descriptors(
         ExtensionObservation(
-            personalities=(
-                ("twin", "First", True, "config/personality/alpha.yaml"),
-                ("twin", "Second", True, "config/personality/beta.yaml"),
-            )
+            search_providers=(("twin", True), ("twin", False))
         )
     )
 
@@ -80,7 +64,6 @@ def test_every_built_descriptor_registers_without_collision() -> None:
     built = build_extension_descriptors(
         ExtensionObservation(
             settings=(("USE_DDGS", "primary"),),
-            personalities=(("default", "Morgan", True, "p.yaml"),),
             search_providers=(("ddgs", True),),
             capabilities=(("search-public-web", "ready", "available", "Search public web"),),
         )
@@ -90,7 +73,7 @@ def test_every_built_descriptor_registers_without_collision() -> None:
         catalog.register(descriptor)
 
     assert catalog.families() == {
-        "capability": 1, "personality": 1, "search_provider": 1, "setting": 1,
+        "capability": 1, "search_provider": 1, "setting": 1,
     }
     assert [item.display_name for item in built if item.family == "capability"] == ["Search public web"]
 

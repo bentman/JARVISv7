@@ -10,7 +10,6 @@ from types import SimpleNamespace
 import pytest
 from backend.app.conversation.engine import TurnEngine
 from backend.app.conversation.session_manager import SessionManager
-from backend.app.personality.loader import load_default_personality
 from backend.app.runtimes.llm.local_runtime import LlamaCppLLM
 from backend.app.runtimes.stt.barge_in import BargeInDetector
 from backend.app.runtimes.stt.stt_runtime import select_stt_runtime
@@ -96,7 +95,6 @@ def conversation(models: SimpleNamespace, tmp_path) -> Iterator[Conversation]:
             stt=models.stt,
             tts=models.tts,
             llm=models.llm,
-            personality=load_default_personality(),
             session_manager=manager,
             barge_in_detector=BargeInDetector(vad=EnergyVADRuntime(), min_speech_s=0.2, min_speech_chunks=2),
             interruption_audio_chunks=resident_interruption_chunks(stream),

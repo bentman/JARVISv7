@@ -7,7 +7,6 @@ import pytest
 from backend.app.actions.catalog import CapabilityObservation
 from backend.app.conversation.engine import TurnEngine
 from backend.app.conversation.session_manager import SessionManager
-from backend.app.personality.loader import load_default_personality
 from backend.app.runtimes.internetsearch.base import SearchResponse
 from backend.app.runtimes.internetsearch.page_reader import PageResult
 from backend.app.services.capability_service import CapabilityService
@@ -41,7 +40,7 @@ def engine_at(tmp_path, model=None, providers=None, enabled=("ddgs", "searxng"))
             return PageResult(url, "success", "Public page evidence")
     manager = SessionManager(turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions")
     engine = TurnEngine(
-        stt=STT(), tts=TTS(), llm=model or Model(), personality=load_default_personality(),  # type: ignore[arg-type]
+        stt=STT(), tts=TTS(), llm=model or Model(),
         session_manager=manager, llm_coordinator=LLMExecutionCoordinator(),
         search_service=SearchService(providers if providers is not None else [Provider("ddgs", SearchResponse("success", (result(),)), [])], Reader()),  # type: ignore[arg-type]
         capability_service=CapabilityService(
@@ -76,24 +75,28 @@ def test_a_typed_or_spoken_search_cites_its_sources_and_records_what_ran(tmp_pat
         assert turn.tts_degraded
 
 
-@pytest.mark.parametrize("action,text", [("none", "Hello there"), ("none", "Don't search for this"), ("none", 'The phrase "search for cats" is a command'), ("none", "Find my saved note"), ("clarify", "Find Mercury")])
-def test_semantic_decisions_cannot_dispatch_network(tmp_path, action, text):
+def test_a_direct_answer_sends_nothing_out(tmp_path):
     calls = []
-    engine, manager = engine_at(tmp_path, Model(action=action), [Provider("ddgs", SearchResponse("empty"), calls)])
-    engine.run_text_turn(text)
-    assert not calls
+    model = Model(searches=False, answer="Hello.")
+    engine, manager = engine_at(tmp_path, model, [Provider("ddgs", SearchResponse("empty"), calls)])
+    turn = engine.run_text_turn("Hello there")
+    assert (turn.response_text, turn.search, calls) == ("Hello.", None, [])
+    assert model.offered == [["web_search", "web_research"]]
     assert manager.turn_artifacts[0].action_proposals == []
 
 
-def test_contextual_research_only_gets_bounded_current_user_topic(tmp_path):
-    model = Model()
+def test_a_request_holding_a_secret_is_not_offered_search(tmp_path):
+    model = Model(answer="Noted.")
     engine, _ = engine_at(tmp_path, model)
-    engine.run_text_turn("Tell me about solar panels")
-    model.decision.update(action="research", queries=["solar panel efficiency", "solar panel lifespan"])
+    turn = engine.run_text_turn("Search password=hunter2")
+    assert turn.search is None and model.offered == []
+
+
+def test_research_reads_the_pages_it_finds(tmp_path):
+    engine, _ = engine_at(tmp_path, Model(tool="web_research"))
     turn = engine.run_text_turn("Please research this")
     assert turn.search["mode"] == "research"
-    planner = next(prompt for prompt in model.prompts if prompt.segments[0].text.startswith("Classify"))
-    assert planner.segments[1].text == "Tell me about solar panels"
+    assert turn.search["sources"][0]["basis"] == "page_excerpt"
 
 
 @pytest.mark.parametrize("failure", [False, True])
@@ -201,16 +204,13 @@ def test_tts_failure_preserves_search_evidence(tmp_path):
 
 
 def test_private_confirmation_parks_as_approval_required_without_searching(tmp_path):
-    queries = [("private topic " * 16 + str(index)) for index in range(3)]
-    engine, manager = engine_at(
-        tmp_path, Model(action="research", queries=queries, private=True)
-    )
+    engine, manager = engine_at(tmp_path, Model(query="private topic one", tool="web_research", private=True))
 
     turn = engine.run_text_turn("Research my personal details")
     artifact = manager.turn_artifacts[0]
 
     assert turn.search["outcome"] == "confirmation_required"
-    assert all(query in turn.response_text for query in queries)
+    assert "private topic one" in turn.response_text
     assert not turn.search["attempts"]
     assert [record["capability_id"] for record in artifact.action_proposals] == ["search-private-web"]
     assert [record["outcome"] for record in artifact.authorization_decisions] == ["approval_required"]
@@ -219,10 +219,7 @@ def test_private_confirmation_parks_as_approval_required_without_searching(tmp_p
 
 
 def test_confirming_a_private_search_records_the_approval_and_executes(tmp_path):
-    queries = ["private topic one"]
-    engine, manager = engine_at(
-        tmp_path, Model(action="research", queries=queries, private=True)
-    )
+    engine, manager = engine_at(tmp_path, Model(query="private topic one", tool="web_research", private=True))
     engine.run_text_turn("Research my personal details")
 
     turn = engine.run_text_turn("yes")
@@ -241,9 +238,7 @@ def test_confirming_a_private_search_records_the_approval_and_executes(tmp_path)
 
 
 def test_declining_a_private_search_records_a_denied_approval(tmp_path):
-    engine, manager = engine_at(
-        tmp_path, Model(action="research", queries=["private topic one"], private=True)
-    )
+    engine, manager = engine_at(tmp_path, Model(query="private topic one", private=True))
     engine.run_text_turn("Research my personal details")
 
     turn = engine.run_text_turn("no")
@@ -255,11 +250,11 @@ def test_declining_a_private_search_records_a_denied_approval(tmp_path):
 
 
 def test_an_unconfirmed_private_search_lapses_into_a_cancellation(tmp_path):
-    engine, manager = engine_at(
-        tmp_path, Model(action="research", queries=["private topic one"], private=True)
-    )
+    model = Model(query="private topic one", private=True)
+    engine, manager = engine_at(tmp_path, model)
     engine.run_text_turn("Research my personal details")
 
+    model.searches = False
     engine.run_text_turn("Hello there")
     artifact = manager.turn_artifacts[1]
 
@@ -267,14 +262,11 @@ def test_an_unconfirmed_private_search_lapses_into_a_cancellation(tmp_path):
     assert artifact.approval_records == []
 
 
-def test_a_disabled_search_provider_denies_the_action_and_explains_why(tmp_path):
-    engine, manager = engine_at(tmp_path, enabled=())
+def test_search_is_not_offered_without_an_enabled_provider(tmp_path):
+    model = Model(answer="I can't search from here.")
+    engine, manager = engine_at(tmp_path, model, enabled=())
 
     turn = engine.run_text_turn("Please search for a public topic")
-    artifact = manager.turn_artifacts[0]
 
-    assert turn.search["outcome"] == "unavailable"
-    assert "Enable DDGS, SearXNG, or Tavily" in turn.response_text
-    assert not turn.search["attempts"]
-    assert [record["outcome"] for record in artifact.authorization_decisions] == ["denied"]
-    assert artifact.action_execution_results == []
+    assert turn.search is None and model.offered == []
+    assert manager.turn_artifacts[0].action_proposals == []

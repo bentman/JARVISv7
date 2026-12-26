@@ -30,19 +30,20 @@ from backend.app.agents.schema import AgentProfile
 from backend.app.artifacts.turn_artifact import TurnArtifact
 from backend.app.cache.manager import CacheManager
 from backend.app.cognition.prompt_assembler import assemble_prompt_envelope
-from backend.app.cognition.prompt_envelope import PromptEnvelope, PromptSegment
-from backend.app.cognition.prompt_renderer import render_flat_prompt
-from backend.app.cognition.responder import bound_single_turn_response, sanitize_for_tts
+from backend.app.cognition.prompt_chat_renderer import render_flat_prompt
+from backend.app.cognition.prompt_envelope import PromptEnvelope, PromptSegment, fit_history
+from backend.app.cognition.responder import sanitize_for_tts
 from backend.app.cognition.search_policy import (
     CANCEL_REPLY,
     CONFIRM_REPLY,
-    SearchIntentResolver,
+    SEARCH_TOOLS,
+    SearchGate,
     SearchPlan,
     ground_search_prompt,
     grounded_response,
+    offer_search,
     search_speech,
 )
-from backend.app.cognition.style_guard import apply_personality_style_guard
 from backend.app.cognition.tool_policy import (
     MAX_TURN_TOOL_CALLS,
     ground_tool_prompt,
@@ -55,8 +56,6 @@ from backend.app.memory.episodic import EpisodicMemory
 from backend.app.memory.retrieval import RetrievalManager, RetrievedFact
 from backend.app.memory.semantic import SemanticMemory
 from backend.app.memory.write_policy import WritePolicy
-from backend.app.personality.policy import compile_personality_policy
-from backend.app.personality.schema import PersonalityProfile
 from backend.app.runtimes.internetsearch.page_reader import SearchCancelledError
 from backend.app.runtimes.llm.base import LLMBase, ToolCallResult, ToolDefinition
 from backend.app.runtimes.stt.barge_in import BargeInDetector
@@ -87,8 +86,6 @@ class TurnResult:
     interrupted: bool = False
     interruption_events: list[dict[str, object]] = field(default_factory=list)
     raw_audio_path: str | None = None
-    active_personality_profile_id: str = "unknown"
-    profile_epoch: int = 0
     phase_durations_ms: dict[str, float] = field(default_factory=dict)
     failure_phase: str | None = None
     search: dict[str, object] | None = None
@@ -152,6 +149,14 @@ class PendingAgentTool:
 
 
 # Which memory layers an agent's memory scope lets it read: (working, episodic, semantic).
+# Context left free of history for the reply, tool schemas and results.
+_REPLY_ROOM = 2048
+
+
+def _history_reserve(llm: LLMBase) -> int:
+    # A small context cannot give up a fixed amount and still hold a conversation.
+    return min(_REPLY_ROOM, llm.context_window() // 4)
+
 _AGENT_MEMORY_LAYERS = {
     "none": (False, False, False),
     "working": (True, False, False),
@@ -178,7 +183,6 @@ class TurnEngine:
         stt: STTBase,
         tts: TTSBase,
         llm: LLMBase,
-        personality: PersonalityProfile,
         session_id: str | None = None,
         session_manager: SessionManager | None = None,
         write_policy: WritePolicy | None = None,
@@ -198,7 +202,6 @@ class TurnEngine:
         self.stt = stt
         self.tts = tts
         self.llm = llm
-        self.personality = personality
         self.session_manager = session_manager
         self.write_policy = write_policy or WritePolicy()
         self.session_id = session_manager.session_id if session_manager is not None else session_id or uuid4().hex
@@ -223,7 +226,8 @@ class TurnEngine:
         self._handoff: ActiveHandoff | None = None
         self._pending_tool: PendingToolApproval | None = None
         self._last_tool_result: tuple[str, Any] | None = None
-        self.search_intent = SearchIntentResolver(llm, secret_values=search_secret_values)
+        self.search_gate = SearchGate(secret_values=search_secret_values)
+        self._turn_scope: ExitStack | None = None
         self._turn_lock = threading.Lock()
         self._admission_lock = threading.Lock()
         self._idle = threading.Event()
@@ -248,7 +252,7 @@ class TurnEngine:
     def cancel_search(self, session_id: str, turn_id: str) -> bool:
         cancelled = bool(self.search_service and self.search_service.cancel(session_id, turn_id))
         if cancelled:
-            self.search_intent.clear()
+            self.search_gate.clear()
         return cancelled
 
     def prepare_close(self, timeout: float = 10.0) -> None:
@@ -258,7 +262,7 @@ class TurnEngine:
             for pending in (self._pending_tool, getattr(self._pending_agent_tool, "approval", None)):
                 if pending is not None:
                     self.capability_service.release_turn_approval(pending.proposal.proposal_id)
-        self.search_intent.clear()
+        self.search_gate.clear()
         for operation in (self._extension_operation, self._agent_operation):
             if operation is not None:
                 operation.cancel.set()
@@ -292,8 +296,7 @@ class TurnEngine:
                         turn_id=context.turn_id, session_id=context.session_id, input_modality="text",
                         origin=context.origin,
                         final_state="FAILED" if failure else "IDLE", transcript=arguments.get("prompt"),
-                        active_personality_profile_id=self.personality.profile_id,
-                        profile_epoch=self.session_manager.profile_epoch, failure_reason=failure,
+                        failure_reason=failure,
                         delegated_runs=[
                             _extension_delegated_run(run, operation.capability_id).to_dict()
                             for run in runs if run["turn_id"] == context.turn_id
@@ -386,8 +389,6 @@ class TurnEngine:
                         agent={"profile_id": profile.profile_id, "display_name": profile.display_name},
                         final_state="FAILED" if failure else "IDLE",
                         transcript=prompt,
-                        active_personality_profile_id=self.personality.profile_id,
-                        profile_epoch=self.session_manager.profile_epoch,
                         failure_reason=failure,
                         runtime_context=dict(context.runtime_context),
                         tools_invoked=list(context.tools_invoked),
@@ -414,7 +415,7 @@ class TurnEngine:
             if operation is not None:
                 operation.check()
             if outcome == "success":
-                status, output = "success", {"response": bound_single_turn_response(text)}
+                status, output = "success", {"response": text.strip()}
             elif outcome == "awaiting_approval":
                 status, output = "awaiting_approval", {"response": text}
             else:
@@ -455,11 +456,11 @@ class TurnEngine:
         Agents read memory; they never write it. What a turn teaches is retained only through
         the host turn's own write path, so retention stays under the operator's policy.
         """
-        read_working, read_episodic, read_semantic = _AGENT_MEMORY_LAYERS[profile.memory_scope]
-        working_memory = (
-            self.session_manager.get_working_context(self.write_policy)
-            if read_working and self.session_manager is not None
-            else None
+        read_history, read_episodic, read_semantic = _AGENT_MEMORY_LAYERS[profile.memory_scope]
+        history = (
+            self.session_manager.history()
+            if read_history and self.session_manager is not None
+            else []
         )
         episodic = self.episodic if read_episodic else None
         semantic = self.semantic if read_semantic else None
@@ -478,14 +479,15 @@ class TurnEngine:
                 "scope": profile.memory_scope,
                 "retrieved": [fact.to_artifact_evidence() for fact in retrieved],
             }
-        return assemble_prompt_envelope(
-            prompt, self.personality, working_memory=working_memory, retrieved_context=retrieved,
+        envelope = assemble_prompt_envelope(
+            prompt, history=history, retrieved_context=retrieved,
         ).with_segment(PromptSegment(
             authority="application",
             content_type="instruction",
             trusted=True,
             text=f"Agent: {profile.display_name}\n{profile.instructions}",
         ))
+        return fit_history(envelope, self.llm, _history_reserve(self.llm))
 
     def _agent_tools(
         self, profile: AgentProfile, envelope: PromptEnvelope
@@ -632,7 +634,7 @@ class TurnEngine:
                 context.runtime_context["agent_route"] = {
                     "outcome": "selected", "profile_id": pending.profile_id, "reason": "",
                 }
-            response = bound_single_turn_response(reply) if succeeded else ""
+            response = reply.strip() if succeeded else ""
             context.action_evidence.record(DelegatedRunRecord(
                 run_id=uuid4().hex,
                 kind="agent",
@@ -771,9 +773,8 @@ class TurnEngine:
         interactive_ticket: InteractiveTicket | None = None,
     ) -> TurnResult:
         with ExitStack() as stack:
-            # A handed-off conversation belongs to the agent, so no search is opened for it.
-            if self._handoff is None and self.search_service and self.search_intent.is_candidate(transcript):
-                context.search_operation = stack.enter_context(self.search_service.operation(context.session_id, context.turn_id))
+            # A search operation opens only if the turn searches, and closes with the turn.
+            self._turn_scope = stack
             if interactive_ticket is not None:
                 stack.enter_context(interactive_ticket.execution())
             try:
@@ -801,28 +802,13 @@ class TurnEngine:
         self._emit_hook("transcript_committed", context)
         try:
             context.advance(ConversationState.REASONING)
-            continuity_packet = (
-                self.session_manager.build_continuity_packet(
-                    latest_text=transcript,
-                    write_policy=self.write_policy,
-                )
-                if self.session_manager
-                else None
-            )
-            session_continuity = None
-            if continuity_packet is not None and not continuity_packet.is_empty():
-                session_continuity = continuity_packet.to_prompt_text()
-            suppress_working_memory = bool(
-                continuity_packet
-                and any("suppressed prior assistant wording and working memory" in item for item in continuity_packet.excluded_context)
-            )
-            working_memory = (
-                []
-                if suppress_working_memory
-                else self.session_manager.get_working_context(self.write_policy)
-                if self.session_manager
-                else None
-            )
+            history: list[dict[str, str]] = []
+            recalled_here: set[str] = set()
+            if self.session_manager is not None:
+                if self.session_manager.start_new_conversation_if_due(transcript):
+                    self.search_gate.clear()
+                history = self.session_manager.history()
+                recalled_here = {turn.turn_id for turn in self.session_manager.conversation_turns()}
             retrieved_context: list[RetrievedFact] = []
             if self.episodic is not None or self.semantic is not None:
                 try:
@@ -836,24 +822,24 @@ class TurnEngine:
                 except Exception:
                     logger.warning("memory retrieval failed; continuing without retrieved memory")
                     retrieved_context = []
+            # A turn already in the conversation is not recalled a second time.
+            retrieved_context = [
+                fact for fact in retrieved_context
+                if fact.source_kind != "episodic" or fact.turn_id not in recalled_here
+            ]
             retrieved_memory_refs = [fact.turn_id for fact in retrieved_context]
             retrieved_memory_evidence = [
                 fact.to_artifact_evidence() for fact in retrieved_context
             ]
-            policy = compile_personality_policy(self.personality)
-            prompt_envelope = assemble_prompt_envelope(
-                transcript,
-                self.personality,
-                working_memory=working_memory,
-                session_continuity=session_continuity,
-                retrieved_context=retrieved_context,
-                policy=policy,
+            prompt_envelope = fit_history(
+                assemble_prompt_envelope(transcript, history=history, retrieved_context=retrieved_context),
+                self.llm, _history_reserve(self.llm),
             )
 
             llm_started_at = time.perf_counter()
             self._emit_hook("prompt_assembled", context)
             try:
-                response, prompt_envelope = self._generate_response(context, transcript, prompt_envelope, continuity_packet)
+                response, prompt_envelope = self._generate_response(context, transcript, prompt_envelope)
                 prompt = render_flat_prompt(prompt_envelope)
             finally:
                 if voice_turn_started_at is not None:
@@ -873,13 +859,7 @@ class TurnEngine:
                 )
             context.advance(ConversationState.RESPONDING)
             self._emit_hook("response_ready", context)
-            stored_response = apply_personality_style_guard(
-                response,
-                policy,
-                modality="voice" if speak_response else "text",
-            )
-            if context.search_operation and context.search_operation.evidence.outcome in {"confirmation_required", "clarification_required"}:
-                stored_response = response
+            stored_response = response
             if context.search_operation and context.search_operation.evidence.queries:
                 stored_response = grounded_response(stored_response, context.search_operation.evidence)
             self._check_search(context)
@@ -905,8 +885,6 @@ class TurnEngine:
                 response_text=stored_response,
                 final_state=context.state,
                 raw_audio_path=raw_audio_path,
-                active_personality_profile_id=self.personality.profile_id,
-                profile_epoch=self.session_manager.profile_epoch if self.session_manager else 0,
                 phase_durations_ms=_voice_phase_durations(phase_durations_ms, voice_turn_started_at),
             )
             self._record_artifact(
@@ -947,7 +925,7 @@ class TurnEngine:
     def _cancelled_result(self, context: TurnContext, transcript: str, raw_audio_path: str | None,
                           phase_durations_ms: dict[str, float], voice_turn_started_at: float | None) -> TurnResult:
         self._record_search_cancellation(context)
-        self.search_intent.clear()
+        self.search_gate.clear()
         if context.search_operation:
             context.search_operation.evidence.outcome = "cancelled"
             context.search_operation.evidence.stage = "cancelled"
@@ -960,60 +938,93 @@ class TurnEngine:
         result = TurnResult(
             turn_id=context.turn_id, session_id=context.session_id, transcript=transcript,
             response_text="Search cancelled.", final_state=context.state, raw_audio_path=raw_audio_path,
-            active_personality_profile_id=self.personality.profile_id,
-            profile_epoch=self.session_manager.profile_epoch if self.session_manager else 0,
             phase_durations_ms=_voice_phase_durations(phase_durations_ms, voice_turn_started_at),
         )
         self._record_artifact(context, result, final_prompt_text=None)
         return result
 
-    def _generate_response(self, context: TurnContext, transcript: str, envelope: PromptEnvelope, continuity: Any) -> tuple[str, PromptEnvelope]:
+    def _generate_response(self, context: TurnContext, transcript: str, envelope: PromptEnvelope) -> tuple[str, PromptEnvelope]:
         settled = self._resolve_pending_tool(context, transcript)
         if settled is not None:
             grounded = self._ground_last_tool(context, envelope)
             if grounded is not None:
-                return bound_single_turn_response(self.llm.generate_envelope(grounded)), grounded
+                return self.llm.generate_envelope(grounded).strip(), grounded
             return settled, envelope
         resumed = self._resolve_pending_agent_tool(context, transcript)
         if resumed is not None:
             return resumed, envelope
-        operation = context.search_operation
-        if operation is None:
-            routed = self._route_agent_turn(context, transcript, envelope)
-            if routed is not None:
-                return routed, envelope
-            response, grounded = self._respond_with_tools(context, envelope)
-            return bound_single_turn_response(response), grounded
-        operation.check()
-        prior_topic = ""
-        if continuity is not None and continuity.policy_decision in {"start_new_session", "ignore_stale_context", "summarize_and_close"}:
-            self.search_intent.clear()
-        if continuity is not None and continuity.recent_turn_ids:
-            prior_topic = continuity.last_user_request or ""
-            if self.session_manager and self.session_manager.turn_artifacts:
-                prior = self.session_manager.turn_artifacts[-1]
-                if prior.search and prior.search.get("topic"):
-                    prior_topic = str(prior.search["topic"])
-        plan = self.search_intent.resolve(transcript, context=prior_topic)
-        operation.check()
-        self._record_search_approval(context)
-        if plan.action == "clarify":
-            if self.search_intent.pending is not None:
-                decision = self._propose_search(context, self.search_intent.pending)
-                self.search_intent.pending_action_ref = (
-                    (decision.proposal_id, decision.approval_id or "", decision.capability_id)
-                    if decision and decision.approval_id
-                    else None
-                )
-                operation.evidence.outcome = "confirmation_required"
-            else:
-                operation.evidence.outcome = "clarification_required"
-            return plan.message, envelope
-        if plan.action == "none":
-            operation.evidence.outcome = "not_requested"
-            return bound_single_turn_response(self.llm.generate_envelope(envelope)), envelope
+        confirmed = self._settle_search(context, transcript, envelope)
+        if confirmed is not None:
+            return confirmed
+        routed = self._route_agent_turn(context, transcript, envelope)
+        if routed is not None:
+            return routed, envelope
+        response, grounded = self._respond_with_tools(context, transcript, envelope)
+        return response.strip(), grounded
+
+    def _settle_search(
+        self, context: TurnContext, transcript: str, envelope: PromptEnvelope
+    ) -> tuple[str, PromptEnvelope] | None:
+        """Act on the reply to a parked private query; None when the turn goes on as usual."""
+        settled = self.search_gate.settle(transcript)
+        if settled is None:
+            return None
+        outcome, plan, action_ref = settled
+        self._record_search_approval(context, action_ref, outcome)
+        if outcome == "expired":
+            return None
+        operation = self._open_search(context)
+        if outcome == "denied":
+            operation.evidence.outcome = "cancelled"
+            return "Search cancelled.", envelope
+        response, grounded = self._run_search(context, envelope, plan, approved=True)
+        return response.strip(), grounded
+
+    def _open_search(self, context: TurnContext) -> Any:
+        assert self.search_service is not None and self._turn_scope is not None
+        if context.search_operation is None:
+            context.search_operation = self._turn_scope.enter_context(
+                self.search_service.operation(context.session_id, context.turn_id)
+            )
+        return context.search_operation
+
+    def _search_offered(self, transcript: str) -> bool:
+        if self.search_service is None or not self.llm.supports_tool_calling():
+            return False
+        if self.search_gate.has_secret(transcript):
+            return False
+        if self.capability_service is None:
+            return True
+        return any(
+            view.capability_id == SEARCH_PUBLIC_WEB and view.availability == "available"
+            and view.readiness != "unavailable"
+            for view in self.capability_service.catalog().capabilities
+        )
+
+    def _search_call(
+        self, context: TurnContext, envelope: PromptEnvelope, call: Any
+    ) -> tuple[str, PromptEnvelope]:
+        operation = self._open_search(context)
+        plan, message = self.search_gate.review(call.name, call.arguments)
+        if plan is None:
+            operation.evidence.outcome = "refused"
+            return message, envelope
+        if self.search_gate.pending is not None:
+            decision = self._propose_search(context, plan)
+            if decision and decision.approval_id:
+                self.search_gate.pending_action_ref = (decision.proposal_id, decision.approval_id, decision.capability_id)
+            operation.evidence.outcome = "confirmation_required"
+            return message, envelope
+        return self._run_search(context, envelope, plan)
+
+    def _run_search(
+        self, context: TurnContext, envelope: PromptEnvelope, plan: SearchPlan, *, approved: bool = False
+    ) -> tuple[str, PromptEnvelope]:
         assert self.search_service is not None
-        decision = self._propose_search(context, plan)
+        operation = context.search_operation
+        assert operation is not None
+        operation.check()
+        decision = self._propose_search(context, plan, approved=approved)
         if decision is not None and decision.outcome != "allowed":
             operation.evidence.outcome = "unavailable"
             return decision.reason, envelope
@@ -1032,27 +1043,32 @@ class TurnEngine:
         operation.check()
         if grounded is None:
             return grounded_response("", evidence), envelope
-        response = bound_single_turn_response(self.llm.generate_envelope(grounded))
+        response = self.llm.generate_envelope(grounded)
         operation.check()
         return response, grounded
 
     def _respond_with_tools(
-        self, context: TurnContext, envelope: PromptEnvelope
+        self, context: TurnContext, transcript: str, envelope: PromptEnvelope
     ) -> tuple[str, PromptEnvelope]:
         """Answer, offering eligible capabilities when the runtime can call tools."""
         tools = self._tool_definitions(envelope)
+        offered = envelope
+        if self._search_offered(transcript):
+            offered, tools = offer_search(envelope), (*SEARCH_TOOLS, *tools)
         if not tools:
             return self.llm.generate_envelope(envelope), envelope
         context.runtime_context["tools_offered"] = [tool.name for tool in tools]
         try:
-            result = self.llm.generate_with_tools(envelope, tools)
+            result = self.llm.generate_with_tools(offered, tools)
         except Exception as exc:
             # Selection is best-effort: a provider that cannot offer tools must not
             # cost the user their answer, but the turn records why nothing was selectable.
             context.runtime_context["tool_selection_error"] = str(exc)[:300]
             return self.llm.generate_envelope(envelope), envelope
         if not isinstance(result, ToolCallResult) or result.call is None:
-            return result.text if isinstance(result, ToolCallResult) else "", envelope
+            return result.text if isinstance(result, ToolCallResult) else "", offered
+        if offered is not envelope and result.call.name in {tool.name for tool in SEARCH_TOOLS}:
+            return self._search_call(context, envelope, result.call)
         response = self._run_selected_tool(context, envelope, result.call)
         if response is not None:
             return response, envelope
@@ -1488,8 +1504,8 @@ class TurnEngine:
             context, reason,
             f"{handoff.display_name} is no longer available ({reason}), so you're back with JARVIS.",
         )
-        answer, _ = self._respond_with_tools(context, envelope)
-        return f"{notice} {bound_single_turn_response(answer)}".strip()
+        answer, _ = self._respond_with_tools(context, transcript, envelope)
+        return f"{notice} {answer.strip()}".strip()
 
     def _finish_handoff(self, context: TurnContext, reason: str, message: str) -> str:
         if self._handoff is not None:
@@ -1515,7 +1531,9 @@ class TurnEngine:
             return "That action was cancelled before it finished."
         return f"I could not complete that action. {record.error or ''}".strip()
 
-    def _propose_search(self, context: TurnContext, plan: SearchPlan) -> AuthorizationDecision | None:
+    def _propose_search(
+        self, context: TurnContext, plan: SearchPlan, *, approved: bool = False
+    ) -> AuthorizationDecision | None:
         if self.capability_service is None:
             return None
         capability_id = SEARCH_PRIVATE_WEB if plan.private else SEARCH_PUBLIC_WEB
@@ -1524,10 +1542,7 @@ class TurnEngine:
             capability_id=capability_id,
             arguments={"mode": plan.action, "topic": plan.topic, "queries": list(plan.queries)},
             proposed_by="model",
-            reason=plan.message or "the user requested a web search",
-        )
-        approved = self.search_intent.resolved_approval is not None and (
-            self.search_intent.resolved_approval[1] == "approved"
+            reason="the assistant chose to search the web",
         )
         decision = self.capability_service.authorize_turn(
             proposal,
@@ -1552,11 +1567,12 @@ class TurnEngine:
         context.action_evidence.record(decision)
         return decision
 
-    def _record_search_approval(self, context: TurnContext) -> None:
-        resolved = self.search_intent.resolved_approval
-        if self.capability_service is None or resolved is None:
+    def _record_search_approval(
+        self, context: TurnContext, action_ref: tuple[str, str, str] | None, outcome: Any
+    ) -> None:
+        if self.capability_service is None or action_ref is None:
             return
-        (proposal_id, approval_id, capability_id), outcome = resolved
+        proposal_id, approval_id, capability_id = action_ref
         if outcome == "expired":
             context.action_evidence.record(
                 ActionCancellationRecord(
@@ -1643,8 +1659,6 @@ class TurnEngine:
                 tts_degraded=True,
                 tts_degraded_reason="TTS runtime is unavailable",
                 raw_audio_path=raw_audio_path,
-                active_personality_profile_id=self.personality.profile_id,
-                profile_epoch=self.session_manager.profile_epoch if self.session_manager else 0,
                 phase_durations_ms=_voice_phase_durations(phase_durations_ms, voice_turn_started_at),
             )
             self._record_artifact(
@@ -1765,8 +1779,6 @@ class TurnEngine:
             final_state=context.state,
             tts_output_device=tts_output_device,
             raw_audio_path=raw_audio_path,
-            active_personality_profile_id=self.personality.profile_id,
-            profile_epoch=self.session_manager.profile_epoch if self.session_manager else 0,
             phase_durations_ms=_voice_phase_durations(phase_durations_ms or {}, voice_turn_started_at),
         )
         self._record_artifact(
@@ -1910,8 +1922,6 @@ class TurnEngine:
             final_state=context.state,
             tts_output_device=tts_output_device,
             raw_audio_path=raw_audio_path,
-            active_personality_profile_id=self.personality.profile_id,
-            profile_epoch=self.session_manager.profile_epoch if self.session_manager else 0,
             phase_durations_ms=_voice_phase_durations(phase_durations_ms, voice_turn_started_at),
             interrupted=interrupted,
             interruption_events=interruption_events,
@@ -1974,8 +1984,6 @@ class TurnEngine:
                     interrupted=True,
                     interruption_events=interruption_events,
                     raw_audio_path=raw_audio_path,
-                    active_personality_profile_id=self.personality.profile_id,
-                    profile_epoch=self.session_manager.profile_epoch if self.session_manager else 0,
                     phase_durations_ms=_voice_phase_durations(phase_durations_ms, voice_turn_started_at),
                 )
                 self._record_artifact(
@@ -1997,8 +2005,6 @@ class TurnEngine:
             response_text=response_text,
             final_state=context.state,
             raw_audio_path=raw_audio_path,
-            active_personality_profile_id=self.personality.profile_id,
-            profile_epoch=self.session_manager.profile_epoch if self.session_manager else 0,
             phase_durations_ms=_voice_phase_durations(phase_durations_ms, voice_turn_started_at),
         )
         self._record_artifact(
@@ -2052,8 +2058,6 @@ class TurnEngine:
             final_state=context.state,
             failure_reason=reason,
             raw_audio_path=raw_audio_path,
-            active_personality_profile_id=self.personality.profile_id,
-            profile_epoch=self.session_manager.profile_epoch if self.session_manager else 0,
             phase_durations_ms=phase_durations_ms or {},
             failure_phase=failure_phase,
         )
@@ -2114,8 +2118,6 @@ class TurnEngine:
             input_modality=context.modality,
             origin=context.origin,
             agent=self._answering_agent(context),
-            active_personality_profile_id=self.personality.profile_id,
-            profile_epoch=self.session_manager.profile_epoch,
             transcript=result.transcript,
             final_prompt_text=final_prompt_text,
             retrieved_memory_refs=list(retrieved_memory_refs or []),
@@ -2150,8 +2152,6 @@ class TurnEngine:
                 self.episodic.write_entry(artifact, self.write_policy)
             except Exception:
                 logger.warning("episodic memory write failed; continuing without episodic storage")
-        if result.failure_reason is None and not (search and search.get("outcome") == "cancelled"):
-            self.session_manager.update_working_memory(result.response_text, self.write_policy)
 
     def _runtime_context(self, context: TurnContext, result: TurnResult) -> dict[str, object]:
         phases = set(context.phase_timestamps)

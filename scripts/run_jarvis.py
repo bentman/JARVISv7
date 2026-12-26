@@ -17,7 +17,6 @@ from backend.app.conversation.engine import TurnEngine, TurnResult
 from backend.app.core.capabilities import FullCapabilityReport, HardwareProfile
 from backend.app.core.logging import configure_logging, emit_host_fingerprint
 from backend.app.hardware.preflight import PreflightResult
-from backend.app.personality.loader import load_default_personality
 from backend.app.routing.runtime_selector import SelectionTrace
 from backend.app.runtimes.stt.stt_runtime import select_stt_runtime
 from backend.app.runtimes.tts.tts_runtime import select_tts_runtime
@@ -141,8 +140,7 @@ def _build_engine(context: StartupContext) -> TurnEngine:
     llm_startup = prepare_managed_local_llm(context.profile, flags=context.report.flags)
     context.local_llm_sidecar = llm_startup.sidecar
     context.llm_trace = llm_startup.trace()
-    personality = load_default_personality()
-    return TurnEngine(stt=stt, tts=tts, llm=llm_startup.llm(), personality=personality)
+    return TurnEngine(stt=stt, tts=tts, llm=llm_startup.llm())
 
 
 def _stop_local_llm_sidecar(context: StartupContext) -> None:

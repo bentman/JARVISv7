@@ -21,7 +21,6 @@ JARVISv7/
 │  │  ├─ hardware/        # detection, preflight, readiness, provisioning decisions
 │  │  ├─ memory/          # working, episodic, semantic, curation, retrieval
 │  │  ├─ models/          # speech catalogs and local model discovery
-│  │  ├─ personality/     # personality schemas, loading, policy
 │  │  ├─ routing/         # runtime selection trace
 │  │  ├─ runtimes/        # STT, TTS, LLM, wake, and search adapters
 │  │  └─ services/        # services that coordinate the packages above
@@ -35,7 +34,6 @@ JARVISv7/
 │  ├─ extensions/         # built-in extension definitions
 │  ├─ hardware/           # hardware prerequisites and notes
 │  ├─ models/             # voice catalogs and LLM serving settings
-│  ├─ personality/        # personality profiles
 │  ├─ prompts/            # reusable prompt templates
 │  └─ search/             # search-service configuration
 ├─ desktop/

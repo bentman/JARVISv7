@@ -64,33 +64,32 @@ def test_a_closed_session_saves_its_turns_and_what_happened(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("latest_text", "last_turn", "decision"),
+    ("latest_text", "last_turn", "kept"),
     [
-        ("continue", {}, "continue_current_session"),
-        ("When does the next bus stop here?", {}, "continue_current_session"),
-        ("Can I cancel my gym contract?", {}, "continue_current_session"),
-        ("continue", {"interruption_events": [{"type": "barge_in"}]}, "recover_interrupted_response"),
-        ("continue", {"phase_timestamps": {"IDLE": (NOW - timedelta(hours=1)).isoformat()}}, "ignore_stale_context"),
-        ("continue", {"failure_reason": "llm failed"}, "ignore_stale_context"),
-        ("Reset context please", {}, "start_new_session"),
-        ("Never mind.", {}, "summarize_and_close"),
-        ("Jarvis, please stop that", {}, "summarize_and_close"),
+        ("continue", {}, True),
+        ("Can I cancel my gym contract?", {}, True),
+        ("continue", {"interruption_events": [{"type": "barge_in"}]}, True),
+        ("continue", {"phase_timestamps": {"IDLE": (NOW - timedelta(hours=1)).isoformat()}}, False),
+        ("Reset context please", {}, False),
     ],
-    ids=["follow-up", "mentions-stop", "mentions-cancel", "after-interruption", "after-an-hour", "after-a-failure", "reset", "stop", "polite-stop"],
+    ids=["follow-up", "mentions-cancel", "after-interruption", "after-an-hour", "reset"],
 )
-def test_the_last_exchange_is_carried_over_only_while_it_is_relevant(tmp_path, latest_text, last_turn, decision):
+def test_the_conversation_lasts_until_a_reset_or_a_long_silence(tmp_path, latest_text, last_turn, kept):
     manager = _manager(tmp_path)
-    manager.record_turn_artifact(_turn(retrieved_memory_refs=["memory-1", "memory-2"]))
-    manager.record_turn_artifact(_turn("turn-2", retrieved_memory_refs=["memory-1"], **last_turn))
+    manager.record_turn_artifact(_turn())
+    manager.record_turn_artifact(_turn("turn-2", **last_turn))
 
-    packet = manager.build_continuity_packet(latest_text=latest_text)
+    assert manager.start_new_conversation_if_due(latest_text) is not kept
+    assert len(manager.history()) == (4 if kept else 0)
 
-    assert packet.policy_decision == decision
-    if decision in ("continue_current_session", "recover_interrupted_response"):
-        assert packet.recent_turn_ids == ("turn-1", "turn-2")
-        assert (packet.last_user_request, packet.last_assistant_response) == ("previous request", "previous response")
-        assert packet.recent_retrieved_memory_refs == ("memory-1", "memory-2")
-        assert (packet.interruption_context is not None) is bool(last_turn)
-    else:
-        assert packet.is_empty()
-        assert packet.excluded_context == (packet.reason,)
+
+def test_only_answered_turns_are_part_of_the_conversation(tmp_path):
+    manager = _manager(tmp_path)
+    manager.record_turn_artifact(_turn())
+    manager.record_turn_artifact(_turn("turn-2", failure_reason="llm failed"))
+    manager.record_turn_artifact(_turn("turn-3", search={"outcome": "cancelled"}))
+
+    assert manager.history() == [
+        {"role": "user", "content": "previous request"},
+        {"role": "assistant", "content": "previous response"},
+    ]

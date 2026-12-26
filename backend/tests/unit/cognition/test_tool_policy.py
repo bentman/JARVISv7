@@ -12,12 +12,11 @@ REQUEST = PromptEnvelope(
         PromptSegment("application", "instruction", True, "Required rules"),
         PromptSegment("memory", "context", False, "an old memory"),
         PromptSegment("user", "user_input", False, "what does the file say?"),
-        PromptSegment("output", "contract", True, "Answer directly"),
     )
 )
 
 
-@pytest.mark.parametrize(("capacity", "offered"), [(8192, ["first", "second"]), (1800, ["first"]), (800, [])])
+@pytest.mark.parametrize(("capacity", "offered"), [(8192, ["first", "second"]), (1600, ["first"]), (800, [])])
 def test_only_tools_that_fit_the_model_are_offered(capacity: int, offered: list[str]) -> None:
     tools = tuple(ToolDefinition(name, "x" * 400, {"type": "object"}) for name in ("first", "second"))
 
@@ -30,7 +29,7 @@ def test_a_tool_result_is_shortened_to_fit_and_never_trusted() -> None:
     for capacity in (8192, 1800):
         prompt = ground_tool_prompt(REQUEST, tool_name="read", result=result, llm=Model(capacity=capacity))
         assert prompt is not None
-        assert [part.authority for part in prompt.segments if part.trusted] == ["application", "application", "output"]
+        assert [part.authority for part in prompt.segments if part.trusted] == ["application", "application"]
         chat = render_chat_prompt(prompt)
         assert "file contents" in chat.user_text and "file contents" not in chat.system_text
         assert "what does the file say?" in chat.user_text and "an old memory" not in chat.user_text

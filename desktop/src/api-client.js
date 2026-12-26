@@ -99,8 +99,6 @@ export function createApiClient(invoke) {
     toggleWakeMonitor: async () => parseJson(await invoke("toggle_wake_monitor")),
     setResidentVoiceMode: async (mode) => parseJson(await invoke("set_resident_voice_mode", { mode })),
     setResidentVoiceTtsVoice: async (voice) => parseJson(await invoke("set_resident_voice_tts_voice", { voice })),
-    getPersonalityList: async () => parseJson(await invoke("get_personality_list")),
-    selectPersonality: async (profileId) => parseJson(await invoke("select_personality", { profileId })),
     getOperatorConfig: async () => parseJson(await invoke("get_operator_config")),
     writeOperatorConfig: async (fields) => parseJson(await invoke("write_operator_config", { fields })),
     getLocalModels: () => invokeMemory(invoke, "get_local_models"),

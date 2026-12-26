@@ -94,13 +94,6 @@ test("desktop markup must not use inline styles", async () => {
   assert.deepEqual(rawSizes, [], "type sizes outside the token section must come from the scale");
 });
 
-test("Personality must share the operator-panel selector sizing once it moves to the right sidebar", async () => {
-  assert.ok(
-    !style.includes(".status-panel #personality-select"),
-    "Personality must share the operator-panel selector sizing once it moves to the right sidebar",
-  );
-});
-
 test("System State must be sized to the operator column", async () => {
   assert.ok(index.includes("system-state-card"), "desktop must size System State to Operator column");
 });

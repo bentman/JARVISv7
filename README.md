@@ -80,7 +80,7 @@ That sounds less glamorous than “AI assistant,” but it is far more useful wh
 
 ## 🧱 What Exists Now
 
-JARVISv7 now has substantially more than scaffolding. It has a hardware-aware backend, a desktop shell, local voice runtimes, a working conversation path, resident voice behavior, session continuity, structured personality, several distinct memory layers, and verified runtime evidence across multiple host and accelerator paths. It is still under construction, but increasingly the problems are specific instead of mystical.
+JARVISv7 now has substantially more than scaffolding. It has a hardware-aware backend, a desktop shell, local voice runtimes, a working conversation path, resident voice behavior, session history, several distinct memory layers, and verified runtime evidence across multiple host and accelerator paths. It is still under construction, but increasingly the problems are specific instead of mystical.
 
 It has enough functioning foundation that the remaining work is increasingly about quality, reach, and composition rather than proving the basic idea.
 
@@ -91,10 +91,9 @@ Current working areas include:
 * local STT, TTS, wake, and LLM runtime paths selected from readiness evidence
 * resident shared-stream voice with push-to-talk, wake monitoring, bounded follow-up, and interruption handling
 * canonical text and voice turns through the same conversation engine
-* explicit, bounded web search and research with cited sources, provider fallback, safe page reads, and cancellation
+* bounded web search and research with cited sources, provider fallback, safe page reads, and cancellation
 * local models only: any chat GGUF on the computer, served by `llama`, or by GenieX on a Snapdragon NPU
-* disk-backed episodic memory, SQLite semantic memory, bounded working context, retrieval, and persisted turn/session artifacts
-* structured personality profiles applied through explicit prompt and response boundaries
+* disk-backed episodic memory, SQLite semantic memory, retrieval, and persisted turn/session artifacts
 
 That is not victory. It is, however, enough functionality that remaining excuses now have to fill out paperwork.
 
@@ -157,27 +156,9 @@ Hardware acceleration is welcome. Hardware fan fiction is not.
 
 * * *
 
-## 🧬 Personality and Presentation
-
-Personality is treated as a subsystem, not seasoning. The assistant voice is configured, bounded, inspectable, and compatible with deterministic orchestration. Tone can exist without being allowed to override facts, policy, or basic survival instincts.
-
-What this means in practice:
-
-* personality profiles influence response presentation
-* prompt envelopes include structured personality context
-* rendering and cleanup paths keep text and voice output bounded
-* provenance and policy remain separate from persona
-* the assistant can be more consistent without being given root access to reality
-
-The end goal is not blandness. It is personality that survives validation.
-
-> Snark is acceptable. Hallucinated authority is not.
-
-* * *
-
 ## 💾 Memory and Continuity
 
-Memory is no longer just a concept taped to the side of the conversation engine with hope. JARVISv7 has bounded working context, session timelines, continuity packets, disk-backed episodic memory, SQLite semantic memory, retrieval/cache support, and explicit provenance and write boundaries.
+Memory is no longer just a concept taped to the side of the conversation engine with hope. JARVISv7 has the conversation's own turns, session timelines, disk-backed episodic memory, SQLite semantic memory, retrieval/cache support, and explicit provenance and write boundaries.
 
 That gives the assistant several useful forms of continuity without pretending they are all the same thing:
 
@@ -245,7 +226,7 @@ As a result, JARVISv7 places much greater emphasis on:
 * hardware-aware setup before runtime selection
 * shared turn/session paths for text and voice
 * desktop as the durable surface
-* explicit personality, policy, memory, and capability boundaries
+* explicit policy, memory, and capability boundaries
 * defined host-class wiring first, validation claims recorded only where evidence exists
 * truthful degraded states when a feature is unavailable
 
@@ -320,7 +301,7 @@ Built on the accumulated successes, mistakes, redesigns, overcorrections, and oc
 
 JARVISv7 is not finished. It is no longer imaginary either.
 
-There is a real desktop shell, a real local conversation path, real voice infrastructure, real hardware-aware runtime selection, real personality handling, real continuity and memory foundations, and enough validation to distinguish progress from decorative confidence.
+There is a real desktop shell, a real local conversation path, real voice infrastructure, real hardware-aware runtime selection, real conversation and memory foundations, and enough validation to distinguish progress from decorative confidence.
 
 The destination remains ambitious. The foundation is finally substantial enough that building upward is more sensible than starting over.
 

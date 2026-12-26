@@ -13,7 +13,6 @@ from backend.app.core.capabilities import HardwareProfile
 from backend.app.core.paths import REPO_ROOT
 from backend.app.hardware.preflight import PreflightResult
 from backend.app.models.catalog import get_model_path
-from backend.app.personality.loader import load_default_personality
 from backend.app.runtimes.llm.local_runtime import LlamaCppLLM
 from backend.app.runtimes.stt.onnx_whisper_runtime import OnnxWhisperRuntime, QnnWhisperRuntime
 from backend.app.runtimes.tts.kokoro_onnx_runtime import KOKORO_SAMPLE_RATE, KokoroOnnxRuntime
@@ -182,7 +181,6 @@ def _build_voice_engine(stt, reason: str, llm: LlamaCppLLM) -> TurnEngine:
         stt=stt,
         tts=NullTTSRuntime(reason=reason),
         llm=llm,
-        personality=load_default_personality(),
     )
 
 

@@ -56,7 +56,6 @@ class ReviewOnlyMemoryCurationProcessor:
             for turn in evidence.turns
             for value in (
                 turn.hardware_profile_id,
-                turn.active_personality_profile_id,
                 *turn.capability_flags_snapshot.values(),
             )
             if isinstance(value, (str, int, float))

@@ -43,7 +43,6 @@ function now() {
 export function createConversation({
   logEl,
   newMessagesEl = null,
-  speakerName = () => "JARVIS",
   openSearchSource = () => undefined,
   onError = () => undefined,
   onOpenAction = null,
@@ -183,13 +182,12 @@ export function createConversation({
     const replyChips = actionChips(turn);
     if (agent && onOpenAgent) replyChips.unshift(chip("Agent", "", () => onOpenAgent(agent.profile_id)));
     const reply = entry(agent ? "agent" : "assistant", {
-      speaker: agent ? agent.display_name : speakerName(turn.personality_profile_id),
+      speaker: agent ? agent.display_name : "JARVIS",
       stamp,
       chips: transcriptShown ? [...chips, ...replyChips] : replyChips,
       text: turn.response_text || turn.failure_reason,
     });
     if (turn.turn_id) reply.dataset.turnId = turn.turn_id;
-    reply.dataset.profileId = turn.personality_profile_id || "";
     if (turn.actions?.length) reply.dataset.actions = "true";
     renderSearchEvidence(reply, turn.search, openSearchSource, onError);
     if (turn.turn_id) replies.set(turn.turn_id, reply);

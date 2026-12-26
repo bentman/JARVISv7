@@ -49,7 +49,6 @@ def test_headless_client_manages_an_agent_profile_and_records_its_delegated_run(
     from backend.app.api.routes.agents import router
     from backend.app.conversation.engine import TurnEngine
     from backend.app.conversation.session_manager import SessionManager
-    from backend.app.personality.loader import load_default_personality
     from backend.app.runtimes.llm.base import LLMBase
     from backend.app.services.capability_service import CapabilityService, build_agent_handlers
     from fastapi import FastAPI
@@ -72,7 +71,7 @@ def test_headless_client_manages_an_agent_profile_and_records_its_delegated_run(
         )
     )
     engine = TurnEngine(
-        stt=None, tts=None, llm=Model(), personality=load_default_personality(),  # type: ignore[arg-type]
+        stt=None, tts=None, llm=Model(),
         session_manager=manager, capability_service=capabilities, agent_registry=registry,
     )
     capabilities.bind_handler_provider(lambda: build_agent_handlers(
@@ -160,7 +159,6 @@ def test_headless_client_hands_a_session_to_an_agent_and_ends_the_handoff(
     from backend.app.api.routes.task import router as task_router
     from backend.app.conversation.engine import TurnEngine
     from backend.app.conversation.session_manager import SessionManager
-    from backend.app.personality.loader import load_default_personality
     from backend.app.runtimes.llm.base import LLMBase
     from backend.app.services.capability_service import CapabilityService, build_agent_handlers
     from fastapi import FastAPI
@@ -189,7 +187,7 @@ def test_headless_client_hands_a_session_to_an_agent_and_ends_the_handoff(
 
     def build_engine(manager: SessionManager) -> TurnEngine:
         return TurnEngine(
-            stt=None, tts=None, llm=Model(), personality=load_default_personality(),  # type: ignore[arg-type]
+            stt=None, tts=None, llm=Model(),
             session_manager=manager, capability_service=capabilities, agent_registry=registry,
         )
 
@@ -234,7 +232,6 @@ def test_production_wiring_runs_an_operator_extension_on_the_current_sessions_en
     from backend.app.actions import boundaries
     from backend.app.actions.catalog import CapabilityObservation
     from backend.app.api.app import bind_session
-    from backend.app.personality.loader import load_default_personality
     from backend.app.services.capability_service import CapabilityService
     from backend.app.services.extension_runtime_service import ExtensionRuntimeService
 
@@ -260,7 +257,7 @@ def test_production_wiring_runs_an_operator_extension_on_the_current_sessions_en
         report=FullCapabilityReport(profile=profile, flags=CapabilityFlags()),
         profile=profile, extras=["hw-cpu-base"],
         preflight=PreflightResult(tokens=[], dll_discovery_log=[], probe_errors={}),
-        readiness={}, personality=load_default_personality(),
+        readiness={},
         stt=_FakeRuntime(), tts=_FakeRuntime(), llm=_FakeRuntime(),  # type: ignore[arg-type]
         session_manager=new_manager(), engine=None,  # type: ignore[arg-type]
         session_service=None,  # type: ignore[arg-type]

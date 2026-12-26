@@ -194,7 +194,7 @@ def _acp_engine(runtime: ExtensionRuntimeService, tmp_path: Path) -> tuple[TurnE
     )
     engine = TurnEngine(
         stt=SimpleNamespace(), tts=SimpleNamespace(), llm=SimpleNamespace(),  # type: ignore[arg-type]
-        personality=SimpleNamespace(profile_id="integration"), session_manager=manager,  # type: ignore[arg-type]
+        session_manager=manager,  # type: ignore[arg-type]
         extension_runtime=runtime,
     )
     runtime.session_executor = engine.run_extension

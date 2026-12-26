@@ -199,7 +199,6 @@ def test_observation_discovers_application_definitions(tmp_path: Path) -> None:
 
     observed = observe_extensions(
         settings_provider=lambda: SimpleNamespace(),
-        personality_provider=lambda: SimpleNamespace(profiles=[], errors=[]),
         config_dir=config,
         data_dir=data,
     )

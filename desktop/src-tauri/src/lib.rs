@@ -57,13 +57,11 @@ use backend::{
     get_local_models as backend_local_models,
     save_local_model_settings as backend_save_local_model_settings,
     get_operator_config as backend_operator_config,
-    get_personality_list as backend_personality_list,
     get_resident_voice_status as backend_resident_voice_status,
     get_session_status as backend_session_status, get_session_turns as backend_session_turns,
     get_wake_status as backend_wake_status,
     invoke_resident_ptt as backend_invoke_resident_ptt, list_memories as backend_list_memories,
     rotate_secret_store_key as backend_rotate_secret_store_key,
-    select_personality as backend_select_personality,
     set_resident_voice_mode as backend_set_resident_voice_mode,
     set_resident_voice_tts_voice as backend_set_resident_voice_tts_voice,
     start_resident_voice_stream as backend_start_resident_voice_stream,
@@ -297,25 +295,6 @@ fn stop_wake_monitor(state: State<'_, DesktopState>) -> Result<String, String> {
 fn toggle_wake_monitor(state: State<'_, DesktopState>) -> Result<String, String> {
     let base_url = backend_base_url(&state)?;
     backend_toggle_wake_monitor(&state.http_client, &base_url)
-}
-
-#[tauri::command]
-fn get_personality_list(state: State<'_, DesktopState>) -> Result<String, String> {
-    let base_url = backend_base_url(&state)?;
-    backend_personality_list(&state.http_client, &base_url)
-}
-
-#[tauri::command]
-fn select_personality(
-    profile_id: String,
-    state: State<'_, DesktopState>,
-) -> Result<String, String> {
-    let trimmed = profile_id.trim();
-    if trimmed.is_empty() {
-        return Err("personality profile_id is empty".to_string());
-    }
-    let base_url = backend_base_url(&state)?;
-    backend_select_personality(&state.http_client, &base_url, trimmed)
 }
 
 #[tauri::command]
@@ -1173,8 +1152,6 @@ pub fn run() {
             start_wake_monitor,
             stop_wake_monitor,
             toggle_wake_monitor,
-            get_personality_list,
-            select_personality,
             get_operator_config,
             write_operator_config,
             get_local_models,

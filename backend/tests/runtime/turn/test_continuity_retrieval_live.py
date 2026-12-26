@@ -12,8 +12,6 @@ from backend.app.conversation.session_manager import SessionManager
 from backend.app.conversation.states import ConversationState
 from backend.app.memory.episodic import EpisodicMemory
 from backend.app.memory.retrieval import RetrievedFact
-from backend.app.memory.write_policy import WritePolicy
-from backend.app.personality.loader import load_default_personality
 from backend.app.runtimes.llm.local_runtime import LlamaCppLLM
 from backend.app.runtimes.stt.base import STTBase
 from backend.app.runtimes.tts.tts_runtime import NullTTSRuntime
@@ -79,7 +77,6 @@ def _text_engine(llm: LlamaCppLLM, *, session_manager: SessionManager | None = N
         stt=UnusedSTT(),
         tts=NullTTSRuntime(reason="not used by text turn"),
         llm=llm,
-        personality=load_default_personality(),
         session_manager=session_manager,
     )
 
@@ -90,37 +87,13 @@ def _engine(tmp_path: Path, preflight, profile, llm: LlamaCppLLM) -> tuple[TurnE
         turns_base_dir=tmp_path / "turns",
         sessions_base_dir=tmp_path / "sessions",
     )
-    from backend.app.personality.schema import (
-        PersonalityExample,
-        PersonalityProfile,
-        PersonalityStyle,
-        PersonalityTraits,
-    )
     from backend.app.runtimes.stt.stt_runtime import select_stt_runtime
     stt = select_stt_runtime(preflight, profile)
     engine = TurnEngine(
         stt=stt,
         tts=NullTTSRuntime(reason="continuity test uses explicit TTS degradation"),
         llm=llm,
-        personality=PersonalityProfile(
-            profile_id="runtime-c4",
-            display_name="JARVIS",
-            description="Balanced assistant.",
-            locale="en",
-            system="For every user message in this validation test, reply with exactly: ready",
-            style=PersonalityStyle(
-                max_words_default=120,
-                structure="Answer first.",
-                do=("Lead with the answer.",),
-                avoid=("Filler.",),
-            ),
-            traits=PersonalityTraits(
-                warmth="medium", assertiveness="medium", detail="medium", humor="light"
-            ),
-            examples=(PersonalityExample(user="Status?", assistant="Ready."),),
-        ),
         session_manager=session_manager,
-        write_policy=WritePolicy(max_working_memory_entries=10),
     )
     return engine, session_manager
 
@@ -181,7 +154,7 @@ def test_text_turn_latest_request_beats_prior_turn_with_continuity(live_llama_cp
 @pytest.mark.tts
 @pytest.mark.requires_llama_cpp
 @pytest.mark.skipif(SKIP_UNLESS_LIVE, reason="JARVISV7_LIVE_TESTS not set")
-def test_two_spoken_turns_in_one_session_write_artifacts_and_inject_memory(
+def test_two_spoken_turns_in_one_session_write_artifacts_and_share_history(
     preflight_fixture, profiler_fixture, live_llama_cpp_sidecar, tmp_path: Path
 ):
     first, second, session_manager = _run_two_spoken_turns(
@@ -200,9 +173,8 @@ def test_two_spoken_turns_in_one_session_write_artifacts_and_inject_memory(
     second_artifact = read_turn_artifact(session_manager.session_id, second.turn_id, tmp_path / "turns")
     assert second_artifact is not None
     assert second_artifact.final_prompt_text is not None
-    assert "Working memory:" in second_artifact.final_prompt_text
-    assert first.response_text is not None
-    assert f"- {first.response_text}" in second_artifact.final_prompt_text
+    assert f"user: {first.transcript}" in second_artifact.final_prompt_text
+    assert f"assistant: {first.response_text}" in second_artifact.final_prompt_text
 
 
 @pytest.mark.parametrize(
@@ -228,7 +200,6 @@ def test_retrieval_memory_paths(case: RetrievalCase, request: pytest.FixtureRequ
             stt=UnusedSTT(),
             tts=NullTTSRuntime(reason="not used"),
             llm=_live_llama_cpp_runtime(request.getfixturevalue("live_llama_cpp_sidecar")),
-            personality=load_default_personality(),
             session_manager=manager,
             episodic=episodic,
         )
@@ -281,7 +252,6 @@ def test_retrieval_memory_paths(case: RetrievalCase, request: pytest.FixtureRequ
         stt=UnusedSTT(),
         tts=NullTTSRuntime(reason="not used"),
         llm=_live_llama_cpp_runtime(request.getfixturevalue("live_llama_cpp_sidecar")),
-        personality=load_default_personality(),
         session_manager=manager,
         episodic=episodic,
     )

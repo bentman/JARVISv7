@@ -15,7 +15,6 @@ from backend.app.extensions.skills import SkillError, SkillManifest
 SEARCH_DISABLED = (
     "No web search provider is enabled. Enable DDGS, SearXNG, or Tavily in operator configuration."
 )
-PERSONALITY_DISABLED = "This personality profile declares enabled: false and cannot be selected."
 SKILL_SCRIPTS_DISABLED = (
     "This skill declares scripts. Script execution requires a privileged_execution capability, "
     "and none is registered."
@@ -43,8 +42,6 @@ class ObservedRecord:
 @dataclass(frozen=True, slots=True)
 class ExtensionObservation:
     settings: tuple[tuple[str, str], ...] = ()
-    personalities: tuple[tuple[str, str, bool, str], ...] = ()
-    personality_errors: tuple[tuple[str, str], ...] = ()
     search_providers: tuple[tuple[str, bool], ...] = ()
     prompts: tuple[PromptTemplate, ...] = ()
     prompt_errors: tuple[PromptTemplateError, ...] = ()
@@ -65,7 +62,6 @@ def build_extension_descriptors(
     overlay = overlay or {}
     records: list[tuple[str, ObservedRecord]] = []
     records += [("setting", record) for record in _settings(observation)]
-    records += [("personality", record) for record in _personalities(observation)]
     records += [("search_provider", record) for record in _search_providers(observation)]
     records += [("prompt", record) for record in _prompts(observation)]
     records += [("skill", record) for record in _skills(observation)]
@@ -142,20 +138,6 @@ def _settings(observation: ExtensionObservation) -> list[ObservedRecord]:
             metadata_claims={"classification": {"tier": tier, "trusted": False}},
         )
         for key, tier in observation.settings
-    ]
-
-
-def _personalities(observation: ExtensionObservation) -> list[ObservedRecord]:
-    return [
-        ObservedRecord(
-            local_id=profile_id,
-            display_name=display_name,
-            source=source,
-            provenance="config/personality",
-            declared_enabled=enabled,
-            unavailable_explanation="" if enabled else PERSONALITY_DISABLED,
-        )
-        for profile_id, display_name, enabled, source in observation.personalities
     ]
 
 

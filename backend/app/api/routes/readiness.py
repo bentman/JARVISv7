@@ -116,7 +116,6 @@ def build_readiness_response(state: ApiState) -> ReadinessResponse:
         status=status,
         profile_id=state.profile.profile_id,
         arch=state.profile.arch,
-        active_personality_profile_id=state.personality.profile_id,
         active_llm_runtime=state.llm.runtime_name(),
         requires_degraded_mode=state.report.flags.requires_degraded_mode,
         families={

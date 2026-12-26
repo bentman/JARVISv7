@@ -7,13 +7,6 @@ from backend.app.artifacts.storage import read_session_artifact
 from backend.app.conversation.engine import TurnEngine
 from backend.app.conversation.session_manager import SessionManager
 from backend.app.conversation.states import ConversationState
-from backend.app.memory.write_policy import WritePolicy
-from backend.app.personality.schema import (
-    PersonalityExample,
-    PersonalityProfile,
-    PersonalityStyle,
-    PersonalityTraits,
-)
 from backend.app.runtimes.llm.base import LLMBase
 from backend.app.runtimes.stt.base import STTBase
 from backend.app.runtimes.tts.base import TTSBase
@@ -60,35 +53,13 @@ class SequencedLLM(LLMBase):
         return "fake"
 
 
-def _personality() -> PersonalityProfile:
-    return PersonalityProfile(
-        profile_id="test",
-        display_name="JARVIS",
-        description="Balanced assistant.",
-        locale="en",
-        system="Answer directly.",
-        style=PersonalityStyle(
-            max_words_default=120,
-            structure="Answer first.",
-            do=("Lead with the answer.",),
-            avoid=("Filler.",),
-        ),
-        traits=PersonalityTraits(
-            warmth="medium", assertiveness="medium", detail="medium", humor="light"
-        ),
-        examples=(PersonalityExample(user="Status?", assistant="Ready."),),
-    )
-
-
 def _engine(tmp_path, llm: SequencedLLM) -> tuple[TurnEngine, SessionManager]:
     manager = SessionManager(session_id="session-1", turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions")
     engine = TurnEngine(
         stt=FakeSTT(),
         tts=FakeTTS(),
         llm=llm,
-        personality=_personality(),
         session_manager=manager,
-        write_policy=WritePolicy(max_working_memory_entries=10),
     )
     return engine, manager
 
@@ -123,9 +94,7 @@ def test_two_turn_session_retrieves_semantic_memory(tmp_path):
         stt=FakeSTT(),
         tts=FakeTTS(),
         llm=llm,
-        personality=_personality(),
         session_manager=manager,
-        write_policy=WritePolicy(max_working_memory_entries=10),
         semantic=semantic,
     )
 

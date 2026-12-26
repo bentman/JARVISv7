@@ -503,7 +503,6 @@ dd {
   border-color: var(--color-accent);
 }
 
-#personality-select,
 #resident-tts-voice,
 #resident-mode {
   width: 100%;

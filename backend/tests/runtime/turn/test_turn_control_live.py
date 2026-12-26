@@ -7,7 +7,6 @@ import numpy as np
 import pytest
 from backend.app.conversation.engine import TurnEngine
 from backend.app.conversation.states import ConversationState
-from backend.app.personality.loader import load_default_personality
 from backend.app.runtimes.llm.local_runtime import LlamaCppLLM
 from backend.app.runtimes.stt.base import STTBase
 from backend.app.runtimes.stt.onnx_whisper_runtime import OnnxWhisperRuntime
@@ -69,7 +68,6 @@ def _text_engine(llm: LlamaCppLLM) -> TurnEngine:
         stt=UnusedSTT(),
         tts=NullTTSRuntime(reason="not used by text turn"),
         llm=llm,
-        personality=load_default_personality(),
     )
 
 
@@ -84,7 +82,6 @@ def test_voice_turn_returns_response_via_llama_cpp(live_llama_cpp_sidecar):
         stt=OnnxWhisperRuntime(device="cpu"),
         tts=NullTTSRuntime(reason="TTS runtime is unavailable"),
         llm=_live_llama_cpp_runtime(live_llama_cpp_sidecar),
-        personality=load_default_personality(),
     )
     audio, sample_rate = _load_mono_pcm16_wav(FIXTURE_PATH)
 

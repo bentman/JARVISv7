@@ -30,9 +30,6 @@ const residentTtsVoiceEl = document.querySelector("#resident-tts-voice");
 const residentStatusEl = document.querySelector("#resident-voice-status");
 const residentFieldsEl = document.querySelector("#resident-voice-fields");
 const wakeFieldsEl = document.querySelector("#wake-fields");
-const personalityCurrentEl = document.querySelector("#personality-current");
-const personalitySelectEl = document.querySelector("#personality-select");
-const personalityDetailEl = document.querySelector("#personality-detail");
 const settingsRestartRequiredEl = document.querySelector("#settings-restart-required");
 const settingsPanelEl = document.querySelector("#settings-panel");
 const modelsPanelEl = document.querySelector("#models-panel");
@@ -139,10 +136,7 @@ const extensionsPanel = createExtensionsPanel(
   },
   { onClose: () => advancedPanel.requestClose() },
 );
-let activePersonalityId = "default";
 let desktopState = null;
-let personalitySelectionPending = false;
-const PERSONALITY_STORAGE_KEY = "jarvisv7_active_personality";
 const TTS_VOICE_STORAGE_KEY = "jarvisv7_active_tts_voice";
 const RESIDENT_VOICE_MODE_STORAGE_KEY = "jarvisv7_active_resident_voice_mode";
 let ttsVoicePreferenceRestored = false;
@@ -310,12 +304,6 @@ async function openAdvancedFocused(categoryId, focus) {
   }
 }
 
-const presenceByProfile = {
-  default: { listening: "Listening.", transcribing: "Transcribing.", reasoning: "Understood." },
-  concise: { listening: "Listening.", transcribing: "Transcribing.", reasoning: "On it." },
-  warm: { listening: "Go ahead.", transcribing: "I’m transcribing that.", reasoning: "I’m on it." },
-};
-
 function setState(value, degraded = false) {
   desktopState?.renderSystemState(value, degraded);
   document.body.dataset.degraded = degraded ? "true" : "false";
@@ -330,11 +318,9 @@ function clearError() {
   desktopState.clearError();
 }
 
-const personalityNames = new Map();
 const conversation = createConversation({
   logEl,
   newMessagesEl: document.querySelector("#new-messages"),
-  speakerName: (profileId) => personalityNames.get(profileId || activePersonalityId) || "JARVIS",
   openSearchSource: (url) => api.openSearchSource(url),
   onError: (error) => showError(errorMessage(error)),
   onOpenAction: (proposalId) => openAdvancedFocused("actions", () => actionsPanel.controller.selectProposal(proposalId)),
@@ -358,12 +344,12 @@ function setTextEntryEnabled(enabled) {
   inputEl.disabled = !enabled;
 }
 
+const PRESENCE_LINES = { listening: "Listening.", transcribing: "Transcribing.", reasoning: "Understood." };
 const PRESENCE_BY_STATE = { LISTENING: "listening", TRANSCRIBING: "transcribing", REASONING: "reasoning", ACTING: "reasoning" };
 
 function renderPresence(state) {
   const stage = PRESENCE_BY_STATE[state];
-  const profile = presenceByProfile[activePersonalityId] || presenceByProfile.default;
-  conversation.setPresence(stage ? profile[stage] : "");
+  conversation.setPresence(stage ? PRESENCE_LINES[stage] : "");
 }
 
 // A text turn this window is waiting on keeps its status and line until the reply arrives, even if
@@ -376,25 +362,6 @@ function renderTurnProgress(state) {
 
 function setEmptyPrompt(text) {
   if (conversationEmptyEl && conversationEmptyEl.textContent !== text) conversationEmptyEl.textContent = text;
-}
-
-function updatePersonalityDisplay(profile) {
-  activePersonalityId = profile.profile_id || activePersonalityId;
-  personalityCurrentEl.textContent = activePersonalityId;
-  personalityDetailEl.textContent = profile.description || "";
-}
-
-function renderProfileDiagnostics(profileErrors) {
-  if (!Array.isArray(profileErrors) || profileErrors.length === 0) return;
-  const heading = document.createElement("div");
-  heading.textContent = "Some profiles could not be loaded";
-  const rows = profileErrors.map((error) => {
-    const row = document.createElement("div");
-    row.className = "status-problem";
-    row.textContent = `${error.profile_path || "profile"}: ${error.reason || "load failed"}`;
-    return row;
-  });
-  personalityDetailEl.append(heading, ...rows);
 }
 
 const residentVoice = createResidentVoicePresenter({
@@ -624,58 +591,6 @@ async function startWakeMonitorIfAvailable() {
   return renderWakeStatusPayload(await api.startWakeMonitor());
 }
 
-async function refreshPersonalityProfiles() {
-  const payload = await api.getPersonalityList();
-  activePersonalityId = payload.active_profile_id || "default";
-  let selectedProfile = null;
-  personalitySelectEl.replaceChildren();
-  for (const profile of payload.profiles || []) {
-    personalityNames.set(profile.profile_id, profile.display_name || profile.profile_id);
-    const option = document.createElement("option");
-    option.value = profile.profile_id;
-    option.textContent = profile.display_name || profile.profile_id;
-    option.selected = profile.profile_id === activePersonalityId;
-    personalitySelectEl.appendChild(option);
-    if (option.selected) selectedProfile = profile;
-  }
-  if (selectedProfile) updatePersonalityDisplay(selectedProfile);
-  personalitySelectEl.value = activePersonalityId;
-  renderProfileDiagnostics(payload.profile_errors);
-  personalitySelectEl.disabled = false;
-  return payload;
-}
-
-async function selectPersonality(profileId, { announce = true } = {}) {
-  personalitySelectionPending = true;
-  setTextEntryEnabled(false);
-  personalitySelectEl.disabled = true;
-  try {
-    const payload = await api.selectPersonality(profileId);
-    updatePersonalityDisplay(payload.active);
-    window.localStorage?.setItem(PERSONALITY_STORAGE_KEY, payload.active.profile_id);
-    await refreshSessionStatus();
-    if (announce) {
-      const name = personalityNames.get(payload.active.profile_id) || payload.active.profile_id;
-      appendMessage("system", `Personality changed to ${name}. It applies from your next message.`);
-    }
-  } finally {
-    personalitySelectionPending = false;
-    personalitySelectEl.disabled = false;
-    setTextEntryEnabled(true);
-    inputEl.focus();
-  }
-}
-
-async function applyStoredPersonalityIfAvailable(profilePayload) {
-  const storedProfileId = window.localStorage?.getItem(PERSONALITY_STORAGE_KEY);
-  if (!storedProfileId || storedProfileId === activePersonalityId) return profilePayload;
-  const available = (profilePayload.profiles || []).some((profile) => profile.profile_id === storedProfileId);
-  if (!available) return profilePayload;
-  await selectPersonality(storedProfileId, { announce: false });
-  setTextEntryEnabled(false);
-  return api.getPersonalityList();
-}
-
 const polling = createDesktopPolling({
   refreshSessionStatus,
   refreshDesktopStatus,
@@ -720,8 +635,6 @@ async function startDesktop() {
   try {
     const startPayload = await api.startBackend();
     await completeBackendStart(startPayload);
-    await applyStoredPersonalityIfAvailable(await refreshPersonalityProfiles());
-    await refreshPersonalityProfiles();
     await conversation.sync();
     setTextEntryEnabled(true);
     pttButton.disabled = false;
@@ -785,11 +698,6 @@ async function invokeResidentPtt() {
 }
 
 async function submitText(text) {
-  if (personalitySelectionPending) {
-    appendMessage("system", "Profile selection is still applying; try again once it is confirmed.");
-    if (!inputEl.value) inputEl.value = text;
-    return;
-  }
   clearError();
   appendMessage("user", text);
   desktopState?.setPendingState("REASONING");
@@ -805,12 +713,7 @@ async function submitText(text) {
       showError(response.failure_reason);
     }
     conversation.renderTurn(
-      {
-        ...response,
-        transcript: text,
-        input_modality: "text",
-        personality_profile_id: response.active_personality_profile_id,
-      },
+      { ...response, transcript: text, input_modality: "text" },
       { transcriptShown: true },
     );
     localTurnPending = false;
@@ -824,7 +727,7 @@ async function submitText(text) {
     }
   } finally {
     localTurnPending = false;
-    sendButton.disabled = personalitySelectionPending;
+    sendButton.disabled = false;
     inputEl.focus();
   }
 }
@@ -872,10 +775,6 @@ inputEl.addEventListener("input", () => {
 
 formEl.addEventListener("submit", (event) => {
   event.preventDefault();
-  if (personalitySelectionPending) {
-    appendMessage("system", "Profile selection is still applying; wait for confirmation before sending.");
-    return;
-  }
   const text = inputEl.value.trim();
   if (!text) return;
   if (!promptHistory.length || promptHistory[promptHistory.length - 1] !== text) {
@@ -890,10 +789,6 @@ formEl.addEventListener("submit", (event) => {
 pttButton.addEventListener("click", (event) => {
   event.preventDefault();
   invokeResidentPtt();
-});
-
-personalitySelectEl.addEventListener("change", (event) => {
-  selectPersonality(event.target.value).catch((error) => showError(String(error)));
 });
 
 if (residentModeEl) {

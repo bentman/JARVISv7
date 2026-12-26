@@ -9,7 +9,6 @@ from backend.app.actions.contracts import CapabilityDescriptor
 from backend.app.api.routes.agents import router
 from backend.app.conversation.engine import TurnEngine
 from backend.app.conversation.session_manager import SessionManager
-from backend.app.personality.loader import load_default_personality
 from backend.app.runtimes.llm.base import LLMBase
 from backend.app.services.capability_service import CapabilityService, build_agent_handlers
 from fastapi import FastAPI
@@ -43,7 +42,7 @@ def test_a_prompt_the_agent_could_not_answer_says_why(
         observe=lambda: CapabilityObservation(agents=tuple(registry.to_capability_records()))
     )
     engine = TurnEngine(
-        stt=None, tts=None, llm=FailingModel(), personality=load_default_personality(),  # type: ignore[arg-type]
+        stt=None, tts=None, llm=FailingModel(),
         session_manager=SessionManager(
             turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions"
         ),

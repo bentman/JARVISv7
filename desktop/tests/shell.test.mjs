@@ -57,10 +57,6 @@ test("desktop PTT must not capture WebView microphone audio", async () => {
   assert.ok(index.includes('for="resident-tts-voice"'), "desktop must label resident voice selector");
   assert.ok(index.indexOf("resident-voice-panel") < index.indexOf("wake-monitor-panel"), "Resident Voice must render above Wake in the operator panel");
   assert.ok(
-    index.indexOf("personality-panel") < index.indexOf("resident-voice-panel"),
-    "Personality must render above Resident Voice in the operator panel",
-  );
-  assert.ok(
     index.indexOf("advanced-controls-trigger") < index.indexOf('class="panel conversation-panel"'),
     "the advanced-control launch button must sit in the left status sidebar below the status indicators",
   );
@@ -117,8 +113,6 @@ test("desktop PTT must not capture WebView microphone audio", async () => {
   assert.ok(desktopSource.includes("status.stream"), "desktop must read backend resident stream object");
   assert.ok(desktopSource.includes("stream_present"), "desktop must keep flat resident stream fallback fields");
   assert.ok(desktopSource.includes("degraded_reasons"), "desktop must render resident degraded reasons");
-  assert.ok(backend.includes("/personality/list"), "backend bridge must call /personality/list");
-  assert.ok(backend.includes("/personality/select"), "backend bridge must call /personality/select");
   assert.ok(!settingsPanel.includes("http://127.0.0.1:8765/config/operator"), "settings panel must not call backend URL directly");
   assert.ok(
     !settingsPanel.includes('querySelectorAll("input, select, button")'),

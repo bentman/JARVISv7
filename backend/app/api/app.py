@@ -19,11 +19,6 @@ from backend.app.memory.curation_reconciliation import (
 )
 from backend.app.memory.episodic import EpisodicMemory
 from backend.app.memory.semantic import SemanticMemory
-from backend.app.personality.loader import (
-    list_personality_profiles_with_errors,
-    load_default_personality,
-)
-from backend.app.personality.schema import PersonalityProfile
 from backend.app.routing.runtime_selector import SelectionTrace
 from backend.app.runtimes.llm.base import LLMBase
 from backend.app.runtimes.stt.barge_in import BargeInDetector
@@ -79,7 +74,6 @@ class ApiState:
     extras: list[str]
     preflight: PreflightResult
     readiness: ReadinessMap
-    personality: PersonalityProfile
     stt: STTBase
     tts: TTSBase
     llm: LLMBase
@@ -112,7 +106,6 @@ def build_engine(state: ApiState, session_manager: SessionManager | None = None)
         stt=state.stt,
         tts=state.tts,
         llm=state.llm,
-        personality=state.personality,
         session_manager=manager,
         cache_manager=state.cache_manager,
         episodic=state.episodic_memory,
@@ -149,7 +142,6 @@ def build_startup_state() -> ApiState:
     extras = startup.extras
     preflight = startup.preflight
     readiness = startup.readiness
-    personality = load_default_personality()
     stt = select_stt_runtime(preflight, profile)
     stt.warmup()
     tts = select_tts_runtime(preflight, profile)
@@ -198,7 +190,6 @@ def build_startup_state() -> ApiState:
     extension_service = ExtensionService(
         observe=lambda: observe_extensions(
             settings_provider=load_settings,
-            personality_provider=list_personality_profiles_with_errors,
             capability_service_provider=lambda: capability_service,
             runtime_provider=lambda: extension_runtime,
             operator_config_keys=operator_config.keys,
@@ -210,7 +201,6 @@ def build_startup_state() -> ApiState:
         stt=stt,
         tts=tts,
         llm=llm,
-        personality=personality,
         session_manager=session_manager,
         cache_manager=cache_manager,
         episodic=episodic_memory,
@@ -238,7 +228,6 @@ def build_startup_state() -> ApiState:
                 application_owned_values_provider=lambda: (
                     collect_application_owned_values(
                         settings,
-                        session_service.active_personality(),
                         profile,
                     )
                 ),
@@ -308,7 +297,6 @@ def build_startup_state() -> ApiState:
         extras=extras,
         preflight=preflight,
         readiness=readiness,
-        personality=personality,
         stt=stt,
         tts=tts,
         llm=llm,
@@ -417,7 +405,6 @@ def create_app(startup_state: ApiState | None = None) -> FastAPI:
         llm_config,
         memory,
         memory_curation,
-        personality,
         readiness,
         session,
         status,
@@ -435,7 +422,6 @@ def create_app(startup_state: ApiState | None = None) -> FastAPI:
     app.include_router(extensions.router)
     app.include_router(daemon.router)
     app.include_router(readiness.router)
-    app.include_router(personality.router)
     app.include_router(session.router)
     app.include_router(task.router)
     app.include_router(status.router)

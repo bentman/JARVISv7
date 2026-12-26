@@ -590,32 +590,6 @@ pub fn toggle_wake_monitor(client: &Client, base_url: &str) -> Result<String, St
     post_wake_action(client, base_url, "/status/wake/toggle")
 }
 
-pub fn get_personality_list(client: &Client, base_url: &str) -> Result<String, String> {
-    get_json(client, base_url, "/personality/list")
-}
-
-pub fn select_personality(
-    client: &Client,
-    base_url: &str,
-    profile_id: &str,
-) -> Result<String, String> {
-    let response = client
-        .post(format!("{base_url}/personality/select"))
-        .json(&json!({"profile_id": profile_id}))
-        .send()
-        .map_err(|err| format!("POST /personality/select failed: {err}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|err| format!("POST /personality/select body read failed: {err}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "POST /personality/select returned {status}: {body}"
-        ));
-    }
-    Ok(body)
-}
-
 pub fn get_operator_config(client: &Client, base_url: &str) -> Result<String, String> {
     let response = client
         .get(format!("{base_url}/config/operator"))

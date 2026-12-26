@@ -63,7 +63,6 @@ class TurnSummary(BaseModel):
     final_state: str
     failure_reason: str | None = None
     started_at: str | None = None
-    personality_profile_id: str = "unknown"
     search: dict[str, object] | None = None
     actions: list[TurnAction] = []
 

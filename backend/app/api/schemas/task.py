@@ -19,8 +19,6 @@ class TextTurnResponse(BaseModel):
     response_text: str | None
     final_state: str
     failure_reason: str | None = None
-    active_personality_profile_id: str = "unknown"
-    profile_epoch: int = 0
     search: dict[str, object] | None = None
     origin: str = "api"
     agent: dict[str, str] | None = None
