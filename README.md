@@ -80,7 +80,7 @@ That sounds less glamorous than “AI assistant,” but it is far more useful wh
 
 ## 🧱 What Exists Now
 
-JARVISv7 now has substantially more than scaffolding. It has a hardware-aware backend, a desktop shell, local voice runtimes, a working conversation path, resident voice behavior, session history, several distinct memory layers, and verified runtime evidence across multiple host and accelerator paths. It is still under construction, but increasingly the problems are specific instead of mystical.
+JARVISv7 now has substantially more than scaffolding. It has a hardware-aware backend, a desktop shell, local voice runtimes, a working conversation path, resident voice behavior, saved conversations you can continue, several distinct memory layers, and verified runtime evidence across multiple host and accelerator paths. It is still under construction, but increasingly the problems are specific instead of mystical.
 
 It has enough functioning foundation that the remaining work is increasingly about quality, reach, and composition rather than proving the basic idea.
 

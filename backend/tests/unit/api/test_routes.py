@@ -130,7 +130,6 @@ def mic() -> Iterator[ResidentAudioStream]:
 @pytest.fixture
 def new_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[], SessionManager]:
     build = partial(SessionManager, turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions")
-    monkeypatch.setattr("backend.app.services.session_service.SessionManager", build)
     monkeypatch.setattr("backend.app.api.routes.readiness.collect_service_statuses", lambda: SERVICES)
     return build
 
@@ -214,7 +213,7 @@ def test_the_app_starts_answers_and_shuts_down_cleanly(
         "CacheManager": lambda: None,
         # Everything the app stores goes to tmp_path, never to this computer's data folder.
         "DATA_DIR": tmp_path,
-        "SessionManager": new_session,
+        "SessionManager": SimpleNamespace(latest=new_session),
         "SemanticMemory": lambda: memory,
         "EpisodicMemory": lambda: EpisodicMemory(tmp_path / "episodic", tmp_path / "sessions"),
     }
@@ -362,6 +361,29 @@ def test_a_text_conversation_from_start_to_close(client: TestClient) -> None:
     closed = client.post("/session/close", json={"session_id": session_id}).json()
     assert closed["closed"] is True and Path(closed["artifact_path"]).exists()
     assert client.get("/session/status").json()["active"] is False
+
+
+def test_earlier_conversations_can_be_listed_continued_and_deleted(client: TestClient) -> None:
+    first = client.post("/task/text", json={"text": "about solar panels"}).json()["session_id"]
+    client.post("/session/create", json={})
+    second = client.post("/task/text", json={"text": "about tea"}).json()["session_id"]
+
+    listed = client.get("/session/conversations").json()
+    assert listed["active_session_id"] == second
+    assert [(item["session_id"], item["title"]) for item in listed["conversations"]] == [
+        (second, "about tea"), (first, "about solar panels"),
+    ]
+
+    assert client.post("/session/open", json={"session_id": first}).json()["turn_count"] == 1
+    assert client.post("/task/text", json={"text": "and durability?"}).json()["session_id"] == first
+    assert [turn["transcript"] for turn in client.get("/session/turns").json()["turns"]] == [
+        "about solar panels", "and durability?",
+    ]
+
+    assert client.delete(f"/session/conversations/{first}").json()["session_id"] not in (first, second)
+    assert [item["session_id"] for item in client.get("/session/conversations").json()["conversations"]] == [second]
+    assert client.post("/session/open", json={"session_id": first}).status_code == 404
+    assert client.delete("/session/conversations/missing").status_code == 404
 
 
 def test_turn_history_after_a_cursor_shows_who_answered_and_what_awaits_approval(

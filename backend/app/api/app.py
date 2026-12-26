@@ -150,7 +150,7 @@ def build_startup_state() -> ApiState:
     llm_startup = prepare_managed_local_llm(profile, flags=report.flags, settings=settings)
     llm = llm_startup.llm()
     llm_trace = llm_startup.trace()
-    session_manager = SessionManager()
+    session_manager = SessionManager.latest()
     cache_manager = CacheManager()
     episodic_memory = EpisodicMemory()
     semantic_memory = SemanticMemory()

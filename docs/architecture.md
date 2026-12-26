@@ -16,6 +16,7 @@ Keep this file under 1,500 words. Change it only when a rule changes: edit or de
 ## Turns and sessions
 
 - **One loop.** Every text, voice, agent, and external-client turn goes through `TurnEngine`. Voice differs only at capture, speech, and playback, so memory, policy, and evidence are the same for all.
+- **A conversation is a session, and it stays open to the operator.** JARVIS continues the last one on startup, and any saved one can be continued or deleted. Nothing ends a conversation on a timer or a phrase. Deleting one removes its turns and recordings.
 - **One active turn per engine.** Concurrent turns are refused, and closing a session waits for the turn or reports that it is still cancelling.
 - **Degrade visibly.** Without speech output, answer in text; without wake, use push-to-talk. Empty model or transcription output is a failure with a reason, not silence.
 - **The backend is the daemon.** One backend owns an endpoint per repository. Shutdown goes through its lifespan so the managed LLM server stops too.

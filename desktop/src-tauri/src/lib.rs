@@ -97,6 +97,55 @@ fn backend_base_url(state: &DesktopState) -> Result<String, String> {
     Ok(manager.base_url())
 }
 
+fn adopt_session(state: &State<'_, DesktopState>, session_id: &str) -> Result<(), String> {
+    *state.session_id.lock().map_err(|_| "session lock poisoned".to_string())? = Some(session_id.to_string());
+    Ok(())
+}
+
+/// Follows the backend to the conversation named in a session status response.
+fn adopt_session_from(state: &State<'_, DesktopState>, status_body: &str) -> Result<(), String> {
+    match backend::active_session(status_body) {
+        Some(session) => adopt_session(state, &session.session_id),
+        None => Ok(()),
+    }
+}
+
+fn required_conversation_id(session_id: String) -> Result<String, String> {
+    let valid = !session_id.is_empty()
+        && session_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if valid { Ok(session_id) } else { Err("conversation id is invalid".to_string()) }
+}
+
+#[tauri::command]
+fn list_conversations(state: State<'_, DesktopState>) -> Result<String, String> {
+    let base_url = backend_base_url(&state)?;
+    backend::list_conversations(&state.http_client, &base_url)
+}
+
+#[tauri::command]
+fn new_conversation(state: State<'_, DesktopState>) -> Result<String, String> {
+    let base_url = backend_base_url(&state)?;
+    let session = create_session(&state.http_client, &base_url)?;
+    adopt_session(&state, &session.session_id)?;
+    Ok(json!({ "session_id": session.session_id }).to_string())
+}
+
+#[tauri::command]
+fn open_conversation(session_id: String, state: State<'_, DesktopState>) -> Result<String, String> {
+    let base_url = backend_base_url(&state)?;
+    let body = backend::open_conversation(&state.http_client, &base_url, &required_conversation_id(session_id)?)?;
+    adopt_session_from(&state, &body)?;
+    Ok(body)
+}
+
+#[tauri::command]
+fn delete_conversation(session_id: String, state: State<'_, DesktopState>) -> Result<String, String> {
+    let base_url = backend_base_url(&state)?;
+    let body = backend::delete_conversation(&state.http_client, &base_url, &required_conversation_id(session_id)?)?;
+    adopt_session_from(&state, &body)?;
+    Ok(body)
+}
+
 #[tauri::command]
 fn start_backend(state: State<'_, DesktopState>) -> Result<String, String> {
     let (base_url, diagnostics) = {
@@ -130,25 +179,14 @@ fn start_backend(state: State<'_, DesktopState>) -> Result<String, String> {
         return Err(manager.startup_failure_payload(&err));
     }
 
-    let known_session = state
-        .session_id
-        .lock()
-        .map_err(|_| "session lock poisoned".to_string())?
-        .clone();
-    let resumed = backend::get_session_status(&state.http_client, &base_url)
+    let session = match backend::get_session_status(&state.http_client, &base_url)
         .ok()
-        .and_then(|body| backend::resumable_session(&body, known_session.as_deref()));
-    let session = match resumed {
+        .and_then(|body| backend::active_session(&body))
+    {
         Some(session) => session,
         None => create_session(&state.http_client, &base_url)?,
     };
-    {
-        let mut active_session = state
-            .session_id
-            .lock()
-            .map_err(|_| "session lock poisoned".to_string())?;
-        *active_session = Some(session.session_id.clone());
-    }
+    adopt_session(&state, &session.session_id)?;
 
     serde_json::to_string(&json!({
         "status": "ok",
@@ -1146,6 +1184,10 @@ pub fn run() {
             get_readiness,
             get_session_status,
             get_session_turns,
+            list_conversations,
+            new_conversation,
+            open_conversation,
+            delete_conversation,
             get_desktop_status,
             invoke_resident_ptt,
             get_wake_status,

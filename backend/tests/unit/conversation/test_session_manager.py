@@ -17,7 +17,7 @@ NOW = datetime(2026, 6, 14, 12, 0, tzinfo=UTC)
 
 def _manager(tmp_path) -> SessionManager:
     return SessionManager(
-        session_id="session-1", turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions", clock=lambda: NOW,
+        session_id="session-1", turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions",
     )
 
 
@@ -63,24 +63,24 @@ def test_a_closed_session_saves_its_turns_and_what_happened(tmp_path):
     ]
 
 
-@pytest.mark.parametrize(
-    ("latest_text", "last_turn", "kept"),
-    [
-        ("continue", {}, True),
-        ("Can I cancel my gym contract?", {}, True),
-        ("continue", {"interruption_events": [{"type": "barge_in"}]}, True),
-        ("continue", {"phase_timestamps": {"IDLE": (NOW - timedelta(hours=1)).isoformat()}}, False),
-        ("Reset context please", {}, False),
-    ],
-    ids=["follow-up", "mentions-cancel", "after-interruption", "after-an-hour", "reset"],
-)
-def test_the_conversation_lasts_until_a_reset_or_a_long_silence(tmp_path, latest_text, last_turn, kept):
+def test_a_saved_conversation_reopens_with_its_turns_in_order(tmp_path):
     manager = _manager(tmp_path)
-    manager.record_turn_artifact(_turn())
-    manager.record_turn_artifact(_turn("turn-2", **last_turn))
+    manager.record_turn_artifact(_turn("turn-b", phase_timestamps={"IDLE": NOW.isoformat()}))
+    manager.record_turn_artifact(_turn("turn-a", phase_timestamps={"IDLE": (NOW + timedelta(days=3)).isoformat()}))
 
-    assert manager.start_new_conversation_if_due(latest_text) is not kept
-    assert len(manager.history()) == (4 if kept else 0)
+    reopened = SessionManager.latest(tmp_path / "turns", tmp_path / "sessions")
+
+    assert reopened.session_id == manager.session_id
+    assert [turn.turn_id for turn in reopened.turn_artifacts] == ["turn-b", "turn-a"]
+    assert reopened.history() == manager.history()
+
+
+@pytest.mark.parametrize("session_id", ["missing", "..", "../turns", ""])
+def test_only_a_saved_conversation_opens(tmp_path, session_id):
+    _manager(tmp_path).record_turn_artifact(_turn())
+
+    with pytest.raises(ValueError):
+        SessionManager.open(session_id, tmp_path / "turns", tmp_path / "sessions")
 
 
 def test_only_answered_turns_are_part_of_the_conversation(tmp_path):

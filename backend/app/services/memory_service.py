@@ -733,11 +733,11 @@ MEMORY_LAYER_CATALOG = (
     ),
     MemoryLayerView(
         layer="conversation_history",
-        purpose="the current conversation's turns, sent to the model as they happened",
+        purpose="the current conversation's turns, sent to the model as they happened, newest that fit",
         storage_owner="backend/app/conversation/session_manager.py",
         authority="SessionManager from committed turns",
         retrieval_path="SessionManager history",
-        lifecycle_path="ends on a reset phrase, after 30 idle minutes, or with the session",
+        lifecycle_path="kept until the operator deletes the conversation",
         prompt_visible=True,
         implementation_state="implemented",
     ),

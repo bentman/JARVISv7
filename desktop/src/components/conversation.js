@@ -53,6 +53,8 @@ export function createConversation({
   const replies = new Map();
   let feedCursor = null;
   let syncing = null;
+  // Which conversation the log shows; a load that outlives a switch renders nothing.
+  let generation = 0;
   let approvalCard = null;
   let presenceLine = null;
   let following = true;
@@ -200,10 +202,12 @@ export function createConversation({
   function sync() {
     if (!getTurns) return Promise.resolve();
     if (syncing) return syncing;
+    const shown = generation;
     syncing = (async () => {
       try {
         for (;;) {
           const page = await getTurns(feedCursor);
+          if (shown !== generation) return;
           const turns = page?.turns || [];
           for (const turn of turns) {
             renderTurn(turn);
@@ -214,7 +218,7 @@ export function createConversation({
       } catch (error) {
         onError(errorMessage(error, "Conversation history is unavailable."));
       } finally {
-        syncing = null;
+        if (shown === generation) syncing = null;
       }
     })();
     return syncing;
@@ -280,5 +284,20 @@ export function createConversation({
     approvalCard = card;
   }
 
-  return { note, setPresence, renderTurn, sync, renderPending };
+  // Empties the log for a different conversation; sync() then loads it.
+  function reset() {
+    generation += 1;
+    syncing = null;
+    feedCursor = null;
+    replies.clear();
+    renderPending(null);
+    setPresence("");
+    for (const node of [...logEl.children]) {
+      if (!node.classList.contains("conversation-empty")) node.remove();
+    }
+    following = true;
+    if (newMessagesEl) newMessagesEl.hidden = true;
+  }
+
+  return { note, setPresence, renderTurn, sync, renderPending, reset };
 }

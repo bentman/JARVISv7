@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, ClassVar
 
+from backend.app.artifacts import storage
 from backend.app.conversation.engine import TurnEngine
 from backend.app.conversation.session_manager import SessionManager
 from backend.app.conversation.states import ConversationState
@@ -123,9 +124,39 @@ class SessionService:
         _ = client_id
         if self._llm_coordinator is not None and self._llm_coordinator.shutdown_drain_active:
             raise RuntimeError("shutdown drain is in progress")
+        turns, sessions = self._stores()
+        return self._continue_in(SessionManager(turns_base_dir=turns, sessions_base_dir=sessions))
+
+    def conversations(self) -> list[dict[str, Any]]:
+        return storage.list_conversations(self._session_manager.turns_base_dir)
+
+    def open_conversation(self, session_id: str) -> SessionStatus:
+        if self._active and session_id == self._session_manager.session_id:
+            return self.status()
+        # Loaded before the current one closes, so a bad id changes nothing.
+        return self._continue_in(SessionManager.open(session_id, *self._stores()))
+
+    def delete_conversation(self, session_id: str) -> SessionStatus:
+        """Forget a conversation's turns and recordings; deleting the current one starts another."""
+        if not any(item["session_id"] == session_id for item in self.conversations()):
+            raise ValueError("there is no saved conversation with that id")
+        if session_id == self._session_manager.session_id:
+            self.start_session()
+        stores = [*self._stores()]
+        episodic = getattr(self._engine, "episodic", None)
+        if episodic is not None:
+            stores.append(episodic.base_dir)
+        storage.delete_conversation(session_id, *stores)
+        return self.status()
+
+    def _stores(self) -> tuple[Path, Path]:
+        """Where conversations' turns and sessions are saved."""
+        return self._session_manager.turns_base_dir, self._session_manager.sessions_base_dir
+
+    def _continue_in(self, manager: SessionManager) -> SessionStatus:
         if self._active:
             self.end_session(self._session_manager.session_id)
-        self._session_manager = SessionManager()
+        self._session_manager = manager
         self._engine = self._engine_factory(self._session_manager)
         self._active = True
         self._state = "IDLE"

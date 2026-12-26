@@ -14,14 +14,12 @@ from fastapi.testclient import TestClient
 
 @pytest.fixture
 def new_manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """Build session managers under tmp_path, including those /session/create builds."""
+    """Build session managers under tmp_path; later sessions keep the first one's folders."""
     from backend.app.conversation.session_manager import SessionManager
 
     def build() -> SessionManager:
         return SessionManager(turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions")
 
-    # Sessions the route creates must land in tmp_path, not the repo's data/ root.
-    monkeypatch.setattr("backend.app.services.session_service.SessionManager", build)
     return build
 
 

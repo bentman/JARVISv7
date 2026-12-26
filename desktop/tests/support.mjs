@@ -177,6 +177,7 @@ export function desktopResponses() {
     },
     get_session_status: session,
     get_session_turns: { session_id: "session-1", turns: [] },
+    list_conversations: { active_session_id: "session-1", conversations: [] },
     get_desktop_status: { session, resident_voice: residentVoice, wake },
     get_wake_status: wake,
     start_wake_monitor: { ...wake, monitoring: true, active: true },

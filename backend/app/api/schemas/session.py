@@ -72,6 +72,22 @@ class TurnHistoryResponse(BaseModel):
     turns: list[TurnSummary]
 
 
+class ConversationSummary(BaseModel):
+    session_id: str
+    title: str
+    updated_at: str
+    turn_count: int
+
+
+class ConversationListResponse(BaseModel):
+    active_session_id: str | None
+    conversations: list[ConversationSummary]
+
+
+class OpenConversationRequest(BaseModel):
+    session_id: str
+
+
 class CloseSessionRequest(BaseModel):
     session_id: str
     final_state: str = "IDLE"

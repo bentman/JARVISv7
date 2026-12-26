@@ -434,22 +434,46 @@ pub fn get_session_status(client: &Client, base_url: &str) -> Result<String, Str
     get_json(client, base_url, "/session/status")
 }
 
-/// The desktop's session, when the backend still holds it active. A page reload re-runs startup
-/// against the same backend, and creating a session there would end the conversation in progress.
-pub fn resumable_session(status_body: &str, known_session_id: Option<&str>) -> Option<SessionCreateResponse> {
-    let known = known_session_id?;
+/// The backend's conversation, when it holds one open. It resumes the last chat on startup and keeps
+/// it across a page reload, so the desktop adopts that one instead of starting another.
+pub fn active_session(status_body: &str) -> Option<SessionCreateResponse> {
     let status: Value = serde_json::from_str(status_body).ok()?;
     if status.get("active").and_then(Value::as_bool) != Some(true) {
         return None;
     }
-    if status.get("session_id").and_then(Value::as_str) != Some(known) {
-        return None;
-    }
     Some(SessionCreateResponse {
-        session_id: known.to_string(),
+        session_id: status.get("session_id").and_then(Value::as_str)?.to_string(),
         state: status.get("state").and_then(Value::as_str).unwrap_or("IDLE").to_string(),
         turn_count: status.get("turn_count").and_then(Value::as_u64).unwrap_or(0) as usize,
     })
+}
+
+pub fn list_conversations(client: &Client, base_url: &str) -> Result<String, String> {
+    let operation = "GET /session/conversations";
+    let response = client
+        .get(format!("{base_url}/session/conversations"))
+        .send()
+        .map_err(|error| memory_transport_error(operation, error))?;
+    memory_response(operation, response)
+}
+
+pub fn open_conversation(client: &Client, base_url: &str, session_id: &str) -> Result<String, String> {
+    let operation = "POST /session/open";
+    let response = client
+        .post(format!("{base_url}/session/open"))
+        .json(&json!({ "session_id": session_id }))
+        .send()
+        .map_err(|error| memory_transport_error(operation, error))?;
+    memory_response(operation, response)
+}
+
+pub fn delete_conversation(client: &Client, base_url: &str, session_id: &str) -> Result<String, String> {
+    let operation = "DELETE /session/conversations";
+    let response = client
+        .delete(format!("{base_url}/session/conversations/{session_id}"))
+        .send()
+        .map_err(|error| memory_transport_error(operation, error))?;
+    memory_response(operation, response)
 }
 
 pub fn get_session_turns(client: &Client, base_url: &str, after: Option<&str>) -> Result<String, String> {
@@ -1497,20 +1521,18 @@ pub fn cancel_agent(client: &Client, base_url: &str, profile_id: &str) -> Result
 
 #[cfg(test)]
 mod tests {
-    use super::{python_path_for_host, resumable_session};
+    use super::{active_session, python_path_for_host};
     #[cfg(target_os = "linux")]
     use super::{BackendProcessManager, Client, Duration};
     use std::path::Path;
 
     #[test]
-    fn a_reload_resumes_only_the_session_the_backend_still_holds() {
+    fn the_desktop_adopts_the_conversation_the_backend_holds_open() {
         let active = r#"{"session_id":"s-1","active":true,"state":"IDLE","turn_count":4}"#;
-        let resumed = resumable_session(active, Some("s-1")).expect("the live session must be resumed");
-        assert_eq!((resumed.session_id.as_str(), resumed.turn_count), ("s-1", 4));
-        assert!(resumable_session(active, None).is_none(), "a first start must create a session");
-        assert!(resumable_session(active, Some("s-0")).is_none(), "another session must not be adopted");
+        let adopted = active_session(active).expect("the open conversation must be adopted");
+        assert_eq!((adopted.session_id.as_str(), adopted.turn_count), ("s-1", 4));
         let closed = r#"{"session_id":"s-1","active":false,"state":"IDLE","turn_count":4}"#;
-        assert!(resumable_session(closed, Some("s-1")).is_none(), "a closed session must be replaced");
+        assert!(active_session(closed).is_none(), "a closed session must be replaced");
     }
 
     #[test]

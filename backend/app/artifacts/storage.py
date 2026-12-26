@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
 import threading
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +43,59 @@ def read_turn_artifact(session_id: str, turn_id: str, base_dir: Path = DATA_DIR 
     if not artifact_path.exists():
         return None
     return TurnArtifact.from_json(artifact_path.read_text(encoding="utf-8"))
+
+
+_CONVERSATION_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def _turn_files(session_id: str, base_dir: Path) -> list[Path]:
+    """A conversation's turn files, oldest written first; an id that is not one names nothing."""
+    if not _CONVERSATION_ID.fullmatch(session_id):
+        return []
+    return sorted((base_dir / session_id).glob("*.json"), key=lambda path: path.stat().st_mtime)
+
+
+def read_conversation(session_id: str, base_dir: Path = DATA_DIR / "turns") -> list[TurnArtifact]:
+    turns: list[TurnArtifact] = []
+    for path in _turn_files(session_id, base_dir):
+        try:
+            turns.append(TurnArtifact.from_json(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError):
+            continue
+    return sorted(turns, key=lambda turn: min(turn.phase_timestamps.values(), default=""))
+
+
+def list_conversations(base_dir: Path = DATA_DIR / "turns") -> list[dict[str, Any]]:
+    """Every conversation with something said in it, the most recently used first."""
+    conversations: list[dict[str, Any]] = []
+    for session_dir in base_dir.iterdir() if base_dir.is_dir() else ():
+        files = _turn_files(session_dir.name, base_dir)
+        title = next(filter(None, map(_transcript_of, files)), None)
+        if title is None:
+            continue
+        conversations.append({
+            "session_id": session_dir.name,
+            "title": " ".join(title.split())[:80],
+            "updated_at": datetime.fromtimestamp(files[-1].stat().st_mtime, UTC).isoformat(),
+            "turn_count": len(files),
+        })
+    return sorted(conversations, key=lambda item: item["updated_at"], reverse=True)
+
+
+def _transcript_of(path: Path) -> str | None:
+    try:
+        return TurnArtifact.from_json(path.read_text(encoding="utf-8")).transcript
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def delete_conversation(session_id: str, *base_dirs: Path) -> None:
+    """Remove a conversation's folder from each store that keeps one."""
+    if not _CONVERSATION_ID.fullmatch(session_id):
+        return
+    for base_dir in base_dirs:
+        if (base_dir / session_id).is_dir():
+            shutil.rmtree(base_dir / session_id)
 
 
 def write_session_artifact(artifact: SessionArtifact, base_dir: Path = DATA_DIR / "sessions") -> Path:

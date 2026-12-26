@@ -662,3 +662,50 @@ test("Explore must search, download the chosen version, and show the model once 
     app.close();
   }
 });
+
+test("saved conversations must be continued, started and deleted from the list, and the log must follow", async () => {
+  const titles = { "session-1": "Solar panels", "session-0": "Trip plans" };
+  const turns = { "session-1": "They reach about 24 percent.", "session-0": "Take the early train." };
+  let active = "session-1";
+  const saved = ["session-1", "session-0"];
+  const status = () => ({ session_id: active, state: "IDLE", turn_count: turns[active] ? 1 : 0, active: true });
+  const app = await started({
+    responses: {
+      get_session_status: status,
+      get_desktop_status: () => ({ session: status(), resident_voice: desktopResponses().get_resident_voice_status, wake: desktopResponses().get_wake_status }),
+      get_session_turns: ({ after }) => ({
+        session_id: active,
+        turns: after || !turns[active] ? [] : [{ turn_id: `turn-${active}`, transcript: titles[active], response_text: turns[active] }],
+      }),
+      list_conversations: () => ({
+        active_session_id: active,
+        conversations: saved.map((id) => ({ session_id: id, title: titles[id], updated_at: "2026-01-01T00:00:00Z", turn_count: 1 })),
+      }),
+      open_conversation: ({ sessionId }) => { active = sessionId; return status(); },
+      new_conversation: () => { active = "session-2"; return { session_id: active }; },
+      delete_conversation: ({ sessionId }) => { saved.splice(saved.indexOf(sessionId), 1); return status(); },
+    },
+  });
+  const log = () => text(app, "#conversation-log");
+  const rows = () => [...app.document.querySelectorAll(".conversation-open")];
+  try {
+    await app.until(() => rows().length === 2 && log().includes(turns["session-1"]), "the current conversation and the list");
+    assert.equal(rows()[0].getAttribute("aria-current"), "true");
+
+    rows()[1].click();
+    await app.until(() => log().includes(turns["session-0"]), "the reopened conversation");
+    assert.ok(!log().includes(turns["session-1"]), "the previous conversation must leave the log");
+
+    app.$("#new-conversation").click();
+    await app.until(() => !log().includes(turns["session-0"]), "an empty log for a new conversation");
+    assert.equal(text(app, "#session-id"), "session-2");
+
+    app.$(".conversation-list li:last-child button:last-child").click();
+    await app.until(() => app.$("dialog[open]"), "the delete confirmation");
+    assert.ok(!app.commands().includes("delete_conversation"), "nothing is deleted before it is confirmed");
+    [...app.$("dialog[open]").querySelectorAll("button")].find((node) => node.textContent === "Delete").click();
+    await app.until(() => rows().length === 1, "the deleted conversation to leave the list");
+  } finally {
+    app.close();
+  }
+});

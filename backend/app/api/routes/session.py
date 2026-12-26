@@ -7,11 +7,14 @@ from backend.app.api.schemas.session import (
     CancelSearchResponse,
     CloseSessionRequest,
     CloseSessionResponse,
+    ConversationListResponse,
+    ConversationSummary,
     CreateSessionRequest,
     CreateSessionResponse,
     EndHandoffRequest,
     EndHandoffResponse,
     LatestTurnSummary,
+    OpenConversationRequest,
     SessionStatusResponse,
     TurnHistoryResponse,
     TurnSummary,
@@ -74,6 +77,39 @@ def session_turns(
     status = session_service.status()
     turns = [TurnSummary.model_validate(turn) for turn in session_service.turns(after=after, limit=limit)]
     return TurnHistoryResponse(session_id=status.session_id, turns=turns)
+
+
+@router.get("/session/conversations", response_model=ConversationListResponse)
+def conversations(session_service: SessionService = Depends(get_session_service)) -> ConversationListResponse:
+    return ConversationListResponse(
+        active_session_id=session_service.status().session_id,
+        conversations=[ConversationSummary.model_validate(item) for item in session_service.conversations()],
+    )
+
+
+@router.post("/session/open", response_model=SessionStatusResponse)
+def open_conversation(
+    request: OpenConversationRequest,
+    session_service: SessionService = Depends(get_session_service),
+) -> SessionStatusResponse:
+    try:
+        return build_session_status_response(session_service.open_conversation(request.session_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+
+
+@router.delete("/session/conversations/{session_id}", response_model=SessionStatusResponse)
+def delete_conversation(
+    session_id: str, session_service: SessionService = Depends(get_session_service)
+) -> SessionStatusResponse:
+    try:
+        return build_session_status_response(session_service.delete_conversation(session_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
 
 
 @router.post("/session/search/cancel", response_model=CancelSearchResponse)

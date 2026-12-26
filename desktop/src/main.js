@@ -19,6 +19,7 @@ import { renderWakeStatus } from "./components/wake-indicator.js";
 import { createDesktopPolling } from "./components/desktop-polling.js";
 import { createSearchStatus } from "./components/search-evidence.js";
 import { createConversation } from "./components/conversation.js";
+import { createConversationList } from "./components/conversation-list.js";
 
 const healthEl = document.querySelector("#backend-health");
 const sessionEl = document.querySelector("#session-id");
@@ -334,6 +335,14 @@ const conversation = createConversation({
 // A local text turn renders from its own response; the feed waits so it cannot render it twice.
 let localTurnPending = false;
 let lastSeenTurnCount = null;
+let shownSessionId = null;
+const conversationList = createConversationList({
+  listEl: document.querySelector("#conversation-list"),
+  newEl: document.querySelector("#new-conversation"),
+  api,
+  onSwitched: () => refreshSessionStatus(),
+  onError: (message) => showError(message),
+});
 
 function appendMessage(role, text) {
   conversation.note(role, text);
@@ -394,10 +403,17 @@ function renderReadiness(readiness) {
 function renderSessionStatus(status) {
   sessionEl.textContent = status.session_id || "not active";
   if (turnCountEl) turnCountEl.textContent = String(status.turn_count ?? 0);
+  if (status.session_id !== shownSessionId) {
+    if (shownSessionId !== null) conversation.reset();
+    shownSessionId = status.session_id;
+    lastSeenTurnCount = null;
+    conversationList.refresh();
+  }
   conversation.renderPending(status.pending_approval || null);
   if (!localTurnPending && status.turn_count !== lastSeenTurnCount) {
     lastSeenTurnCount = status.turn_count;
     conversation.sync();
+    conversationList.refresh();
   }
   renderConversationDebug(status, voiceDetailEl);
   residentVoice.renderResidentVoiceStatus(status);

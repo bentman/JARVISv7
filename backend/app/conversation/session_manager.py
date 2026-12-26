@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -14,10 +12,6 @@ from backend.app.artifacts.turn_artifact import TurnArtifact
 from backend.app.conversation.states import ConversationState
 from backend.app.conversation.turn_manager import PhaseObserver, TurnContext, utc_now
 from backend.app.core.paths import DATA_DIR
-
-# Saying one of these, or staying quiet this long, starts a new conversation.
-RESET_PHRASES = ("start over", "new topic", "reset context", "forget that", "ignore previous")
-IDLE_LIMIT = timedelta(minutes=30)
 
 
 def _iso_now() -> str:
@@ -32,13 +26,44 @@ class SessionManager:
     started_at: str = field(default_factory=_iso_now)
     turn_artifacts: list[TurnArtifact] = field(default_factory=list)
     timeline: SessionTimeline | None = None
-    clock: Callable[[], datetime] = utc_now
-    history_start: int = 0
 
     def __post_init__(self) -> None:
         if self.timeline is None:
             self.timeline = SessionTimeline(session_id=self.session_id)
             self.timeline.append("session_started", timestamp=self.started_at, state=ConversationState.IDLE.value)
+
+    @classmethod
+    def open(
+        cls,
+        session_id: str,
+        turns_base_dir: Path = DATA_DIR / "turns",
+        sessions_base_dir: Path = DATA_DIR / "sessions",
+    ) -> SessionManager:
+        """A saved conversation, ready to continue."""
+        turns = storage.read_conversation(session_id, turns_base_dir)
+        if not turns:
+            raise ValueError("there is no saved conversation with that id")
+        saved = storage.read_session_artifact(session_id, sessions_base_dir)
+        manager = cls(
+            session_id=session_id,
+            turns_base_dir=turns_base_dir,
+            sessions_base_dir=sessions_base_dir,
+            turn_artifacts=turns,
+            timeline=storage.read_session_timeline(session_id, sessions_base_dir),
+        )
+        if saved is not None:
+            manager.started_at = saved.started_at
+        return manager
+
+    @classmethod
+    def latest(
+        cls, turns_base_dir: Path = DATA_DIR / "turns", sessions_base_dir: Path = DATA_DIR / "sessions"
+    ) -> SessionManager:
+        """The conversation used last, or a new one when there is none."""
+        saved = storage.list_conversations(turns_base_dir)
+        if not saved:
+            return cls(turns_base_dir=turns_base_dir, sessions_base_dir=sessions_base_dir)
+        return cls.open(saved[0]["session_id"], turns_base_dir, sessions_base_dir)
 
     def create_turn_context(
         self,
@@ -97,19 +122,10 @@ class SessionManager:
         self.record_timeline_event("idle", turn_id=artifact.turn_id, state=ConversationState.IDLE.value)
         return storage.write_turn_artifact(artifact, self.turns_base_dir)
 
-    def start_new_conversation_if_due(self, latest_text: str) -> bool:
-        last_turn = self.turn_artifacts[-1] if self.turn_artifacts else None
-        last_at = self._latest_turn_timestamp(last_turn) if last_turn else None
-        asked = any(phrase in latest_text.lower() for phrase in RESET_PHRASES)
-        if not asked and (last_at is None or self.clock() - last_at <= IDLE_LIMIT):
-            return False
-        self.history_start = len(self.turn_artifacts)
-        return True
-
     def conversation_turns(self) -> list[TurnArtifact]:
-        """The turns of the current conversation that were actually answered."""
+        """The turns that were actually answered."""
         return [
-            turn for turn in self.turn_artifacts[self.history_start:]
+            turn for turn in self.turn_artifacts
             if turn.transcript and turn.response_text and not turn.failure_reason
             and not (turn.search and turn.search.get("outcome") == "cancelled")
         ]
@@ -164,27 +180,3 @@ class SessionManager:
             state=state_value,
             metadata=metadata,
         )
-
-    def _latest_turn_timestamp(self, last_turn: TurnArtifact | None) -> datetime | None:
-        if last_turn is not None:
-            for timestamp in reversed(list(last_turn.phase_timestamps.values())):
-                parsed = _parse_iso_datetime(timestamp)
-                if parsed is not None:
-                    return parsed
-        assert self.timeline is not None
-        for event in reversed(self.timeline.events):
-            if last_turn is not None and event.turn_id != last_turn.turn_id:
-                continue
-            parsed = _parse_iso_datetime(event.timestamp)
-            if parsed is not None:
-                return parsed
-        return None
-
-
-def _parse_iso_datetime(value: str | None) -> datetime | None:
-    if not value:
-        return None
-    try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        return None

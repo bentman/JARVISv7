@@ -805,8 +805,6 @@ class TurnEngine:
             history: list[dict[str, str]] = []
             recalled_here: set[str] = set()
             if self.session_manager is not None:
-                if self.session_manager.start_new_conversation_if_due(transcript):
-                    self.search_gate.clear()
                 history = self.session_manager.history()
                 recalled_here = {turn.turn_id for turn in self.session_manager.conversation_turns()}
             retrieved_context: list[RetrievedFact] = []
