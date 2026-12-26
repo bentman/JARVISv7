@@ -33,5 +33,14 @@ class OperatorConfigWriteResponse(BaseModel):
     written: list[str]
     rejected: list[OperatorConfigRejectedField]
 
-class MemoryNotesResponse(BaseModel):
-    path: str
+class ProfileResponse(BaseModel):
+    profile_id: str
+    display_name: str
+    memory: str
+    memory_limit: int
+
+
+class ProfileMemoryWriteRequest(BaseModel):
+    memory: str
+    # The notes as they were read, so an edit cannot overwrite a note saved since.
+    previous: str

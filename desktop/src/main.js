@@ -7,6 +7,7 @@ import { renderReadiness as renderReadinessPanel } from "./components/readiness-
 import { createResidentVoicePresenter } from "./components/resident-voice.js";
 import { renderServiceStatus } from "./components/service-status.js";
 import { clearRestartRequired, closeSettings, markRestartRequired, openSettings, restartRequiredScopes } from "./components/settings-panel.js";
+import { closeYourJarvisPanel, openYourJarvisPanel, yourJarvisPanelOpen } from "./components/your-jarvis-panel.js";
 import { closeModelsPanel, modelsPanelOpen, openModelsPanel } from "./components/models-panel.js";
 import { createActionsPanel } from "./components/actions-panel.js";
 import { createExtensionsPanel } from "./components/extensions-panel.js";
@@ -33,6 +34,7 @@ const wakeFieldsEl = document.querySelector("#wake-fields");
 const settingsRestartRequiredEl = document.querySelector("#settings-restart-required");
 const settingsPanelEl = document.querySelector("#settings-panel");
 const modelsPanelEl = document.querySelector("#models-panel");
+const profilePanelEl = document.querySelector("#profile-panel");
 const actionsPanelEl = document.querySelector("#actions-panel");
 const extensionsPanelEl = document.querySelector("#extensions-panel");
 const agentsPanelEl = document.querySelector("#agents-panel");
@@ -151,6 +153,16 @@ const agentsPanel = createAgentsPanel(
 const advancedPanel = createAdvancedPanelCoordinator({
   dismiss: () => closeAdvancedDialog(),
   categories: [
+    {
+      id: "profile",
+      isOpen: () => yourJarvisPanelOpen(),
+      open: () =>
+        openYourJarvisPanel(profilePanelEl, {
+          handlers: { getProfile: api.getProfile, saveProfileMemory: api.saveProfileMemory },
+          onClose: () => advancedPanel.requestClose(),
+        }),
+      close: () => closeYourJarvisPanel(),
+    },
     {
       id: "models",
       isOpen: () => modelsPanelOpen(),
@@ -333,14 +345,6 @@ voicePanelToggle.addEventListener("click", () => {
   const open = voicePanelToggle.getAttribute("aria-expanded") !== "true";
   window.localStorage?.setItem(VOICE_PANEL_KEY, open ? "open" : "closed");
   showVoicePanel(open);
-});
-
-document.querySelector("#open-memory").addEventListener("click", async () => {
-  try {
-    await api.openMemoryNotes();
-  } catch (error) {
-    showError(errorMessage(error, "Your memory notes could not be opened."));
-  }
 });
 
 function appendMessage(role, text) {

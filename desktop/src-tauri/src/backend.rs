@@ -461,10 +461,20 @@ pub fn list_conversations(client: &Client, base_url: &str) -> Result<String, Str
     api_response(operation, response)
 }
 
-pub fn open_memory_notes(client: &Client, base_url: &str) -> Result<String, String> {
-    let operation = "POST /memory/notes";
+pub fn get_profile(client: &Client, base_url: &str) -> Result<String, String> {
+    let operation = "GET /profile";
     let response = client
-        .post(format!("{base_url}/memory/notes"))
+        .get(format!("{base_url}/profile"))
+        .send()
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
+}
+
+pub fn save_profile_memory(client: &Client, base_url: &str, memory: &str, previous: &str) -> Result<String, String> {
+    let operation = "PUT /profile/memory";
+    let response = client
+        .put(format!("{base_url}/profile/memory"))
+        .json(&json!({ "memory": memory, "previous": previous }))
         .send()
         .map_err(|error| api_transport_error(operation, error))?;
     api_response(operation, response)

@@ -600,3 +600,20 @@ def test_a_failing_service_is_reported_without_private_details(
     setattr(state, service, None)
     missing = client.get(path)
     assert (missing.status_code, missing.json()["detail"]["error"]) == (503, "unavailable")
+
+
+def test_the_profile_shows_its_memory_and_saves_an_edit_made_from_what_was_read(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("backend.app.services.profile_service.DATA_DIR", tmp_path)
+
+    shown = client.get("/profile").json()
+    assert (shown["profile_id"], shown["display_name"], shown["memory"]) == ("default", "Jarvis", "")
+
+    edit = {"memory": "- Keeps bees.\n", "previous": ""}
+    assert client.put("/profile/memory", json=edit).json()["memory"] == "- Keeps bees.\n"
+    assert client.put("/profile/memory", json=edit).status_code == 409
+    long = {"memory": "x" * (shown["memory_limit"] + 1), "previous": "- Keeps bees.\n"}
+    assert client.put("/profile/memory", json=long).status_code == 422
+    saved = tmp_path / "profiles" / "default" / "memory.md"
+    assert saved.read_text(encoding="utf-8") == "- Keeps bees.\n"

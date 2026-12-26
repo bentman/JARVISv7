@@ -34,6 +34,7 @@ JARVISv7/
 │  ├─ extensions/         # built-in extension definitions
 │  ├─ hardware/           # hardware prerequisites and notes
 │  ├─ models/             # voice catalogs and LLM serving settings
+│  ├─ profiles/           # shipped profiles
 │  ├─ prompts/            # reusable prompt templates
 │  └─ search/             # search-service configuration
 ├─ desktop/
@@ -59,7 +60,7 @@ Generated or local content. Never put source code here:
 
 ```text
 cache/                    # disposable cache and service state
-data/                     # saved application state, and operator agents and extensions
+data/                     # saved application state, and your profile, agents, and extensions
 models/                   # downloaded model files
 reports/                  # validation, diagnostic, and benchmark output
 ```

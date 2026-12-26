@@ -39,6 +39,7 @@ from backend.app.services.local_llm_sidecar import LocalLLMSidecarService
 from backend.app.services.local_llm_startup import prepare_managed_local_llm
 from backend.app.services.model_downloads import ModelDownloads
 from backend.app.services.operator_config_service import ENV_FILE, OperatorConfigService
+from backend.app.services.profile_service import load_profile
 from backend.app.services.resident_voice_invocation import (
     ResidentVoiceInvocationService,
     default_utterance_segmenter,
@@ -106,7 +107,7 @@ def build_engine(state: ApiState, session_manager: SessionManager | None = None)
 
 
 def _memory_notes() -> MemoryNotes:
-    return MemoryNotes(DATA_DIR / "memory" / "MEMORY.md")
+    return MemoryNotes(load_profile(data_dir=DATA_DIR).memory_path)
 
 
 def _search_secrets(settings: Settings) -> tuple[str, ...]:

@@ -90,9 +90,11 @@ backend/.venv/bin/python scripts/provision.py explain
 backend/.venv/bin/python scripts/provision.py dry-run
 ```
 
-## Memory
+## Your Jarvis
 
-The desktop's **Memory** button opens your notes, `data/memory/MEMORY.md`, in your editor. Every conversation reads them, so keep them short; JARVIS uses the first 4,000 characters. Ask it to remember something and it adds a line and tells you. Edit or delete lines at any time.
+**⚙️ Settings -> Your Jarvis** shows the profile in use and its memory notes. Every conversation reads the notes, so keep them short: up to 4,000 characters. Ask JARVIS to remember something and it adds a line and tells you. Edit or delete lines there at any time.
+
+The notes are saved in `data/profiles/default/memory.md`. To change what the profile ships with, such as `display_name`, put a `profile.yaml` in `data/profiles/default/`.
 
 ## Models
 

@@ -129,6 +129,7 @@ Thumbs.db
 !/data/agents/
 !/data/extensions/
 !/data/memory/
+!/data/profiles/
 !/data/sessions/
 !/data/temp/
 !/data/tool_sandbox/
@@ -151,6 +152,10 @@ Thumbs.db
 # data/memory (search index over saved conversations)
 /data/memory/*
 !/data/memory/.gitkeep
+
+# data/profiles (the user's changes to a profile, and its memory notes)
+/data/profiles/*
+!/data/profiles/.gitkeep
 
 # data/sessions
 /data/sessions/*

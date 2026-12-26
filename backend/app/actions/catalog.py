@@ -21,6 +21,7 @@ SEARCH_PUBLIC_WEB = "search-public-web"
 SEARCH_PRIVATE_WEB = "search-private-web"
 MEMORY_SEARCH = "memory-search"
 MEMORY_NOTE_SAVE = "memory-note-save"
+MEMORY_NOTES_WRITE = "memory-notes-write"
 SECRET_STORE_ROTATE = "secret-store-rotate"
 LOCAL_MODEL_CHOOSE = "local-model-choose"
 LOCAL_MODEL_SETTINGS = "local-model-settings"
@@ -182,6 +183,27 @@ def _memory(observation: CapabilityObservation) -> tuple[CapabilityDescriptor, .
                 "additionalProperties": False,
             },
             result_schema={"type": "object", "properties": {"saved": {"type": "string"}}},
+            readiness="ready" if writable else "unavailable",
+            availability="available" if writable else "disabled",
+            execution_owner="backend.app.memory.notes.MemoryNotes",
+            timeout_policy={"timeout_ms": MEMORY_TIMEOUT_MS},
+            cancellation_policy={"cancellable": False, "owner": "MemoryNotes"},
+            unavailable_explanation="" if writable else NOTES_UNAVAILABLE,
+            approval_mode="turn_boundary",
+        ),
+        _capability(
+            MEMORY_NOTES_WRITE,
+            "local_write",
+            source="builtin",
+            provenance="backend.app.memory.notes",
+            # The record keeps the size of an edit, never the notes themselves.
+            input_schema={
+                "type": "object",
+                "properties": {"characters": {"type": "integer"}},
+                "required": ["characters"],
+                "additionalProperties": False,
+            },
+            result_schema={"type": "object"},
             readiness="ready" if writable else "unavailable",
             availability="available" if writable else "disabled",
             execution_owner="backend.app.memory.notes.MemoryNotes",

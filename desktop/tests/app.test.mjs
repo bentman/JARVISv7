@@ -695,8 +695,6 @@ test("saved conversations must be continued, started and deleted from the list, 
     await app.until(() => log().includes(turns["session-0"]), "the reopened conversation");
     assert.ok(!log().includes(turns["session-1"]), "the previous conversation must leave the log");
 
-    app.$("#open-memory").click();
-    await app.until(() => app.calls.some((call) => call.command === "open_memory_notes"), "the notes to open");
     app.$("#new-conversation").click();
     await app.until(() => !log().includes(turns["session-0"]), "an empty log for a new conversation");
     assert.equal(text(app, "#session-id"), "session-2");
@@ -706,6 +704,38 @@ test("saved conversations must be continued, started and deleted from the list, 
     assert.ok(!app.commands().includes("delete_conversation"), "nothing is deleted before it is confirmed");
     [...app.$("dialog[open]").querySelectorAll("button")].find((node) => node.textContent === "Delete").click();
     await app.until(() => rows().length === 1, "the deleted conversation to leave the list");
+  } finally {
+    app.close();
+  }
+});
+
+test("Your Jarvis must show the profile, save an edit to its memory, and keep the edit when the save is refused", async () => {
+  const profile = { profile_id: "default", display_name: "Jarvis", memory: "- Keeps bees.\n", memory_limit: 4000 };
+  let refuse = true;
+  const app = await started({ responses: {
+    get_profile: profile,
+    save_profile_memory: ({ memory }) => {
+      if (refuse) throw JSON.stringify({ status: 409, body: { detail: { message: "The notes changed while you were editing." } } });
+      return { ...profile, memory };
+    },
+  } });
+  try {
+    app.$("#advanced-controls-trigger").click();
+    app.document.querySelector('#advanced-panel-rail button[data-category="profile"]').click();
+    const editor = () => app.$('[data-focus-key="profile:memory"]');
+    const save = () => app.$('[data-focus-key="profile:save"]');
+    await app.until(() => editor(), "the memory editor");
+    assert.ok(text(app, "#profile-panel").includes("Jarvis"));
+    assert.equal(save().disabled, true, "nothing to save yet");
+    editor().value = "- Keeps two cats.\n";
+    editor().dispatchEvent(new app.window.Event("input"));
+    save().click();
+    await app.until(() => text(app, "#profile-panel").includes("changed while you were editing"), "the refusal");
+    assert.equal(editor().value, "- Keeps two cats.\n", "a refused edit must not be lost");
+    assert.deepEqual(app.calls.at(-1).args, { memory: "- Keeps two cats.\n", previous: "- Keeps bees.\n" });
+    refuse = false;
+    save().click();
+    await app.until(() => text(app, "#profile-panel").includes("Saved."), "the save");
   } finally {
     app.close();
   }

@@ -38,7 +38,8 @@ Keep this file under 1,500 words. Change it only when a rule changes: edit or de
 ## Memory
 
 - **The turn files are the record.** Every conversation is saved as turn artifacts and kept until the operator deletes it. Nothing is pruned, summarized, or rewritten.
-- **One notes file.** `data/memory/MEMORY.md` holds up to 4,000 characters of facts about the user and goes into every prompt. The user edits it freely. The model adds a line with its `remember` tool, the reply says what was saved, and passwords and keys are refused.
+- **One notes file per profile.** `data/profiles/default/memory.md` holds up to 4,000 characters of facts about the user and goes into every prompt. The user edits it under **Your Jarvis** in Settings. The model adds a line with its `remember` tool, the reply says what was saved, and passwords and keys are refused.
+- **A profile is a shipped default with the user's changes over it.** `config/profiles/default/` ships; `data/profiles/default/` holds the user's files and wins. There is one profile, `default`.
 - **The model looks things up.** Earlier conversations are not added to prompts unasked; the model has a `search_memory` tool for them.
 - **The search index is derived.** `backend/app/memory/index.py` builds full-text search from the turn files, so it follows additions and deletions and can be removed at any time.
 

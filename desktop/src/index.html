@@ -54,7 +54,6 @@
           <section class="panel-section conversations-section">
             <div class="backend-header">
               <h2>Conversations</h2>
-              <button id="open-memory" type="button" class="btn-restart-compact" title="Open your memory notes (MEMORY.md)">Memory</button>
               <button id="new-conversation" type="button" class="btn-restart-compact" title="Start a new conversation">New</button>
             </div>
             <ul id="conversation-list" class="conversation-list" aria-label="Conversations"></ul>
@@ -154,6 +153,10 @@
       </div>
       <div class="advanced-panel-body">
         <nav id="advanced-panel-rail" class="advanced-panel-rail" aria-label="Advanced control categories">
+          <button type="button" data-category="profile" aria-selected="false">
+            <span class="rail-name">Your Jarvis</span>
+            <span class="rail-note">Profile and memory</span>
+          </button>
           <button type="button" data-category="models" aria-selected="false">
             <span class="rail-name">Models</span>
             <span class="rail-note">What answers you</span>
@@ -176,6 +179,7 @@
           </button>
         </nav>
         <div class="advanced-panel-detail">
+          <section id="profile-panel" class="settings-panel" hidden></section>
           <section id="models-panel" class="settings-panel" hidden></section>
           <section id="settings-panel" class="settings-panel" hidden></section>
           <section id="actions-panel" class="actions-panel" hidden></section>
