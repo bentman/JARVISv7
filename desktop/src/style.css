@@ -9,13 +9,17 @@
   --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: "Cascadia Mono", Consolas, monospace;
 
-  /* Type scale. Nothing renders below --text-xs (12px); appearance presets rescale these. */
+  /* Type scale; appearance presets rescale these. The side panels read one step smaller. */
   --text-xs: 0.75rem;
   --text-sm: 0.8125rem;
   --text-md: 0.875rem;
   --text-lg: 1rem;
   --text-xl: 1.25rem;
   --text-2xl: 1.5rem;
+  --compact-xs: calc(var(--text-xs) - 0.0625rem);
+  --compact-sm: var(--text-xs);
+  --compact-md: var(--text-sm);
+  --compact-lg: var(--text-md);
 
   --weight-regular: 400;
   --weight-medium: 500;
@@ -51,6 +55,8 @@
   --color-bg-elevated: #182236;
   --color-bg-soft: #0c1320;
   --color-bg-hover: #1f2b42;
+  --color-bubble-user: #17324a;
+  --color-bubble-model: #1c2234;
 
   --color-text-primary: #e6edf3;
   --color-text-secondary: #b7c3d1;
@@ -313,8 +319,7 @@ textarea:disabled {
 /* ---------- Shell ---------- */
 
 .shell {
-  max-width: 1480px;
-  margin: 0 auto;
+  margin: 0;
   padding: var(--space-4);
   height: 100vh;
   box-sizing: border-box;
@@ -327,6 +332,20 @@ textarea:disabled {
 .grid {
   grid-template-columns: minmax(200px, 240px) minmax(360px, 1fr) minmax(220px, 260px);
   gap: var(--space-3);
+}
+
+@media (min-width: 821px) {
+  .shell[data-voice-panel="closed"] .header {
+    grid-template-columns: minmax(200px, 240px) minmax(360px, 1fr) max-content;
+  }
+
+  .shell[data-voice-panel="closed"] .grid {
+    grid-template-columns: minmax(200px, 240px) minmax(360px, 1fr);
+  }
+}
+
+.shell[data-voice-panel="closed"] .operator-panel {
+  display: none;
 }
 
 .header {
@@ -348,8 +367,11 @@ textarea:disabled {
 .conversation-header {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
   gap: var(--space-3);
+}
+
+.conversation-header h2 {
+  margin-right: auto;
 }
 
 .stamp {
@@ -365,6 +387,28 @@ textarea:disabled {
 .status-panel {
   overflow-y: auto;
   padding: var(--space-1) var(--space-2) var(--space-1) 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.status-panel > * {
+  flex-shrink: 0;
+}
+
+/* The saved conversations take whatever height the panel has left. */
+.status-panel > .conversations-section {
+  flex: 1 0 12rem;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.compact {
+  --text-xs: var(--compact-xs);
+  --text-sm: var(--compact-sm);
+  --text-md: var(--compact-md);
+  --text-lg: var(--compact-lg);
+  font-size: var(--text-md);
 }
 
 .operator-panel {
@@ -450,7 +494,8 @@ textarea:disabled {
   list-style: none;
   margin: 0;
   padding: 0;
-  max-height: 40vh;
+  flex: 1 1 0;
+  min-height: 8rem;
   overflow-y: auto;
 }
 
@@ -950,9 +995,9 @@ dd {
   box-shadow: var(--shadow-panel);
 }
 
-/* The operator's words sit right on a raised surface; replies read as open text on the left. */
+/* Each side speaks from its own edge, in its own shade, across most of the pane. */
 .message {
-  max-width: min(75ch, 100%);
+  max-width: 90%;
   overflow-wrap: anywhere;
 }
 
@@ -970,12 +1015,25 @@ dd {
   font-size: var(--text-sm);
 }
 
-.message.user {
-  align-self: flex-end;
-  max-width: min(60ch, 85%);
+.message.user,
+.message.assistant,
+.message.agent {
+  box-sizing: border-box;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-lg);
-  background: var(--color-bg-elevated);
+}
+
+.message.user {
+  align-self: flex-end;
+  background: var(--color-bubble-user);
+  border-bottom-right-radius: var(--radius-sm);
+}
+
+.message.assistant,
+.message.agent {
+  align-self: flex-start;
+  background: var(--color-bubble-model);
+  border-bottom-left-radius: var(--radius-sm);
 }
 
 .message.assistant strong {
@@ -994,6 +1052,7 @@ dd {
 
 .message.approval {
   width: 100%;
+  max-width: 100%;
   box-sizing: border-box;
   padding: var(--space-3);
   border: var(--border-width) solid var(--color-degraded);
@@ -1248,6 +1307,15 @@ button.chip:hover:not(:disabled) {
   background: var(--color-bg-panel);
   color: var(--color-text-primary);
   box-shadow: var(--shadow-dialog);
+}
+
+.confirm-dialog.beside {
+  position: fixed;
+  margin: 0;
+}
+
+.confirm-dialog.beside::backdrop {
+  background: transparent;
 }
 
 .confirm-dialog[open] {

@@ -72,6 +72,10 @@ impl BackendProcessManager {
         })
     }
 
+    pub fn window_file(&self) -> PathBuf {
+        self.repo_root.join("data").join("desktop").join("window.json")
+    }
+
     pub fn diagnostics(&self) -> BackendDiagnostics {
         BackendDiagnostics {
             python_path: self.python_path().display().to_string(),

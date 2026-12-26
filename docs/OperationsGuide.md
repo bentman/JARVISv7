@@ -96,7 +96,7 @@ The desktop's **Memory** button opens your notes, `data/memory/MEMORY.md`, in yo
 
 ## Models
 
-Open **Advanced Controls -> Models** in the desktop app.
+Open **⚙️ Settings -> Models** in the desktop app.
 
 JARVIS answers with the model you choose there. Until you choose one, it uses the default, `unsloth/Qwen3.5-2B-GGUF:Q4_K_M` (`default` in `config/models/llm_serving.yaml`). If your chosen model is no longer on the computer, the default answers and `/readiness` says so.
 

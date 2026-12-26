@@ -319,6 +319,22 @@ const conversationList = createConversationList({
   onError: (message) => showError(message),
 });
 
+const VOICE_PANEL_KEY = "jarvisv7_voice_panel";
+const voicePanelToggle = document.querySelector("#voice-panel-toggle");
+
+function showVoicePanel(open) {
+  document.querySelector(".shell").dataset.voicePanel = open ? "open" : "closed";
+  voicePanelToggle.setAttribute("aria-expanded", String(open));
+  voicePanelToggle.textContent = open ? "Hide voice panel" : "Show voice panel";
+}
+
+showVoicePanel(window.localStorage?.getItem(VOICE_PANEL_KEY) !== "closed");
+voicePanelToggle.addEventListener("click", () => {
+  const open = voicePanelToggle.getAttribute("aria-expanded") !== "true";
+  window.localStorage?.setItem(VOICE_PANEL_KEY, open ? "open" : "closed");
+  showVoicePanel(open);
+});
+
 document.querySelector("#open-memory").addEventListener("click", async () => {
   try {
     await api.openMemoryNotes();

@@ -27,15 +27,7 @@
 
       <section class="grid">
         <aside class="panel status-panel" aria-label="Runtime status">
-          <section class="panel-section">
-            <div class="backend-header">
-              <h2>Conversations</h2>
-              <button id="open-memory" type="button" class="btn-restart-compact" title="Open your memory notes (MEMORY.md)">Memory</button>
-              <button id="new-conversation" type="button" class="btn-restart-compact" title="Start a new conversation">New</button>
-            </div>
-            <ul id="conversation-list" class="conversation-list" aria-label="Conversations"></ul>
-          </section>
-          <section class="panel-section">
+          <section class="panel-section compact">
             <div class="backend-header">
               <h2>Backend</h2>
               <button id="retry-start-backend" type="button" class="btn-restart-compact" title="Restart backend">Restart</button>
@@ -51,16 +43,24 @@
               <span id="session-turn-count">0</span>
             </div>
           </section>
-          <section class="panel-section">
+          <section class="panel-section compact">
             <h2>Readiness</h2>
             <div id="readiness-panel" class="readiness empty">Waiting for backend readiness…</div>
           </section>
-          <section class="panel-section">
+          <section class="panel-section compact">
             <h2>Services</h2>
             <div id="service-status" class="profile-detail">Service status unavailable.</div>
           </section>
+          <section class="panel-section conversations-section">
+            <div class="backend-header">
+              <h2>Conversations</h2>
+              <button id="open-memory" type="button" class="btn-restart-compact" title="Open your memory notes (MEMORY.md)">Memory</button>
+              <button id="new-conversation" type="button" class="btn-restart-compact" title="Start a new conversation">New</button>
+            </div>
+            <ul id="conversation-list" class="conversation-list" aria-label="Conversations"></ul>
+          </section>
           <section class="panel-section operator-actions">
-            <button id="advanced-controls-trigger" type="button" aria-haspopup="dialog">Advanced Controls</button>
+            <button id="advanced-controls-trigger" type="button" aria-haspopup="dialog">⚙️ Settings</button>
             <span id="settings-restart-required" hidden></span>
           </section>
         </aside>
@@ -68,6 +68,7 @@
           <div class="conversation-header">
             <h2>Conversation</h2>
             <span class="session-header-label">Session: <span id="session-id">not created</span></span>
+            <button id="voice-panel-toggle" type="button" class="btn-restart-compact" aria-controls="voice-panel" aria-expanded="true">Hide voice panel</button>
           </div>
           <div class="conversation-view">
             <div id="conversation-log" class="conversation-log" aria-live="polite"><p id="conversation-empty" class="conversation-empty">Starting JARVIS…</p></div>
@@ -107,7 +108,7 @@
             </div>
           </details>
         </section>
-        <aside class="panel operator-panel" aria-label="Operator controls">
+        <aside id="voice-panel" class="panel operator-panel compact" aria-label="Operator controls">
           <section class="panel-section resident-voice-panel">
             <h2>Resident Voice</h2>
             <label class="selector-label" for="resident-tts-voice">Voice</label>
@@ -144,7 +145,7 @@
 
     <dialog id="advanced-panel" class="advanced-panel" aria-labelledby="advanced-panel-title">
       <div class="advanced-panel-header">
-        <h2 id="advanced-panel-title">Advanced Controls</h2>
+        <h2 id="advanced-panel-title">Settings</h2>
         <button id="advanced-panel-close" type="button">Close</button>
       </div>
       <div id="advanced-restart" class="advanced-restart" hidden>
@@ -170,7 +171,7 @@
             <span class="rail-note">Tools and connections</span>
           </button>
           <button type="button" data-category="settings" aria-selected="false">
-            <span class="rail-name">Settings</span>
+            <span class="rail-name">General</span>
             <span class="rail-note">Language, look, web search</span>
           </button>
         </nav>

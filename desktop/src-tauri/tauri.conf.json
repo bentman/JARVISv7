@@ -11,8 +11,8 @@
     "windows": [
       {
         "title": "JARVISv7",
-        "width": 1180,
-        "height": 760,
+        "width": 1280,
+        "height": 720,
         "resizable": true
       }
     ],

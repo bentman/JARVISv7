@@ -4,6 +4,20 @@
 
 import { button, buttonRow } from "./dom.js";
 
+// The question opens next to the control that asked it, so answering takes no travel.
+function placeBeside(dialog, asker) {
+  if (!asker || asker === document.body || !asker.isConnected) return;
+  const at = asker.getBoundingClientRect();
+  const box = dialog.getBoundingClientRect();
+  if (!box.width) return;
+  const gap = 8;
+  let top = at.bottom + gap;
+  if (top + box.height > window.innerHeight - gap) top = at.top - box.height - gap;
+  dialog.classList.add("beside");
+  dialog.style.left = `${Math.max(gap, Math.min(at.left, window.innerWidth - box.width - gap))}px`;
+  dialog.style.top = `${Math.max(gap, top)}px`;
+}
+
 export function showConfirmDialog({
   title = "Confirm Action",
   message = "Are you sure you want to proceed?",
@@ -63,6 +77,7 @@ export function showConfirmDialog({
       finish(false);
     });
 
+    const asker = document.activeElement;
     document.body.appendChild(dialog);
 
     if (typeof dialog.showModal === "function") {
@@ -71,6 +86,7 @@ export function showConfirmDialog({
       // Fallback in headless/mock environments lacking showModal
       dialog.setAttribute("open", "");
     }
+    placeBeside(dialog, asker);
 
     cancelBtn.focus();
   });

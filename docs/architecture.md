@@ -74,7 +74,7 @@ Keep this file under 1,500 words. Change it only when a rule changes: edit or de
 
 - **The desktop displays; the backend decides.** It calls backend APIs and never works out hardware, policy, or conversation state itself.
 - **The conversation is a view of session turns.** It reloads from `/session/turns`, so turns from any client appear and a page reload loses nothing.
-- **Status, conversation, and frequent controls stay in the main window.** Everything else lives in Advanced Controls.
+- **Status, conversation, and frequent controls stay in the main window.** Everything else lives in Settings.
 - **One look and one vocabulary.** Panels use the tokens in `desktop/src/style.css` and the helpers in `desktop/src/components/ui/`. Text is never below 12px.
 - **Plain words first.** Identifiers, raw records, and terms such as "capability" appear only inside Details.
 - **Errors do not masquerade as system state.** A failed operation shows in the error panel; System State changes only for backend lifecycle and readiness.

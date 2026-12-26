@@ -232,7 +232,7 @@ function renderSearchServices(fields) {
 }
 
 function settingsHeader() {
-  return renderPanelHeader("Settings", { purpose: "How JARVIS looks and where it searches the web." });
+  return renderPanelHeader("General", { purpose: "How JARVIS looks and where it searches the web." });
 }
 
 function renderMessage(containerEl, text, kind = "panel-help") {

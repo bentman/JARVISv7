@@ -1,4 +1,5 @@
 mod backend;
+mod window;
 
 use backend::{
     cancel_action as backend_cancel_action, close_session,
@@ -951,6 +952,18 @@ fn open_search_source(url: String, app: tauri::AppHandle) -> Result<(), String> 
     app.opener().open_url(url, None::<&str>).map_err(|error| error.to_string())
 }
 
+fn window_file(state: &DesktopState) -> Option<std::path::PathBuf> {
+    state.backend.lock().ok().map(|manager| manager.window_file())
+}
+
+// Losing the placement is not worth an error the operator has to answer.
+fn save_window(app: &tauri::AppHandle) {
+    let file = app.try_state::<DesktopState>().and_then(|state| window_file(&state));
+    if let (Some(main), Some(file)) = (app.get_webview_window("main"), file) {
+        let _ = window::save(&main, &file);
+    }
+}
+
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     let start = MenuItem::with_id(app, "start_backend", "Start Backend", true, None::<&str>)?;
     let stop = MenuItem::with_id(app, "stop_backend", "Stop Backend", true, None::<&str>)?;
@@ -983,6 +996,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                 }
             }
             "quit" => {
+                save_window(app);
                 let state = app.state::<DesktopState>();
                 if stop_backend(state).is_ok() {
                     app.exit(0);
@@ -1089,10 +1103,15 @@ pub fn run() {
         ])
         .setup(|app| {
             setup_tray(app)?;
+            let file = window_file(&app.state::<DesktopState>());
+            if let (Some(main), Some(file)) = (app.get_webview_window("main"), file) {
+                let _ = window::restore(&main, &file);
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                save_window(window.app_handle());
                 if let Some(state) = window.try_state::<DesktopState>() {
                     let _ = stop_backend(state);
                 }
