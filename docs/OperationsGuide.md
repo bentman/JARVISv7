@@ -56,17 +56,14 @@ Configuration load order:
 Common starter settings:
 
 ```dotenv
-USE_LOCAL_MODEL=true
-LLM_MODEL_ID=
-USE_OLLAMA=false
-OLLAMA_MODEL=phi4-mini
+LLM_SERVE_PORT=8080
 USE_SEARXNG=false
-USE_DDGS=true
+USE_DDGS=false
 USE_TAVILY=false
 TAVILY_API_KEY=
 ```
 
-Keep `LLM_MODEL_ID` blank to use the model for this host. A nonblank value names another model in `config/models/llm.yaml`.
+The model that answers is chosen in the app, not in `.env`; see [Models](#models).
 
 ## Bootstrap Checkpoints
 
@@ -76,7 +73,7 @@ Keep `LLM_MODEL_ID` blank to use the model for this host. A nonblank value names
 |---|---|---|
 | 1 | `profile` | Load hardware profile and resolve provisioning extras. |
 | 2 | `provision` | Run `scripts/provision.py install`: Python dependencies, then the LLM server when it is missing. |
-| 3 | `ensure_models` | Acquire configured model families. |
+| 3 | `ensure_models` | Acquire the voice models and the default LLM. |
 | 4 | `preflight` | Check STT, TTS, LLM, wake, and probe errors. |
 | 5 | `validate_profile` | Run `scripts/validate_backend.py profile`. |
 | 6 | `desktop` | Run `npm ci` when the desktop packages do not match the lock file, and check the Node.js and Rust versions. A missing or old tool is `SKIPPED`, not a failure. |
@@ -93,20 +90,22 @@ backend/.venv/bin/python scripts/provision.py explain
 backend/.venv/bin/python scripts/provision.py dry-run
 ```
 
-## Model Providers
+## Models
 
 Open **Advanced Controls -> Models** in the desktop app.
 
+JARVIS answers with the model you choose there. Until you choose one, it uses the default, `unsloth/Qwen3.5-2B-GGUF:Q4_K_M` (`default` in `config/models/llm_serving.yaml`). If your chosen model is no longer on the computer, the default answers and `/readiness` says so.
+
 ### Your Models
 
-This tab lists the chat models on this computer: the ones JARVIS ships with, GGUF files in the Hugging Face cache (`~/.cache/huggingface`, or `HF_HOME`), and the GenieX store. Each entry shows its size, whether it fits the GPU, NPU, or memory, what its file says about it, and where it is stored. Select the path to open its folder.
+This tab lists the chat models on this computer: GGUF files in the Hugging Face cache (`~/.cache/huggingface`, or `HF_HOME`) and in the GenieX store. Each entry shows its size, whether it fits the GPU, NPU, or memory, what its file says about it, and where it is stored. Select the path to open its folder.
 
 1. Choose a model and select **Use this model**, then **Restart now**.
 2. Change its settings if you want to; they save as you change them. The line under each setting says where its value comes from. Clear a field, or use **Reset to standard**, to bring the model's own value back.
 
 Temperature, reply length, and the sampling settings apply to the next reply. Context, GPU layers, and context memory apply after a restart. Agent and web search answers are held to 384 tokens. Models answer without a thinking step.
 
-A value in `LLM_MODEL_ID` overrides the choice made here.
+On a Snapdragon NPU host, GenieX serves only models in its own store. A model that is only in the Hugging Face cache runs on the CPU until you select **Get for NPU**.
 
 **Delete from this computer** removes that version's files from where they are stored, so other programs that share the Hugging Face cache or the GenieX store lose it too. The model that is answering, and the one that answers after a restart, cannot be deleted.
 
@@ -122,20 +121,7 @@ Downloads go to the Hugging Face cache, or to the GenieX store on a Snapdragon N
 
 **Hugging Face token** is optional: it makes downloads faster and opens models that need a sign-in. JARVIS uses a token already set up on this computer; one saved here is encrypted and is used first. For a model that asks you to accept terms, accept them on its page before downloading.
 
-### Connections
-
-1. Choose a profile from the list, or create one with **New profile**.
-2. Enter endpoint, model ID, and API key when applicable. Context window and time limit are under **More options**.
-3. Use **Test connection** to discover models, or enter a model manually, then save the profile.
-4. Under **Order of use**, choose the profile that answers first and, if needed, a local fallback.
-5. To allow local-to-cloud or explicit cloud escalation, enable **Allow cloud use** and choose a cloud profile.
-6. Select **Save order**, then **Restart now** when prompted.
-
-Provider credentials are encrypted in `data/operator.sqlite`. The first credential save generates `JARVIS_SECRET_STORE_KEY` in `.env`; do not replace it while encrypted credentials exist.
-
-Until a selection is saved, `USE_LOCAL_MODEL` and `USE_OLLAMA` in `.env` choose the providers. For an externally owned llama.cpp or Unsloth server, create an OpenAI-compatible profile with its endpoint and select it as primary; JARVIS then starts no server of its own.
-
-Both `http://127.0.0.1:8888` and `http://127.0.0.1:8888/v1` are accepted. Ollama turns use `/api/chat`; `OLLAMA_KEEP_ALIVE` defaults to `5m`.
+Saved tokens and extension secrets are encrypted in `data/operator.sqlite`. The first save generates `JARVIS_SECRET_STORE_KEY` in `.env`; do not replace it by hand while secrets exist. **Rotate encryption key**, in the token section, replaces it safely.
 
 ### Installed LLM Server
 
@@ -149,7 +135,7 @@ Both `http://127.0.0.1:8888` and `http://127.0.0.1:8888/v1` are accepted. Ollama
 
 `scripts/provision.py dry-run` shows the server found, or the command that would install one. `scripts/provision.py verify` fails when none is usable. The `llm` family's `selected_reason` in `/readiness` names the server in use and why a preferred one was skipped.
 
-The server listens on `127.0.0.1` at `LLM_SERVE_PORT` (`8080` by default), the only server setting in `.env`. If another program holds that port without serving the selected model, the local model is reported unavailable.
+The server listens on `127.0.0.1` at `LLM_SERVE_PORT` (`8080` by default), the only server setting in `.env`. JARVIS uses only a server it started: if another program holds that port, the local model is reported unavailable.
 
 - **NVIDIA on Windows:** the llama.app installer picks its CUDA build only when the CUDA Toolkit is present (`winget install Nvidia.CUDA`). When provisioning reports `CPU only`, install the toolkit and rerun the installer: `irm https://llama.app/install.ps1 | iex`.
 - **Context:** on NVIDIA, JARVIS serves the longest context, up to the model's own limit, that keeps the model and its drafter on the GPU with 1 GB to spare. It uses Q8 context memory and measures free GPU memory at each start, so closing other GPU programs first can give more. A model too big for the GPU shares system memory and gets up to 32K. A mixture-of-experts model gets up to 128K and keeps its busiest experts on the GPU, so it can still reply quickly. Choose a size yourself under **Context** in **Your models**.
@@ -159,14 +145,14 @@ The server listens on `127.0.0.1` at `LLM_SERVE_PORT` (`8080` by default), the o
 
 On a Snapdragon NPU host, JARVIS serves the local model with the `geniex` command found on `PATH` or in `%LOCALAPPDATA%\GenieX CLI`. Provisioning installs the `winget` package `Qualcomm.GenieX.CLI` and accepts its terms. JARVIS uses whichever version is installed.
 
-- **Server:** JARVIS runs its own `geniex serve` on `LLM_SERVE_PORT` and stops only that process. It never adopts or stops another GenieX server; if something else holds the port, the model is reported unavailable.
-- **Context:** 8,192 tokens (`ctx_size` in `config/models/llm.yaml`). NPU memory comes out of system memory; at 16,384 a 16 GB machine was left with under 1 GB.
-- **Model:** GenieX serves only models in its own store (`~\.cache\geniex`, or `GENIEX_DATADIR`), so there `scripts/ensure_models.py` has GenieX pull the catalog's model by its Hugging Face name, such as `Qwen/Qwen3-4B-GGUF:Q4_K_M`, when the store lacks it. Other programs that use GenieX can share it. Starting JARVIS never downloads or removes a model. `llama` reads the same file when it has no copy of its own.
+- **Server:** JARVIS runs its own `geniex serve` on `LLM_SERVE_PORT` and stops only that process. It never uses or stops another server; if something else holds the port, the model is reported unavailable.
+- **Context:** 8,192 tokens unless you choose another under **Context**. NPU memory comes out of system memory; at 16,384 a 16 GB machine was left with under 1 GB.
+- **Model:** GenieX serves only models in its own store (`~\.cache\geniex`, or `GENIEX_DATADIR`). `scripts/ensure_models.py` and Explore have GenieX pull by the Hugging Face name, and other programs that use GenieX can share the store. Starting JARVIS never downloads or removes a model. `llama` reads the same file when it has no copy of its own.
 - **Differences handled by JARVIS:** GenieX ignores `response_format` and stop sequences and silently truncates an oversized prompt, so JARVIS sends a grammar, trims stop sequences, and reports the overflow as an error.
 
 ## Model Acquisition
 
-`scripts/ensure_models.py` manages `stt`, `tts`, `wake`, and `llm` model families. Voice models go in `models/`; the LLM goes in the Hugging Face cache, or the GenieX store on a Snapdragon NPU host. A copy already in `models/llm` is still used.
+`scripts/ensure_models.py` manages `stt`, `tts`, `wake`, and `llm` model families. Voice models go in `models/`. For `llm` it pulls the default model when it is missing, into the Hugging Face cache, or the GenieX store on a Snapdragon NPU host. Name another with `--model repository:QUANTIZATION`.
 
 Verify one family:
 
@@ -186,8 +172,6 @@ backend/.venv/bin/python scripts/ensure_models.py --family wake --verify-only
 
 Remove `--verify-only` to acquire a missing or mismatched artifact.
 
-AMD64 hosts with NVIDIA CUDA use Qwen3 8B; every other host uses Qwen3 4B. When a CUDA host has to serve on the CPU, JARVIS uses the 4B model if it is downloaded and `LLM_MODEL_ID` is blank.
-
 Preview or acquire the local LLM model:
 
 ```powershell
@@ -199,8 +183,6 @@ Preview or acquire the local LLM model:
 backend/.venv/bin/python scripts/ensure_models.py --family llm --dry-run
 backend/.venv/bin/python scripts/ensure_models.py --family llm
 ```
-
-Use `--all-llm` to include both models.
 
 ## Optional Local Services
 
@@ -400,19 +382,11 @@ Windows x64 needs Rust stable, Node.js LTS, MSVC C++ build tools, and WebView2.
 
 Windows ARM64 needs Rust stable, native ARM64 Node.js where available, MSVC C++ ARM64 build tools, and WebView2.
 
-## Windows ARM64 Helpers
+## Windows ARM64 Whisper Helper
 
 Provisioning and model selection choose matching host extras and default runtimes automatically. The LLM needs no helper.
 
-The helpers are optional. JARVIS uses a helper-built `llama-server` only when the file is present, its hardware is ready, and GenieX is not serving:
-
-| Helper | Execution host | Output consumed by JARVIS |
-|---|---|---|
-| `docs\helpers\jarvis-arm-llamacpp.md` | Windows ARM64 Snapdragon target | `runtimes\llama.cpp\windows-arm64-adreno-opencl\llama-server.exe` and `OpenCL.dll` |
-| `docs\helpers\jarvis-arm-llamacpp-qnn.md` | Windows ARM64 Snapdragon target | `runtimes\llama.cpp\windows-arm64-qnn\llama-server.exe` |
-| `docs\helpers\jarvis-arm-whisper.md` | Windows AMD64 preparation host, then Windows ARM64 staging and validation | `models\stt\whisper-qualcomm-qnn` |
-
-Generated runtime binaries and model artifacts stay out of source commits.
+`docs\helpers\jarvis-arm-whisper.md` is optional. It prepares the Qualcomm QNN Whisper model on a Windows AMD64 host, for staging in `models\stt\whisper-qualcomm-qnn` and validation on Windows ARM64. Model artifacts stay out of source commits.
 
 ## Linux Audio And WSL
 
@@ -489,25 +463,4 @@ Alpine:
 
 ```bash
 sudo apk add build-base webkit2gtk-4.1-dev curl wget file openssl libayatana-appindicator-dev librsvg font-dejavu
-```
-
-## Linux AMD64 NVIDIA CUDA Helper
-
-The installed `llama` command needs none of this. The helper is optional: JARVIS uses its build only when the file is present and the installed `llama` lists no CUDA device.
-
-`docs/helpers/jarvis-wsl-llamacpp.md` describes the build, which is staged in `runtimes/llama.cpp/linux-amd64-cuda`.
-
-Build and stage the runtime:
-
-```bash
-bash docs/helpers/jarvis-wsl-llamacpp.sh --install-cuda-toolkit
-bash docs/helpers/jarvis-wsl-llamacpp.sh
-```
-
-Validate:
-
-```bash
-backend/.venv/bin/python scripts/validate_backend.py profile
-backend/.venv/bin/python scripts/ensure_models.py --family llm --verify-only
-backend/.venv/bin/python scripts/validate_backend.py runtime --families llm --devices cuda
 ```

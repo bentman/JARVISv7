@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePath
 from typing import Any
 
 from backend.app.models.catalog import load_catalog
+from backend.app.models.geniex_store import geniex_store
 from backend.app.models.gguf import GgufDetails, read_gguf_details
-from backend.app.models.library import LocalModel, is_drafter_name
-from backend.app.models.shared_stores import repository_copies
+from backend.app.models.library import LocalModel, hugging_face_cache, is_drafter_name, snapshot_folders
 
 BUILT_IN = "built-in"
 NO_DRAFTER = "none"
@@ -56,7 +56,7 @@ class Drafter:
     source: str
     target: str = ""
     path: Path | None = None
-    # The app whose folder holds the file. JARVIS deletes only its own downloads.
+    # The store holding the file. JARVIS deletes drafters only from the Hugging Face cache.
     store: str = ""
 
     @property
@@ -97,13 +97,21 @@ def make_drafter(repository: str, file: str, size_bytes: int, source: str, targe
 
 
 def _on_this_computer(repository: str, file: str) -> tuple[str, Path | None]:
-    """The first readable copy in any app's folder; it is served from there, never copied."""
-    for store, folder in repository_copies(repository):
-        # LM Studio and GenieX can drop the folder a file has in its repository.
+    """The first readable copy in either store; it is served from there, never copied."""
+    for store, folder in _repository_copies(repository):
+        # GenieX can drop the folder a file has in its repository.
         for path in (folder / file, folder / PurePath(file).name):
             if read_gguf_details(path) is not None:
                 return store, path
     return "", None
+
+
+def _repository_copies(repository: str) -> Iterator[tuple[str, Path]]:
+    """Each store holding files from this repository, and the folder they are in."""
+    for folder in snapshot_folders(hugging_face_cache() / f"models--{repository.replace('/', '--')}"):
+        yield "huggingface", folder
+    if (folder := geniex_store() / "models" / repository).is_dir():
+        yield "geniex", folder
 
 
 def original_model(model: LocalModel) -> tuple[str, bool]:
@@ -120,7 +128,7 @@ def known_drafters(model: LocalModel) -> list[Drafter]:
     """The drafters this computer knows of without asking Hugging Face, best first."""
     found = [
         make_drafter(model.repository, path.relative_to(folder).as_posix(), path.stat().st_size, "model")
-        for _store, folder in repository_copies(model.repository)
+        for _store, folder in _repository_copies(model.repository)
         for path in folder.rglob("*.gguf")
     ]
     target, exact = original_model(model)

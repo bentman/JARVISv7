@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
@@ -73,29 +72,15 @@ def test_a_model_trained_from_the_target_gets_its_drafter_only_when_asked(cache:
     assert selected_drafter(model, _REVIEWED) == offered
 
 
-@pytest.mark.parametrize(
-    ("app", "settings", "folder"),
-    [
-        ("magnitude", None, ".magnitude/models/hub/models--org--D-GGUF/snapshots/abc"),
-        ("magnitude", (".magnitude/config.json", "modelsDirectory"), "moved/hub/models--org--D-GGUF/snapshots/abc"),
-        ("lmstudio", None, ".lmstudio/models/org/D-GGUF"),
-        ("lmstudio", (".lmstudio/settings.json", "downloadsFolder"), "moved/org/D-GGUF"),
-    ],
-)
-def test_a_drafter_another_app_downloaded_is_used_where_it_is(
-    cache: Path, tmp_path: Path, app: str, settings: tuple[str, str] | None, folder: str
-) -> None:
+def test_a_drafter_in_the_geniex_store_is_used_where_it_is(cache: Path, tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("GENIEX_DATADIR", str(tmp_path / "geniex"))
     model = _model(cache, "packer/Base-8B-GGUF")
-    if settings:
-        file, key = settings
-        (tmp_path / file).parent.mkdir()
-        (tmp_path / file).write_text(json.dumps({key: str(tmp_path / "moved")}), encoding="utf-8")
-    path = write_gguf(tmp_path / folder / "base-dflash2-Q4_0.gguf")
+    path = write_gguf(tmp_path / "geniex" / "models" / "org" / "D-GGUF" / "base-dflash2-Q4_0.gguf")
 
     drafter = selected_drafter(model, None)
 
     assert drafter is not None
-    assert (drafter.source, drafter.store, drafter.path) == ("reviewed", app, path)
+    assert (drafter.source, drafter.store, drafter.path) == ("reviewed", "geniex", path)
     # A copy that was cut short cannot be served.
     path.write_bytes(path.read_bytes()[:-3])
     assert selected_drafter(model, None) is None

@@ -72,7 +72,7 @@ Validator exit codes: `0` pass, `1` fail, `2` skipped, `3` environment not satis
 - Hardware-specific and ML runtime packages go in hardware extras, never in base dependencies.
 - `.env` overrides `.env.example`. Local changes go in `.env`; `.env.example` holds the shared defaults.
 - Classify every setting in `SETTING_ENV_CLASSIFICATION` (`backend/app/core/settings.py`). For normal operator changes, use `primary` settings.
-- Generated files go only in `data/`, `cache/`, `reports/`, `models/`, or `runtimes/`. Do not commit them.
+- Generated files go only in `data/`, `cache/`, `reports/`, or `models/`. Do not commit them.
 
 ## Tests and evidence
 
@@ -86,7 +86,7 @@ Validator exit codes: `0` pass, `1` fail, `2` skipped, `3` environment not satis
 
 - When you change a rule in `docs/architecture.md`, edit it in the same change. Put rationale and history in commit messages.
 - Do not create decision records, status logs, or per-change documents.
-- `docs/helpers/` holds optional manual builds that install into `runtimes/` and are used only when present. They are not a setup path; do not run, extend, or add to them unless asked.
+- `docs/helpers/` holds an optional manual model preparation that is used only when its output is present. It is not a setup path; do not run, extend, or add to it unless asked.
 
 ## Multiple sessions
 

@@ -13,7 +13,7 @@ const SOURCE_TEXT = {
   declared: "Its publisher says it is made for this model",
 };
 // JARVIS's own downloads need no explaining; a file another app keeps does.
-const STORE_TEXT = { magnitude: "Magnitude", lmstudio: "LM Studio", geniex: "GenieX" };
+const STORE_TEXT = { geniex: "GenieX" };
 
 function element(tagName, text = "", className = "") {
   const node = document.createElement(tagName);

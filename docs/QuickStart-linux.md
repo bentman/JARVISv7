@@ -2,7 +2,7 @@
 
 Use this guide to get a fresh clone running from source on a graphical Linux desktop or WSL 2 with WSLg.
 
-For operational details, diagnostics, model-provider setup, optional services, and platform appendices, use [OperationsGuide.md](OperationsGuide.md).
+For operational details, diagnostics, model setup, optional services, and platform appendices, use [OperationsGuide.md](OperationsGuide.md).
 
 ## Requirements
 
@@ -61,7 +61,6 @@ wsl --shutdown
 - Use the repository root as the working directory.
 - Use `backend/.venv/bin/python` for repo Python commands after the venv exists.
 - Use `npm --prefix desktop ...` for desktop commands.
-- Keep `LLM_MODEL_ID` blank unless you intentionally want a fixed catalog model.
 - Use `.env` for local configuration. Do not edit `.env.example` for operator changes.
 - WSL and Linux desktop runs need a working graphical session and visible audio input/output devices.
 - Optional Docker services are not required for first run; the app runs without them and dependent features report unavailable or degraded state.
@@ -185,11 +184,10 @@ If `families.llm.ready` is false, read its `reason`. When another program holds 
 
 ## When You Need More
 
-- Model providers, Ollama, cloud escalation, and credentials: [OperationsGuide.md](OperationsGuide.md#model-providers)
+- Choosing and downloading models: [OperationsGuide.md](OperationsGuide.md#models)
 - Model artifact repair: [OperationsGuide.md](OperationsGuide.md#model-acquisition)
 - Backend diagnostics: [OperationsGuide.md](OperationsGuide.md#backend-diagnostics)
 - Validation tiers: [OperationsGuide.md](OperationsGuide.md#validation)
 - Linux audio and WSL diagnosis: [OperationsGuide.md](OperationsGuide.md#linux-audio-and-wsl)
 - Ubuntu 22.04 Python setup: [OperationsGuide.md](OperationsGuide.md#ubuntu-2204-python)
 - LLM server port, context, and updates: [OperationsGuide.md](OperationsGuide.md#installed-llm-server)
-- Optional Linux CUDA llama.cpp build: [OperationsGuide.md](OperationsGuide.md#linux-amd64-nvidia-cuda-helper)

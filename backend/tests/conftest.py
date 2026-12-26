@@ -102,7 +102,8 @@ def preflight_fixture():
     return run_preflight(profile, installed_extras)
 
 
-@pytest.fixture(scope="session")
+# One per module, so the port is free for tests that start their own server.
+@pytest.fixture(scope="module")
 def live_llama_cpp_sidecar(profiler_fixture):
     settings = _settings()
     library = ModelLibrary(SecretStore(), settings)

@@ -47,23 +47,6 @@ def test_windows_cuda_speech_needs_the_cudnn_library(monkeypatch, library, token
     assert [item for item in result.tokens if "cudnn" in item] == [token]
 
 
-@pytest.mark.parametrize(("files", "token"), [
-    (("llama-server.exe", "OpenCL.dll"), "opencl:adreno"), (("llama-server.exe",), "opencl:adreno:MISSING"),
-])
-def test_the_adreno_build_is_used_only_when_complete(monkeypatch, tmp_path, dll_folders, files, token) -> None:
-    folder = tmp_path / "runtimes" / "llama.cpp" / "windows-arm64-adreno-opencl"
-    folder.mkdir(parents=True)
-    for name in files:
-        (folder / name).write_bytes(b"x")
-    monkeypatch.setattr(preflight, "REPO_ROOT", tmp_path)
-    profile = HardwareProfile(os_name="windows", arch="arm64", gpu_available=True, gpu_vendor="qualcomm")
-
-    tokens = run_preflight(profile, ["hw-cpu-base"]).tokens
-
-    assert [item for item in tokens if item.startswith("opencl")] == [token]
-    assert dll_folders == ([str(folder)] if token == "opencl:adreno" else [])
-
-
 @pytest.fixture
 def qnn(monkeypatch, tmp_path, dll_folders) -> SimpleNamespace:
     """The Qualcomm package as installed on an ARM computer, and what ONNX Runtime does with it."""

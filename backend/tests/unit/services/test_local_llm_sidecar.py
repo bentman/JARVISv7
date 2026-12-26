@@ -62,11 +62,6 @@ def _isolated_endpoint(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(local_llm_sidecar, "_preset_path", lambda _url: tmp_path / "preset.ini")
 
 
-def _hold_endpoint(monkeypatch: pytest.MonkeyPatch, *, healthy: bool) -> None:
-    monkeypatch.setattr(local_llm_sidecar, "_endpoint_listener_available", lambda _url: True)
-    monkeypatch.setattr(local_llm_sidecar, "_probe_endpoint_healthy", lambda *_args: (healthy, "listed models"))
-
-
 def _resolution(
     tmp_path: Path,
     *,
@@ -100,35 +95,6 @@ def _resolution(
         generation_defaults={"temperature": 0.4},
         selected_reason=f"selected current-host CPU serve profile {profile_id}",
     )
-
-
-def test_helper_build_command_passes_its_launch_options_and_turn_isolation(tmp_path: Path) -> None:
-    resolution = replace(
-        _resolution(
-            tmp_path,
-            launch={"ctx_size": 8192, "gpu_layers": "all", "flash_attn": "on", "cache_type_k": "f16", "warmup": True},
-        ),
-        server="helper",
-    )
-
-    command = build_server_command(resolution)
-
-    assert command.preset is None
-    assert command.argv == [
-        str(resolution.binary_path),
-        "--model", str(resolution.local_model_path),
-        "--alias", "assistant-qwen3-4b-q4-portable",
-        "--host", "127.0.0.1",
-        "--port", "8080",
-        "--ctx-size", "8192",
-        "--gpu-layers", "all",
-        "--flash-attn", "on",
-        "--cache-type-k", "f16",
-        "--warmup",
-        "--cache-ram", "0",
-        "--parallel", "1",
-        "--no-cont-batching",
-    ]  # fmt: skip
 
 
 def test_lifecycle_stop_kills_process_when_terminate_times_out(tmp_path: Path) -> None:
@@ -186,28 +152,6 @@ def test_a_taken_port_is_noticed_and_a_free_one_is_not() -> None:
         url = f"http://127.0.0.1:{program.getsockname()[1]}"
         assert _ENDPOINT_LISTENER_AVAILABLE(url) is True
     assert _ENDPOINT_LISTENER_AVAILABLE(url) is False
-
-
-@pytest.mark.parametrize("healthy", [True, False])
-def test_a_server_already_serving_the_model_is_used_and_never_stopped(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, healthy: bool
-) -> None:
-    spawned: list[list[str]] = []
-    service = LocalLLMSidecarService(
-        process_factory=lambda argv: spawned.append(argv) or _FakeProcess(),  # type: ignore[func-returns-value]
-        health_probe=lambda base_url: (healthy, base_url),
-    )
-    _hold_endpoint(monkeypatch, healthy=True)
-
-    started = service.start(_resolution(tmp_path))
-    status = service.status()
-
-    assert (started.running, started.pid) == (True, None)
-    assert (status.state, status.running) == (("running", True) if healthy else ("stopped", False))
-    assert (status.health_ready, status.health_reason) == (healthy, "http://127.0.0.1:8080")
-    assert service.stop().running is False
-    assert service.status().running is False
-    assert spawned == []
 
 
 @pytest.mark.parametrize(
@@ -310,18 +254,19 @@ def _geniex_resolution(tmp_path: Path) -> LLMServeProfileResolution:
     )
 
 
-@pytest.mark.parametrize(("build", "healthy"), [(_resolution, False), (_geniex_resolution, True)])
+@pytest.mark.parametrize("build", [_resolution, _geniex_resolution])
 def test_an_endpoint_held_by_another_program_is_reported_and_never_taken_over(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, build, healthy: bool
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, build
 ) -> None:
     calls: list[list[str]] = []
-    # A GenieX server lists every cached model, so even a healthy listing must not adopt it.
-    _hold_endpoint(monkeypatch, healthy=healthy)
+    monkeypatch.setattr(local_llm_sidecar, "_endpoint_listener_available", _ENDPOINT_LISTENER_AVAILABLE)
     service = LocalLLMSidecarService(
         process_factory=lambda argv: calls.append(argv) or _FakeProcess()  # type: ignore[func-returns-value]
     )
 
-    status = service.start(build(tmp_path))
+    with socket.create_server(("127.0.0.1", 0)) as program:
+        url = f"http://127.0.0.1:{program.getsockname()[1]}"
+        status = service.start(replace(build(tmp_path), base_url=url))
     service.stop()
 
     assert status.running is False

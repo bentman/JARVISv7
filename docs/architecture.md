@@ -9,8 +9,9 @@ Keep this file under 1,500 words. Change it only when a rule changes: edit or de
 - **One host-truth pipeline.** Profiler, provisioning, preflight, and readiness in `backend/app/hardware/` decide what the machine can run. Runtimes, scripts, and the desktop consume that result, so they cannot disagree about it.
 - **Readiness needs proof.** A device is selected from observed evidence, never from a package merely being installed. When proof is missing, fall back and report the reason.
 - **Configured is not validated.** Catalog entries may describe hosts nobody has tested. `validation_status` stays honest until that host and device path has run.
+- **One serving path.** `llama` serves every chat model, and GenieX serves it on a Qualcomm NPU. There is no model catalog, other provider, or fallback to one: a new model needs no declaration, only the hardware and its file.
 - **Voice stays off the GPU the LLM uses.** Speech models take VRAM and push the LLM to spill, which costs more than CPU speech does.
-- **Only stop servers JARVIS owns.** Startup adopts a healthy LLM server already on the endpoint, except where GenieX serves, and never stops one it adopted. The installed `llama` command is shared with the operator's other work, so JARVIS runs it from a preset file as its own child process, never through the shared `llama` service, and stops only that process tree. GenieX lists every cached model whoever started it, so JARVIS never adopts a GenieX server: it starts its own, and a held endpoint is reported.
+- **Only stop servers JARVIS owns.** JARVIS serves only from a server it started; a held endpoint is reported, never used or stopped. The installed `llama` command is shared with the operator's other work, so JARVIS runs it from a preset file as its own child process, never through the shared `llama` service, and stops only that process tree.
 
 ## Turns and sessions
 
@@ -21,18 +22,17 @@ Keep this file under 1,500 words. Change it only when a rule changes: edit or de
 
 ## Local models
 
-- **The model file describes itself.** Its size limits and sampling values come from the file's own header. A family template in `config/models/llm.yaml` fills only what the file leaves out, and the operator's setting wins over both.
-- **Shared stores are read, not copied.** JARVIS lists the chat models already in the Hugging Face cache and the GenieX store beside its own. Listing or serving a model never downloads one: a model is added or deleted only when the operator asks, in the store its server reads, and never while it is in use.
-- **A drafter speeds up one model and never answers.** JARVIS takes the drafter from the model's own repository, then the reviewed list in `llm.yaml`, then the one built into the model. Others appear only when their publisher declares them for that model, and wait for the operator to pick them. A drafter another app already downloaded is used where it is, and never deleted. A drafter runs on the GPU beside its model, or not at all.
+- **The model file describes itself.** Its size limits and sampling values come from the file's own header. A family template in `config/models/llm_serving.yaml` fills only what the file leaves out, and the operator's setting wins over both.
+- **Shared stores are read, not copied.** JARVIS lists the chat models already in the Hugging Face cache and the GenieX store. Listing or serving a model never downloads one: a model is added or deleted only when the operator asks, in the store its server reads, and never while it is in use.
+- **A drafter speeds up one model and never answers.** JARVIS takes the drafter from the model's own repository, then the reviewed list in `llm_serving.yaml`, then the one built into the model. Others appear only when their publisher declares them for that model, and wait for the operator to pick them. A drafter already in the GenieX store is used where it is, and never deleted. A drafter runs on the GPU beside its model, or not at all.
 - **Context is as long as the GPU allows.** JARVIS serves the longest context the model supports that keeps it and its drafter on the GPU, and shortens the context before it moves any of the model to system memory. A model too big for the GPU is split with system memory and gets up to 32K, or 128K when it is a mixture of experts. The operator's own context wins.
-- **A chosen model that is gone gives way to the standard one**, and readiness says so.
+- **A chosen model that is gone gives way to the default**, and readiness says so.
 
 ## Model authority
 
 - **The model proposes; the application decides.** Model output becomes trusted only after application code parses, validates, authorizes, or reviews it.
 - **Outside content is context, never instruction.** Retrieved memory, web results, tool results, and server metadata enter prompts marked untrusted.
 - **Personality changes style only.** It cannot affect safety, routing, memory, actions, or how a model is served and sampled.
-- **The application owns provider routing.** That includes fallback and cloud escalation, and each attempt is recorded.
 - **Interactive work comes first.** Background memory curation yields the LLM to the operator.
 
 ## Memory
@@ -45,7 +45,7 @@ Keep this file under 1,500 words. Change it only when a rule changes: edit or de
 
 ## Actions and approval
 
-- **Risk follows effect, not feature name.** External writes, cloud model calls, privileged execution, and destructive actions need approval by default. Reads and local writes do not, except where a capability sets a stricter rule, such as sending private context to web search.
+- **Risk follows effect, not feature name.** External writes, privileged execution, and destructive actions need approval by default. Reads and local writes do not, except where a capability sets a stricter rule, such as sending private context to web search.
 - **A specific operator request is its own approval.** Never ask the operator to approve what they just asked for. This does not extend to extra actions the model proposes.
 - **One governed path.** Anything that reads private data, sends data out, changes state, or runs code is a registered capability with shared authorization, cancellation, and audit. No feature gets its own path.
 - **One tool call per turn.** A second round is an agent loop, which belongs to agents.

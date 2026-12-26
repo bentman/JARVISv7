@@ -302,8 +302,9 @@ def test_declared_drafters_are_offered_downloaded_and_kept_while_in_use(
     delete_local_model(models, drafter_id, _GPU, model_id)
     assert not target.exists()
 
-    # Magnitude's copy is used where it is, never downloaded again, and never deleted from here.
-    kept = write_gguf(tmp_path / ".magnitude/models/hub/models--org--D/snapshots/abc/m-dflash-Q4_0.gguf")
+    # GenieX's copy is used where it is, never downloaded again, and never deleted from here.
+    monkeypatch.setenv("GENIEX_DATADIR", str(tmp_path / "geniex"))
+    kept = write_gguf(tmp_path / "geniex/models/org/D/m-dflash-Q4_0.gguf")
     with pytest.raises(ModelHubError, match="already on this computer"):
         downloads.start_drafter(hub, drafter_id)
     models.save_settings(model_id, {"drafter": drafter_id})

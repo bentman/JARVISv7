@@ -9,24 +9,17 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
-import httpx
 from backend.app.actions.process import _close_job, _open_job, _stop_process_tree
 from backend.app.core.paths import REPO_ROOT
 from backend.app.hardware.llama_runtime import fitted_context, split_context
 from backend.app.models.drafters import drafter_options
-from backend.app.models.llm_profiles import (
-    LLMServeProfileResolution,
-    openai_api_base,
-    server_origin,
-)
+from backend.app.models.llm_profiles import LLMServeProfileResolution
 from backend.app.services.geniex_server import server_argv
 
-_ORIGINAL_GET = httpx.get
 _ENDPOINT_LISTENER_TIMEOUT_SECONDS = 0.1
 _PROCESS_GUARD = Path(__file__).with_name("owned_process_guard.py")
 _GENIEX_CONTEXT = re.compile(rb"context params: n_ctx=(\d+)")
@@ -76,7 +69,7 @@ class LocalLLMSidecarStatus:
 
 
 _STARTUP_PHASES = (
-    "endpoint_adoption_probe",
+    "endpoint_check",
     "sidecar_process_launch",
     "health_readiness",
     "models_readiness",
@@ -134,7 +127,6 @@ class LocalLLMSidecarService:
         self._last_command: LocalLLMSidecarCommand | None = None
         self._last_error: str | None = None
         self._requested_drafter_id: str | None = None
-        self._adopted_endpoint_base_url: str | None = None
         self._startup_phase_durations_ms = _empty_startup_phase_durations()
 
     def status(self) -> LocalLLMSidecarStatus:
@@ -147,9 +139,6 @@ class LocalLLMSidecarService:
             except Exception as exc:
                 health_ready = False
                 health_reason = str(exc)
-        if not running and self._adopted_endpoint_base_url is not None:
-            health_ready, health_reason = self._probe_adopted_endpoint()
-            running = bool(health_ready)
         state = _status_state(running, self._last_error)
         return self._status(
             state=state,
@@ -164,29 +153,14 @@ class LocalLLMSidecarService:
         if degraded_reasons:
             return self._degraded(resolution, "; ".join(degraded_reasons))
 
+        # JARVIS serves only from a process it started, so a held port is reported, never used.
         base_url = resolution.base_url.rstrip("/")
         phase_started_at = time.monotonic()
         listening = _endpoint_listener_available(base_url)
-        endpoint_ready, endpoint_reason = False, ""
-        if listening and resolution.server == "geniex":
-            # GenieX lists every cached model, so no listing shows that a server is JARVIS's to use.
-            endpoint_reason = f"another server is already listening at {base_url}"
-        elif listening:
-            endpoint_ready, endpoint_reason = _probe_endpoint_healthy(base_url, resolution.server_model)
-        self._record_startup_phase("endpoint_adoption_probe", phase_started_at)
-        if endpoint_ready:
-            self._last_resolution = resolution
-            self._last_command = None
-            self._last_error = None
-            self._adopted_endpoint_base_url = base_url
-            return self._status(
-                state="running",
-                running=True,
-                health_ready=True,
-                health_reason=endpoint_reason,
-            )
+        self._record_startup_phase("endpoint_check", phase_started_at)
         if listening:
-            return self._degraded(resolution, f"Degraded-endpoint-in-use: {endpoint_reason}")
+            reason = f"Degraded-endpoint-in-use: another server is already listening at {base_url}"
+            return self._degraded(resolution, reason)
 
         self._requested_drafter_id = resolution.drafter.drafter_id if resolution.drafter else None
         if resolution.server == "llama":
@@ -205,7 +179,6 @@ class LocalLLMSidecarService:
         finally:
             self._record_startup_phase("sidecar_process_launch", phase_started_at)
 
-        self._clear_adoption()
         self._process = process
         self._last_resolution = resolution
         self._last_command = command
@@ -226,7 +199,6 @@ class LocalLLMSidecarService:
             if isinstance(process, OwnedProcess):
                 process.release()
         self._process = None
-        self._clear_adoption()
         return self._status(state="stopped", running=False)
 
     def restart(self, resolution: LLMServeProfileResolution) -> LocalLLMSidecarStatus:
@@ -248,27 +220,12 @@ class LocalLLMSidecarService:
     def _is_running(self) -> bool:
         return self._process is not None and self._process.poll() is None
 
-    def _clear_adoption(self) -> None:
-        self._adopted_endpoint_base_url = None
-
-    def _probe_adopted_endpoint(self) -> tuple[bool, str]:
-        if self._adopted_endpoint_base_url is None:
-            return False, "no adopted endpoint"
-        if self._health_probe is not None:
-            try:
-                return self._health_probe(self._adopted_endpoint_base_url)
-            except Exception as exc:
-                return False, str(exc)
-        target_model_id = self._last_resolution.server_model if self._last_resolution else None
-        return _probe_endpoint_healthy(self._adopted_endpoint_base_url, target_model_id)
-
     def _degraded(
         self,
         resolution: LLMServeProfileResolution,
         reason: str,
         command: LocalLLMSidecarCommand | None = None,
     ) -> LocalLLMSidecarStatus:
-        self._clear_adoption()
         self._last_resolution = resolution
         self._last_command = command
         self._last_error = reason
@@ -322,80 +279,6 @@ def _endpoint_listener_available(base_url: str) -> bool:
         return False
 
 
-def _probe_endpoint_healthy(base_url: str, target_model_id: str | None = None) -> tuple[bool, str]:
-    """Probe if the llama.cpp endpoint is already healthy and serving the target model if specified.
-
-    Returns (True, reason) if endpoint responds to /health or /v1/models (and matches target_model_id if provided).
-    Returns (False, reason) if endpoint is unreachable, unhealthy, or model mismatch.
-    This is a non-blocking single-probe check (no retry loop).
-    """
-    url = base_url.rstrip("/")
-    with httpx.Client() as client:
-        if target_model_id is not None:
-            try:
-                # Must query /v1/models to verify the model ID matches
-                get_func = httpx.get if httpx.get is not _ORIGINAL_GET else client.get
-                models = get_func(f"{openai_api_base(url)}/models", timeout=1.0)
-                models.raise_for_status()
-                payload = models.json()
-                if isinstance(payload, dict) and isinstance(payload.get("data"), list):
-                    model_ids: list[str] = []
-                    for item in payload["data"]:
-                        if isinstance(item, dict) and "id" in item:
-                            mid = item["id"]
-                            if isinstance(mid, str):
-                                model_ids.append(mid)
-
-                    matched = False
-                    for mid in model_ids:
-                        if mid == target_model_id:
-                            matched = True
-                            break
-                        # Basename or name matching to handle paths or extensions
-                        try:
-                            mid_path = Path(mid)
-                            if mid_path.name == target_model_id or mid_path.stem == target_model_id:
-                                matched = True
-                                break
-                            target_path = Path(target_model_id)
-                            if target_path.name == mid or target_path.stem == mid:
-                                matched = True
-                                break
-                        except Exception:
-                            pass
-                        if target_model_id in mid or mid in target_model_id:
-                            matched = True
-                            break
-
-                    if matched:
-                        return True, f"endpoint healthy at {base_url} serving model {target_model_id}"
-                    return False, f"endpoint model mismatch: expected {target_model_id}, found {model_ids}"
-                return False, "endpoint returned invalid /v1/models payload"
-            except Exception as exc:
-                return False, f"endpoint unreachable or models check failed: {exc}"
-
-        try:
-            # Try /health first (quickest check)
-            get_func = httpx.get if httpx.get is not _ORIGINAL_GET else client.get
-            health = get_func(f"{server_origin(url)}/health", timeout=1.0)
-            health.raise_for_status()
-            return True, f"endpoint healthy at {base_url}"
-        except Exception:
-            pass
-
-        try:
-            # Try /v1/models as fallback
-            get_func = httpx.get if httpx.get is not _ORIGINAL_GET else client.get
-            models = get_func(f"{openai_api_base(url)}/models", timeout=1.0)
-            models.raise_for_status()
-            payload = models.json()
-            if isinstance(payload, dict) and isinstance(payload.get("data"), list):
-                return True, f"endpoint healthy at {base_url}"
-            return False, "endpoint returned invalid /v1/models payload"
-        except Exception as exc:
-            return False, f"endpoint unreachable: {exc}"
-
-
 def build_server_command(resolution: LLMServeProfileResolution) -> LocalLLMSidecarCommand:
     host, port = _host_port(resolution.base_url)
     binary = str(resolution.binary_path)
@@ -407,9 +290,6 @@ def build_server_command(resolution: LLMServeProfileResolution) -> LocalLLMSidec
         **_TURN_ISOLATION,
     }
     endpoint = ["--host", host, "--port", str(port)]
-    if resolution.server == "helper":
-        model = ["--model", str(resolution.local_model_path), "--alias", resolution.server_model]
-        return LocalLLMSidecarCommand([binary, *model, *endpoint, *_option_flags(options)])
     # `llama serve` with a model argument hands the model to a shared per-user service that
     # outlives JARVIS. A preset file keeps the server a child process JARVIS owns.
     preset = ["--models-preset", str(_preset_path(resolution.base_url)), "--models-max", "1", "--offline"]
@@ -544,12 +424,7 @@ class _GenieXServerProcess(OwnedProcess):
 
 
 def _server_factory(resolution: LLMServeProfileResolution) -> ProcessFactory:
-    if resolution.server == "geniex":
-        return _GenieXServerProcess
-    if resolution.server == "helper":
-        # A helper build loads its backend libraries from its own folder.
-        return partial(OwnedProcess, cwd=resolution.binary_path.parent)
-    return OwnedProcess
+    return _GenieXServerProcess if resolution.server == "geniex" else OwnedProcess
 
 
 def _status_state(running: bool, last_error: str | None) -> str:

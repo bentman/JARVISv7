@@ -20,9 +20,9 @@ JARVISv7/
 │  │  ├─ extensions/      # extension catalog, MCP, ACP, skills, hooks, plugins
 │  │  ├─ hardware/        # detection, preflight, readiness, provisioning decisions
 │  │  ├─ memory/          # working, episodic, semantic, curation, retrieval
-│  │  ├─ models/          # model catalog and selection
+│  │  ├─ models/          # speech catalogs and local model discovery
 │  │  ├─ personality/     # personality schemas, loading, policy
-│  │  ├─ routing/         # runtime and provider routing
+│  │  ├─ routing/         # runtime selection trace
 │  │  ├─ runtimes/        # STT, TTS, LLM, wake, and search adapters
 │  │  └─ services/        # services that coordinate the packages above
 │  └─ tests/
@@ -34,7 +34,7 @@ JARVISv7/
 │  ├─ agents/             # built-in agent profiles
 │  ├─ extensions/         # built-in extension definitions
 │  ├─ hardware/           # hardware prerequisites and notes
-│  ├─ models/             # model catalogs
+│  ├─ models/             # voice catalogs and LLM serving settings
 │  ├─ personality/        # personality profiles
 │  ├─ prompts/            # reusable prompt templates
 │  └─ search/             # search-service configuration
@@ -43,7 +43,7 @@ JARVISv7/
 │  ├─ src-tauri/          # native shell
 │  └─ tests/              # interface tests
 ├─ docs/
-│  ├─ helpers/            # platform setup guides and their scripts
+│  ├─ helpers/            # optional model preparation guide and script
 │  ├─ architecture.md     # current architecture rules
 │  ├─ OperationsGuide.md  # diagnostics, models, optional services
 │  ├─ ProjectVision.md    # where the project is going
@@ -64,7 +64,6 @@ cache/                    # disposable cache and service state
 data/                     # saved application state, and operator agents and extensions
 models/                   # downloaded model files
 reports/                  # validation, diagnostic, and benchmark output
-runtimes/                 # optional LLM server builds from docs/helpers
 ```
 
 ## Placement rules

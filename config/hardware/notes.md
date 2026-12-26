@@ -12,7 +12,6 @@
 
 ### LLM
 - GenieX on the Hexagon NPU is the primary local runtime. The installed `llama` on the CPU is its fallback and is unvalidated here.
-- User-staged Adreno OpenCL builds are optional. Ollama remains the fallback runtime.
 
 ### Wake
 - openWakeWord (CPU) — primary; no hardware acceleration targeted
@@ -32,7 +31,7 @@
 3. CPU — fallback when accelerated providers are unavailable
 
 ### LLM
-- The installed `llama` is the primary local runtime; its NVIDIA CUDA serve path is verified. Ollama remains the fallback runtime.
+- The installed `llama` is the primary local runtime; its NVIDIA CUDA serve path is verified.
 
 ### Wake
 - openWakeWord (CPU) — primary

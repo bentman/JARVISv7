@@ -92,7 +92,7 @@ Current working areas include:
 * resident shared-stream voice with push-to-talk, wake monitoring, bounded follow-up, and interruption handling
 * canonical text and voice turns through the same conversation engine
 * explicit, bounded web search and research with cited sources, provider fallback, safe page reads, and cancellation
-* named model-provider profiles for managed `llama.cpp`, Ollama, external OpenAI-compatible servers, OpenAI, and Anthropic
+* local models only: any chat GGUF on the computer, served by `llama`, or by GenieX on a Snapdragon NPU
 * disk-backed episodic memory, SQLite semantic memory, bounded working context, retrieval, and persisted turn/session artifacts
 * structured personality profiles applied through explicit prompt and response boundaries
 
@@ -102,22 +102,11 @@ That is not victory. It is, however, enough functionality that remaining excuses
 
 * * *
 
-## 🧠 Model Providers
+## 🧠 Local Models
 
-Desktop Settings → Model Providers owns normal model selection. It supports one primary profile, an optional local fallback, and an optional cloud-escalation profile. Managed `llama.cpp` continues to use the catalog and sidecar lifecycle. External OpenAI-compatible profiles use their configured endpoint without acquiring or controlling its models or server process.
+JARVIS serves its own model and uses no other model provider. `llama` from https://llama.app serves it on an NVIDIA GPU or the CPU. On Windows ARM64 with a Snapdragon NPU, GenieX serves it on the NPU, with `llama` on the CPU as the other path. Provisioning installs the server when it is missing, and nothing outside the app needs to be running.
 
-OpenAI and Anthropic credentials are encrypted in `data/operator.sqlite`. The master key is generated into `.env` on the first credential save. The desktop and API expose only whether a credential is stored.
-
-Cloud behavior is explicit:
-
-* a cloud primary handles normal turns
-* local-to-cloud escalation requires **Allow cloud escalation**
-* explicit requests such as `use cloud`, `escalate this`, or `ask Claude` require the configured cloud target and that authorization
-* authentication, invalid-request, context-limit, and safety failures do not trigger automatic escalation
-
-By default JARVIS serves its own model: with `USE_LOCAL_MODEL=true` it starts a local LLM server on `LLM_SERVE_PORT` and loads the model chosen for the host. Provisioning installs the server when it is missing: `llama` from https://llama.app, or GenieX on Windows ARM64 with a Snapdragon NPU. Nothing outside the app needs to be running.
-
-To use an externally owned llama.cpp or Unsloth server, add it as an OpenAI-compatible profile in Model Providers. The base URL may include `/v1`; JARVIS normalizes either form. Once a selection is saved, the profile database is the selection authority.
+The **Models** panel chooses which model answers, from the chat models in the Hugging Face cache and the GenieX store, and downloads more from Hugging Face. Until one is chosen, `unsloth/Qwen3.5-2B-GGUF:Q4_K_M` answers. Settings come from the hardware and the model file, so a new model needs no configuration.
 
 * * *
 
@@ -156,20 +145,11 @@ Proven runtime posture:
 * Linux has defined and validated paths where recorded, with unvalidated paths kept explicit rather than implied.
 * All accelerator claims remain bounded by what has actually been proven.
 
-Other acceleration is available with effort outside repo automation:
+One accelerator needs effort outside repo automation: ARM64 QNN accelerated Whisper requires Qualcomm access and the corresponding binary download. It is not represented as part of the proven default stack.
 
-* ARM64 Adreno OpenCL accelerated `llama.cpp` remains a side-loaded path compiled through a helper guide.
-* ARM64 QNN accelerated Whisper requires Qualcomm access and the corresponding binary download.
-* ARM64 QNN accelerated `llama.cpp` can also be side-loaded through its helper guide.
-* Linux AMD64 CUDA accelerated `llama.cpp` normally comes from the installed `llama`; a helper guide can also build it against CUDA 12.4.
-* These alternatives are available for operators who choose them, but they are not represented as part of the proven default stack.
+The technical helper doc is here when the hardware rabbit hole becomes unavoidable:
 
-The technical helper docs are here when the hardware rabbit hole becomes unavoidable:
-
-* [docs/helpers/jarvis-arm-llamacpp.md](docs/helpers/jarvis-arm-llamacpp.md)
-* [docs/helpers/jarvis-arm-llamacpp-qnn.md](docs/helpers/jarvis-arm-llamacpp-qnn.md)
 * [docs/helpers/jarvis-arm-whisper.md](docs/helpers/jarvis-arm-whisper.md)
-* [docs/helpers/jarvis-wsl-llamacpp.md](docs/helpers/jarvis-wsl-llamacpp.md)
 
 Hardware acceleration is welcome. Hardware fan fiction is not.
 
@@ -287,7 +267,7 @@ Contributions are welcome, particularly those that:
 * improve architecture parity without pretending one machine represents the species
 * improve hardware and runtime coverage — donations remain suspiciously effective
 * improve live runtime validation instead of just making tests feel emotionally supportive
-* advance RAG, MCP, skills, tools, plugins, agents, and local/cloud escalation without pretending they are already finished
+* advance RAG, MCP, skills, tools, plugins, and agents without pretending they are already finished
 
 **BONUS POINTS:** solving real problems without introducing three new ones.  
 **DOUBLE BONUS POINTS:** documenting what actually happened instead of what would have been nice if it happened.

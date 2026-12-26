@@ -2,7 +2,7 @@
 
 Use this guide to get a fresh clone running from source on Windows 10 or 11.
 
-For operational details, diagnostics, model-provider setup, optional services, and platform appendices, use [OperationsGuide.md](OperationsGuide.md).
+For operational details, diagnostics, model setup, optional services, and platform appendices, use [OperationsGuide.md](OperationsGuide.md).
 
 ## Requirements
 
@@ -27,7 +27,6 @@ The desktop source run uses repo-local Tauri dependencies. Do not install Tauri 
 - Use PowerShell from the repository root.
 - Use `backend\.venv\Scripts\python` for repo Python commands after the venv exists.
 - Use `npm --prefix desktop ...` for desktop commands.
-- Keep `LLM_MODEL_ID` blank unless you intentionally want a fixed catalog model.
 - Use `.env` for local configuration. Do not edit `.env.example` for operator changes.
 - Keep temp and package caches under `cache\` to avoid Windows sandbox, temp, and file-lock friction.
 - Optional Docker services are not required for first run; the app runs without them and dependent features report unavailable or degraded state.
@@ -158,9 +157,9 @@ curl.exe -s -X POST http://127.0.0.1:8730/task/text -H "content-type: applicatio
 
 ## When You Need More
 
-- Model providers, Ollama, cloud escalation, and credentials: [OperationsGuide.md](OperationsGuide.md#model-providers)
+- Choosing and downloading models: [OperationsGuide.md](OperationsGuide.md#models)
 - Model artifact repair: [OperationsGuide.md](OperationsGuide.md#model-acquisition)
 - Backend diagnostics: [OperationsGuide.md](OperationsGuide.md#backend-diagnostics)
 - Validation tiers: [OperationsGuide.md](OperationsGuide.md#validation)
-- Windows ARM64/QNN/OpenCL paths: [OperationsGuide.md](OperationsGuide.md#windows-arm64-helpers)
+- Windows ARM64 Whisper on QNN: [OperationsGuide.md](OperationsGuide.md#windows-arm64-whisper-helper)
 - Desktop build prerequisites: [OperationsGuide.md](OperationsGuide.md#windows-desktop-build-requirements)
