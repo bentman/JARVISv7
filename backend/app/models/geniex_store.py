@@ -25,8 +25,12 @@ def stored_model(entry: ModelEntry) -> Path | None:
     """The catalog's model file inside the GenieX store, once GenieX has finished pulling it."""
     if served_name(entry) is None:
         return None
-    folder = geniex_store() / "models" / str(entry.source["repo_id"])
-    model = folder / Path(str(entry.source["file"])).name
+    return stored_file(str(entry.source["repo_id"]), str(entry.source["file"]))
+
+
+def stored_file(repository: str, file: str) -> Path | None:
+    folder = geniex_store() / "models" / repository
+    model = folder / Path(file).name
     if (folder / "geniex.json").is_file() and model.is_file() and model.stat().st_size > 0:
         return model
     return None

@@ -35,8 +35,9 @@ from backend.app.api.schemas.llm_config import (
     SecretRotationResponse,
 )
 from backend.app.core.paths import REPO_ROOT
-from backend.app.hardware.llama_runtime import context_sizes
+from backend.app.hardware.llama_runtime import context_sizes, host_servers
 from backend.app.models.drafters import NO_DRAFTER
+from backend.app.models.geniex_store import stored_model
 from backend.app.models.library import (
     LocalModel,
     ModelSettingsError,
@@ -133,7 +134,7 @@ def _local_model_response(
 ) -> LocalModelResponse:
     settings = resolve_settings(model, library.overrides(model.model_id))
     details = model.details
-    path = model.files[0] if model.installed and model.files else None
+    path = model.files[0] if model.files else None
     return LocalModelResponse(
         model_id=model.model_id,
         title=model.title,
@@ -143,8 +144,7 @@ def _local_model_response(
         store=model.store,
         path=str(path) if path else None,
         shown_path=_shown_path(path) if path else None,
-        shipped=model.shipped,
-        installed=model.installed,
+        npu_download="geniex" in host_servers(state.profile) and stored_model(model.entry) is None,
         fit=library.fit(model, state.profile),
         architecture=details.architecture if details else None,
         size_label=details.size_label if details else None,
@@ -176,12 +176,11 @@ def get_local_models(state: ApiState = Depends(get_api_state)) -> LocalModelsRes
     status = state.local_llm_sidecar.status() if state.local_llm_sidecar else None
     return LocalModelsResponse(
         models=[_local_model_response(model, library, state) for model in library.models()],
-        selected_model_id=library.selected_id(state.profile),
+        selected_model_id=library.selected_id(),
         loaded_model_id=loaded,
         loaded_context=runtime.context_size if runtime else None,
         loaded_accelerator=runtime.accelerator if runtime else None,
         loaded_with_drafter=bool(loaded and status and status.drafter_id),
-        fixed_by_environment=library.fixed_by_environment,
         note=library.choice().note,
         os_name=state.profile.os_name,
     )
@@ -243,7 +242,7 @@ def choose_local_model(
             actions,
             catalog.LOCAL_MODEL_CHOOSE,
             {"model_id": request.model_id},
-            lambda: ModelLibrary(_store()).choose(request.model_id, state.profile),
+            lambda: ModelLibrary(_store()).choose(request.model_id),
         )
     except ModelSettingsError as exc:
         raise _bad_request(exc) from exc

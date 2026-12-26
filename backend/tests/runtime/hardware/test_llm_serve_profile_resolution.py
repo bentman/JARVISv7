@@ -7,18 +7,21 @@ from backend.app.hardware.llama_runtime import (
     require_installed_llama,
 )
 from backend.app.models.llm_profiles import resolve_llm_serve_profile
+from backend.app.services.llm_provider_profiles import LLMProviderProfileStore
+from backend.app.services.model_library import ModelLibrary
 
 
 @pytest.mark.llm
-def test_current_host_llm_serve_profile_resolution_uses_real_evidence(profiler_fixture, preflight_fixture) -> None:
+def test_current_host_llm_serve_profile_resolution_uses_real_evidence(profiler_fixture) -> None:
     profile = profiler_fixture.profile
-    resolution = resolve_llm_serve_profile(
-        "voice_chat", profile, preflight_fixture, flags=profiler_fixture.flags
-    )
+    choice = ModelLibrary(LLMProviderProfileStore()).choice()
+    if choice.model is None:
+        pytest.skip(f"requires the selected local model: {choice.note}")
+    resolution = resolve_llm_serve_profile("voice_chat", choice.model.entry, profile, flags=profiler_fixture.flags)
 
-    assert resolution.serve_profile_id.startswith(f"{profile.os_name}_{profile.arch}_")
+    assert resolution.serve_profile_id.startswith(f"{resolution.server}-")
     assert resolution.local_model_path.name.endswith(".gguf")
-    assert resolution.server in {*host_servers(profile), "helper"}
+    assert resolution.server in host_servers(profile)
     if resolution.server != "llama":
         return
     try:

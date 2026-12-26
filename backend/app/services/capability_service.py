@@ -1146,11 +1146,10 @@ def build_capability_handlers(
         def choose_local_model(
             arguments: dict[str, Any], _operation: ActionOperation
         ) -> dict[str, Any]:
-            from backend.app.hardware.profiler import run_profiler
             from backend.app.services.model_library import ModelLibrary
 
             library = ModelLibrary(provider_store_factory())
-            return {"model_id": library.choose(arguments["model_id"], run_profiler().profile)}
+            return {"model_id": library.choose(arguments["model_id"])}
 
         def save_local_model_settings(
             arguments: dict[str, Any], _operation: ActionOperation

@@ -12,7 +12,6 @@ from backend.app.hardware.readiness import (
     derive_tts_device_readiness,
     derive_wake_device_readiness,
 )
-from backend.app.models.catalog import ModelCatalogError
 
 PLAIN = HardwareProfile(os_name="windows", arch="amd64")
 NVIDIA = HardwareProfile(
@@ -87,22 +86,22 @@ def test_the_built_in_model_steps_aside_for_the_operators_choice(setting, device
 
 
 @pytest.mark.parametrize(
-    ("degraded", "expected"),
+    ("model", "degraded", "expected"),
     [
-        (None, ("gpu.cuda", True, "selected gpu.cuda")),
-        ("no server", ("cpu", False, "no server")),
-        (ModelCatalogError("llm catalog is misconfigured"), ("cpu", False, "llm catalog is misconfigured")),
+        (True, None, ("gpu.cuda", True, "selected gpu.cuda")),
+        (True, "no server", ("cpu", False, "no server")),
+        (False, None, ("cpu", False, "Degraded-no-local-model-artifact: nothing to serve")),
     ],
 )
-def test_the_built_in_model_reports_its_device_or_what_stops_it(monkeypatch, degraded, expected) -> None:
+def test_the_local_model_reports_its_device_or_what_stops_it(monkeypatch, model, degraded, expected) -> None:
     def resolve(*_args, **_kwargs):
-        if isinstance(degraded, Exception):
-            raise degraded
         return SimpleNamespace(
             accelerator="gpu.cuda", degraded_reason=degraded, selected_reason="selected gpu.cuda"
         )
 
     monkeypatch.setattr("backend.app.models.llm_profiles.resolve_llm_serve_profile", resolve)
     settings = Settings(use_local_model=True, use_ollama=False)  # type: ignore[call-arg]
+    choice = SimpleNamespace(model=SimpleNamespace(entry=None) if model else None, note="nothing to serve")
+    library = SimpleNamespace(choice=lambda: choice)
 
-    assert derive_llm_device_readiness(_preflight(), NVIDIA, settings=settings) == expected
+    assert derive_llm_device_readiness(_preflight(), NVIDIA, settings=settings, library=library) == expected  # type: ignore[arg-type]

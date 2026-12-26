@@ -51,7 +51,7 @@ class Drafter:
     option: str
     draft_max: int
     size_bytes: int
-    # "model": published with the model. "reviewed": listed in llm.yaml. "built-in": inside the model.
+    # "model": published with the model. "reviewed": listed in llm_serving.yaml. "built-in": inside the model.
     # "declared": its publisher names this model. "base": made for the model this one was trained from.
     source: str
     target: str = ""
@@ -123,10 +123,8 @@ def known_drafters(model: LocalModel) -> list[Drafter]:
         for _store, folder in repository_copies(model.repository)
         for path in folder.rglob("*.gguf")
     ]
-    if model.store == "jarvis" and model.files:
-        found.extend(_beside(model, model.files[0].parent))
     target, exact = original_model(model)
-    for name, entry in load_catalog("llm").get("drafters", {}).items():
+    for name, entry in load_catalog("llm_serving").get("drafters", {}).items():
         if name.casefold() == target.casefold():
             found.append(_reviewed(name, entry, exact))
     if model.details:
@@ -179,13 +177,6 @@ def drafter_options(drafter: Drafter) -> dict[str, Any]:
     if drafter.path is not None:
         options |= {"spec-draft-model": drafter.path.as_posix(), "spec-draft-ngl": "all"}
     return options
-
-
-def _beside(model: LocalModel, folder: Path) -> Iterable[Drafter | None]:
-    """Drafters placed in the model's own folder."""
-    for path in folder.glob("*.gguf"):
-        drafter = make_drafter(model.repository, path.name, path.stat().st_size, "model")
-        yield replace(drafter, path=path, store="jarvis") if drafter else None
 
 
 def _reviewed(target: str, entry: dict[str, Any], exact: bool) -> Drafter | None:

@@ -25,9 +25,9 @@ from backend.app.hardware.llama_runtime import (
 )
 from backend.app.hardware.provisioning import resolve_required_extras
 from backend.app.models.catalog import ModelEntry, get_model_entry, list_models
-from backend.app.models.geniex_store import served_name, stored_model
-from backend.app.models.library import cached_weights, hugging_face_cache
-from backend.app.models.llm_selection import select_llm_model
+from backend.app.models.geniex_store import stored_model
+from backend.app.models.library import default_model_id, list_local_models
+from backend.app.services.model_downloads import pull_argv
 from huggingface_hub import hf_hub_download
 
 # Speech and wake files are copied into `models/`, so their downloads stay out of the shared cache.
@@ -51,7 +51,6 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--verify-only", action="store_true")
     parser.add_argument("--family", choices=ALL_FAMILIES)
     parser.add_argument("--model")
-    parser.add_argument("--all-llm", action="store_true")
     return parser.parse_args(argv)
 
 
@@ -87,12 +86,6 @@ def _relative_local_path(path: Path) -> str:
         return str(path.relative_to(REPO_ROOT))
     except ValueError:
         return str(path)
-
-
-def _missing_artifact_reason(entry: ModelEntry, missing: list[str]) -> str | None:
-    if entry.family == "llm" and missing:
-        return "Degraded-no-local-model-artifact"
-    return None
 
 
 def _unsupported_host_reason(entry: ModelEntry, profile: HardwareProfile | None) -> str | None:
@@ -190,14 +183,14 @@ def _verify_entry(entry: ModelEntry) -> dict[str, Any]:
             "present": present,
             "missing": missing,
             "ready": not missing,
-            "degraded_reason": _missing_artifact_reason(entry, missing),
+            "degraded_reason": None,
         }
 
     missing: list[str] = []
     present: list[str] = []
     for file_name, _source_ref in _source_files(entry):
         target = _target_for_file(entry, file_name)
-        if (target.exists() and target.is_file() and target.stat().st_size > 0) or (entry.family == "llm" and cached_weights(entry) is not None):
+        if target.exists() and target.is_file() and target.stat().st_size > 0:
             present.append(file_name)
         else:
             missing.append(file_name)
@@ -209,18 +202,13 @@ def _verify_entry(entry: ModelEntry) -> dict[str, Any]:
         "present": present,
         "missing": missing,
         "ready": not missing,
-        "degraded_reason": _missing_artifact_reason(entry, missing),
+        "degraded_reason": None,
     }
 
 
-def _geniex_binary(entry: ModelEntry, hardware_profile: HardwareProfile | None) -> Path | None:
-    """The installed GenieX command when it serves this model here, and so keeps the model itself."""
-    if (
-        entry.family != "llm"
-        or hardware_profile is None
-        or "geniex" not in host_servers(hardware_profile)
-        or served_name(entry) is None
-    ):
+def _geniex_binary(hardware_profile: HardwareProfile | None) -> Path | None:
+    """The installed GenieX command when it serves the language model here."""
+    if hardware_profile is None or "geniex" not in host_servers(hardware_profile):
         return None
     try:
         return require_installed_geniex(device="npu").path
@@ -228,40 +216,42 @@ def _geniex_binary(entry: ModelEntry, hardware_profile: HardwareProfile | None) 
         return None
 
 
-def _verify_geniex_entry(entry: ModelEntry) -> dict[str, Any]:
-    stored = stored_model(entry)
-    file_name = Path(str(entry.source["file"])).name
-    missing = [] if stored else [file_name]
+def _has_llm(model_id: str, geniex: Path | None) -> bool:
+    model = next((item for item in list_local_models() if item.model_id == model_id), None)
+    return model is not None and (geniex is None or stored_model(model.entry) is not None)
+
+
+def _llm_result(model_id: str, present: bool, *, acquired: list[str], dry_run: bool) -> dict[str, Any]:
+    ready = present or dry_run
     return {
-        "family": entry.family,
-        "model": entry.name,
-        "store": "geniex",
-        "local_path": str(stored) if stored else None,
-        "present": [file_name] if stored else [],
-        "missing": missing,
-        "ready": not missing,
-        "degraded_reason": _missing_artifact_reason(entry, missing),
+        "family": "llm",
+        "model": model_id,
+        "dry_run": dry_run,
+        "acquired": acquired,
+        "present": [model_id] if present else [],
+        "missing": [] if present else [model_id],
+        "ready": ready,
+        "degraded_reason": None if ready else "Degraded-no-local-model-artifact",
     }
 
 
-def _ensure_geniex_entry(entry: ModelEntry, binary: Path, dry_run: bool) -> dict[str, Any]:
-    """Have GenieX pull the catalog's model when its store lacks it; other stored models are untouched."""
-    acquired: list[str] = []
-    if stored_model(entry) is None:
-        acquired = [Path(str(entry.source["file"])).name]
-        if not dry_run:
-            name = str(served_name(entry))
-            # Stdout carries this script's JSON result, so GenieX reports progress on stderr.
-            result = subprocess.run(
-                [str(binary), "--skip-update", "pull", name, "--model-hub", "hf", "--model-type", "llm"],
-                check=False,
-                stdin=subprocess.DEVNULL,
-                stdout=sys.stderr,
-            )
-            if result.returncode != 0:
-                raise RuntimeError(f"geniex pull {name} exited with {result.returncode}")
-    verify = _verify_geniex_entry(entry)
-    return {**verify, "dry_run": dry_run, "acquired": acquired, "ready": dry_run or verify["ready"]}
+def _ensure_llm(model_id: str, hardware_profile: HardwareProfile | None, dry_run: bool) -> dict[str, Any]:
+    """Have this computer's server pull the model, named `repo:QUANT`, when it lacks it."""
+    repository, separator, quantization = model_id.rpartition(":")
+    if not separator:
+        raise ValueError(f"name the model as repository:QUANTIZATION, not '{model_id}'")
+    geniex = _geniex_binary(hardware_profile)
+    if _has_llm(model_id, geniex):
+        return _llm_result(model_id, True, acquired=[], dry_run=dry_run)
+    if not dry_run:
+        argv = pull_argv(repository, quantization, geniex=geniex)
+        # Stdout carries this script's JSON result, so the server reports progress on stderr.
+        result = subprocess.run(argv, check=False, stdin=subprocess.DEVNULL, stdout=sys.stderr)
+        if result.returncode != 0:
+            raise RuntimeError(f"pulling {model_id} exited with {result.returncode}")
+    return _llm_result(
+        model_id, not dry_run and _has_llm(model_id, geniex), acquired=[model_id], dry_run=dry_run
+    )
 
 
 def _is_optional(entry: ModelEntry) -> bool:
@@ -273,25 +263,24 @@ def _verify_family(
     family: str,
     model_name: str | None = None,
     hardware_profile: HardwareProfile | None = None,
-    all_llm: bool = False,
 ) -> tuple[int, dict[str, Any]]:
-    if model_name:
-        entries = [get_model_entry(family, model_name)]
-    elif family == "llm" and not all_llm and hardware_profile is not None:
-        entries = [get_model_entry(family, select_llm_model(hardware_profile))]
+    if family == "llm":
+        model_id = model_name or default_model_id()
+        present = _has_llm(model_id, _geniex_binary(hardware_profile))
+        results = [_llm_result(model_id, present, acquired=[], dry_run=False)]
     else:
-        entries = [ModelEntry(family=family, name=name, config=config) for name, config in list_models(family).items()]
-
-    results = [
-        _skipped_entry(entry, reason)
-        if (reason := _unsupported_host_reason(entry, hardware_profile)) is not None
-        else _verify_geniex_entry(entry)
-        if _geniex_binary(entry, hardware_profile) is not None
-        else _skipped_entry(entry, HANDOFF_MISSING)
-        if model_name is None and _is_optional(entry) and not _verify_entry(entry)["ready"]
-        else _verify_entry(entry)
-        for entry in entries
-    ]
+        if model_name:
+            entries = [get_model_entry(family, model_name)]
+        else:
+            entries = [ModelEntry(family=family, name=name, config=config) for name, config in list_models(family).items()]
+        results = [
+            _skipped_entry(entry, reason)
+            if (reason := _unsupported_host_reason(entry, hardware_profile)) is not None
+            else _skipped_entry(entry, HANDOFF_MISSING)
+            if model_name is None and _is_optional(entry) and not _verify_entry(entry)["ready"]
+            else _verify_entry(entry)
+            for entry in entries
+        ]
     payload = {
         "family": family,
         "models": results,
@@ -306,14 +295,6 @@ def _download_huggingface(entry: ModelEntry, dry_run: bool) -> list[str]:
     subfolder = source.get("subfolder")
     if not isinstance(repo_id, str) or not repo_id:
         raise ValueError(f"model '{entry.name}' is missing Hugging Face repo_id")
-
-    if entry.family == "llm":
-        # The language model is served from the cache `llama` and the model library read.
-        files = _source_files(entry)
-        if not dry_run:
-            for _file_name, source_ref in files:
-                hf_hub_download(repo_id=repo_id, filename=source_ref, cache_dir=hugging_face_cache())
-        return [file_name for file_name, _source_ref in files]
 
     acquired: list[str] = []
     if not dry_run:
@@ -452,23 +433,20 @@ def _ensure_family(
     model_name: str | None,
     dry_run: bool,
     hardware_profile: HardwareProfile | None = None,
-    all_llm: bool = False,
 ) -> tuple[int, dict[str, Any]]:
-    if model_name:
-        entries = [get_model_entry(family, model_name)]
-    elif family == "llm" and not all_llm and hardware_profile is not None:
-        entries = [get_model_entry(family, select_llm_model(hardware_profile))]
+    if family == "llm":
+        results = [_ensure_llm(model_name or default_model_id(), hardware_profile, dry_run)]
     else:
-        entries = [ModelEntry(family=family, name=name, config=config) for name, config in list_models(family).items()]
-
-    results = [
-        _skipped_entry(entry, reason)
-        if (reason := _unsupported_host_reason(entry, hardware_profile)) is not None
-        else _ensure_geniex_entry(entry, geniex, dry_run)
-        if (geniex := _geniex_binary(entry, hardware_profile)) is not None
-        else _ensure_entry(entry, dry_run)
-        for entry in entries
-    ]
+        if model_name:
+            entries = [get_model_entry(family, model_name)]
+        else:
+            entries = [ModelEntry(family=family, name=name, config=config) for name, config in list_models(family).items()]
+        results = [
+            _skipped_entry(entry, reason)
+            if (reason := _unsupported_host_reason(entry, hardware_profile)) is not None
+            else _ensure_entry(entry, dry_run)
+            for entry in entries
+        ]
     payload = {
         "family": family,
         "models": results,
@@ -494,7 +472,6 @@ def main(argv: list[str] | None = None) -> int:
                 family,
                 args.model,
                 hardware_profile=report.profile,
-                all_llm=args.all_llm,
             )
         else:
             code, result = _ensure_family(
@@ -502,7 +479,6 @@ def main(argv: list[str] | None = None) -> int:
                 args.model,
                 args.dry_run,
                 hardware_profile=report.profile,
-                all_llm=args.all_llm,
             )
         exit_code = max(exit_code, code)
         results.append(result)

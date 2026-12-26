@@ -132,7 +132,7 @@ def _wait(downloads: ModelDownloads, state: str) -> model_downloads.DownloadStat
 
 
 def _downloader(monkeypatch, script: str) -> None:
-    monkeypatch.setattr(model_downloads, "_download_argv", lambda *_args: [sys.executable, "-c", script])
+    monkeypatch.setattr(model_downloads, "pull_argv", lambda *_args, **_kwargs: [sys.executable, "-c", script])
 
 
 def test_a_download_is_done_only_when_the_model_is_on_this_computer(
@@ -156,6 +156,30 @@ def test_a_download_is_done_only_when_the_model_is_on_this_computer(
     assert done.downloaded_bytes == done.total_bytes
     with pytest.raises(ModelHubError, match="already on this computer"):
         downloads.start(hub, "org/M-GGUF", "Q4_K_M", _GPU)
+
+
+def test_a_model_llama_has_can_still_be_fetched_for_the_npu(cache: Path, hub: ModelHub, monkeypatch) -> None:
+    write_gguf(cache / "models--org--M-GGUF" / "snapshots" / "abc" / "M-Q4_0.gguf")
+    monkeypatch.setenv("GENIEX_DATADIR", str(cache.parent / "geniex"))
+    monkeypatch.setattr(model_downloads, "_require_space", lambda *_args: None)
+    monkeypatch.setattr(model_downloads, "_geniex_binary", lambda _profile: Path("geniex"))
+    downloads = ModelDownloads()
+
+    _downloader(monkeypatch, "print('finished')")
+    downloads.start(hub, "org/M-GGUF", "Q4_0", _NPU)
+    # The llama.cpp copy is not proof that GenieX has the model.
+    assert _wait(downloads, "failed").error == "finished"
+
+    stored = cache.parent / "geniex" / "models" / "org" / "M-GGUF"
+    _downloader(
+        monkeypatch,
+        f"import pathlib; p=pathlib.Path({str(stored)!r}); p.mkdir(parents=True); "
+        f"(p/'M-Q4_0.gguf').write_bytes(b'gguf'); (p/'geniex.json').write_text('{{}}')",
+    )
+    downloads.start(hub, "org/M-GGUF", "Q4_0", _NPU)
+    _wait(downloads, "completed")
+    with pytest.raises(ModelHubError, match="already on this computer"):
+        downloads.start(hub, "org/M-GGUF", "Q4_0", _NPU)
 
 
 def test_cancelling_stops_the_download_and_removes_its_unfinished_file(

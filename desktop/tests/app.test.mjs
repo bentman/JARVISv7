@@ -536,14 +536,14 @@ test("Your models must save a changed setting, bring back the model's value, and
   const model = {
     model_id: "org/Small-GGUF:Q4_K_M", title: "Small", repository: "org/Small-GGUF", quantization: "Q4_K_M",
     shown_path: "C:\\hub\\Small-Q4_K_M.gguf", path: "C:\\hub\\Small-Q4_K_M.gguf",
-    size_bytes: 5e9, store: "huggingface", shipped: false, installed: true, fit: "gpu", base_models: [], context_sizes: [4096, 8192],
+    size_bytes: 5e9, store: "huggingface", npu_download: false, fit: "gpu", base_models: [], context_sizes: [4096, 8192],
     settings: { temperature: 0.7, top_k: 20 }, setting_sources: { temperature: "file", top_k: "template" }, overrides: {},
   };
   const other = { ...model, model_id: "org/Big-GGUF:Q8_0", title: "Big" };
   const saved = [];
   const listing = () => ({
     models: [model, other], selected_model_id: model.model_id, loaded_model_id: model.model_id,
-    loaded_context: 8192, loaded_accelerator: "cuda", fixed_by_environment: false, note: null, os_name: "windows",
+    loaded_context: 8192, loaded_accelerator: "cuda", note: null, os_name: "windows",
   });
   const app = await started({ responses: {
     get_local_models: listing,
@@ -602,7 +602,7 @@ test("Your models must save a changed setting, bring back the model's value, and
 test("a drafter must show its memory, download, and be used once the operator picks it", async () => {
   const model = {
     model_id: "org/Small-GGUF:Q4_K_M", title: "Small", repository: "org/Small-GGUF", quantization: "Q4_K_M",
-    size_bytes: 4e8, store: "huggingface", shipped: false, installed: true, fit: "gpu", base_models: [],
+    size_bytes: 4e8, store: "huggingface", npu_download: false, fit: "gpu", base_models: [],
     settings: {}, setting_sources: {}, overrides: { top_k: 5 },
   };
   const gibibyte = 1024 ** 3;
@@ -611,7 +611,7 @@ test("a drafter must show its memory, download, and be used once the operator pi
   let installed = false;
   let chosen = null;
   const app = await started({ responses: {
-    get_local_models: () => ({ models: [{ ...model, overrides: { ...model.overrides, ...(chosen && { drafter: chosen }) } }], selected_model_id: model.model_id, loaded_model_id: model.model_id, fixed_by_environment: false, note: null }),
+    get_local_models: () => ({ models: [{ ...model, overrides: { ...model.overrides, ...(chosen && { drafter: chosen }) } }], selected_model_id: model.model_id, loaded_model_id: model.model_id, note: null }),
     get_model_drafters: () => ({
       note: null,
       restart_required: installed && chosen !== "none",
@@ -656,12 +656,12 @@ test("Explore must search, download the chosen version, and show the model once 
   const hubModel = { repository: "org/Small-GGUF", downloads: 1200, likes: 3, updated_at: null, gated: false, architecture: "qwen3", parameters: 6e8, context_length: 4096 };
   const installed = {
     model_id: "org/Small-GGUF:Q4_K_M", title: "Small", repository: "org/Small-GGUF", quantization: "Q4_K_M",
-    size_bytes: 4e8, store: "huggingface", shipped: false, installed: true, fit: "gpu", base_models: [],
+    size_bytes: 4e8, store: "huggingface", npu_download: false, fit: "gpu", base_models: [],
     settings: {}, setting_sources: {}, overrides: {},
   };
   let models = [];
   let download = null;
-  const listing = () => ({ models, selected_model_id: "", loaded_model_id: null, fixed_by_environment: false, note: null });
+  const listing = () => ({ models, selected_model_id: "", loaded_model_id: null, note: null });
   const app = await started({ responses: {
     get_local_models: listing,
     search_model_hub: { models: [hubModel] },

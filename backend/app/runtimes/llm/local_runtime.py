@@ -202,8 +202,6 @@ class LlamaCppLLM(LLMBase):
         if status.base_url:
             self.base_url = status.base_url.rstrip("/")
             self.api_base_url = openai_api_base(self.base_url)
-        if status.model_id:
-            self.model = status.model_id
         if status.route:
             self.route = status.route
         if status.serve_profile_id:
@@ -281,12 +279,6 @@ class LlamaCppLLM(LLMBase):
 
 class GenieXLLM(LlamaCppLLM):
     """The same chat surface served by GenieX, which differs in what it accepts and enforces."""
-
-    def _apply_sidecar_status(self, status: LocalLLMSidecarStatus) -> None:
-        # GenieX knows the model by its store name, not by the catalog id the status carries.
-        served = self.model
-        super()._apply_sidecar_status(status)
-        self.model = served
 
     def _post_chat_completion(self, payload: dict[str, Any]) -> Any:
         # Streamed even though the caller wants one reply: GenieX stops generating for a

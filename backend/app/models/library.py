@@ -10,8 +10,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePath
 from typing import Any, TypeVar
 
-from backend.app.models.catalog import ModelCatalogError, ModelEntry, list_models, load_catalog
-from backend.app.models.geniex_store import geniex_store, served_name, stored_model
+from backend.app.models.catalog import ModelEntry, load_catalog
+from backend.app.models.geniex_store import geniex_store
 from backend.app.models.gguf import GgufDetails, read_gguf_details
 
 _SPLIT = re.compile(r"-(\d{5})-of-(\d{5})$", re.IGNORECASE)
@@ -37,6 +37,11 @@ _NUMBER_BOUNDS: dict[str, tuple[type, float, float]] = {
 }
 _CACHE_TYPES = ("f16", "q8_0")
 SETTING_FIELDS = (*_NUMBER_BOUNDS, "cache_type", "drafter")
+# Every reply is generated without thinking and stops before a next turn begins.
+_GENERATION_DEFAULTS: dict[str, Any] = {
+    "chat_template_kwargs": {"enable_thinking": False},
+    "stop": ["\nUser:", "\nAssistant:"],
+}
 
 
 class ModelSettingsError(ValueError):
@@ -50,8 +55,6 @@ class LocalModel:
     quantization: str
     size_bytes: int
     store: str
-    shipped: bool = False
-    installed: bool = True
     details: GgufDetails | None = None
     files: tuple[Path, ...] = ()
 
@@ -85,22 +88,6 @@ def hugging_face_cache() -> Path:
 
 def repository_folder(repository: str) -> Path:
     return hugging_face_cache() / f"models--{repository.replace('/', '--')}"
-
-
-def cached_weights(entry: ModelEntry) -> Path | None:
-    """The catalog model's file in the Hugging Face cache."""
-    source = entry.source
-    if source.get("type") != "huggingface" or not source.get("repo_id") or not source.get("file"):
-        return None
-    return cached_file(str(source["repo_id"]), str(source["file"]))
-
-
-def cached_file(repository: str, file: str) -> Path | None:
-    for snapshot in snapshot_folders(repository_folder(repository)):
-        path = snapshot / file
-        if path.is_file() and path.stat().st_size > 0:
-            return path
-    return None
 
 
 # A drafter guesses ahead for one particular model and cannot answer on its own. "MTP" counts only
@@ -147,32 +134,30 @@ def gguf_versions(paths: Iterable[_AnyPath]) -> dict[str, list[_AnyPath]]:
     return versions
 
 
+def default_model_id() -> str:
+    """The `repo:QUANT` that answers until the operator chooses a model."""
+    return str(load_catalog("llm_serving")["default"])
+
+
 def list_local_models(*, cache: Path | None = None) -> list[LocalModel]:
-    """Shipped models first, then every chat GGUF in the Hugging Face cache and the GenieX store."""
-    models = [_shipped_model(name, config) for name, config in list_models("llm").items()]
-    known = {served_name(model.entry) for model in models if model.installed}
+    """Every chat GGUF in the Hugging Face cache and the GenieX store."""
     found: dict[str, LocalModel] = {}
     for repository, weights, store in (
         *_cached_weights(cache or hugging_face_cache()),
         *_geniex_weights(geniex_store()),
     ):
         for model in _repository_models(repository, weights, store):
-            if served_name(model.entry) not in known:
-                # The two stores can hold the same file; the llama copy is listed and GenieX
-                # still serves its own.
-                found.setdefault(model.model_id, model)
-    return [*models, *sorted(found.values(), key=lambda model: model.model_id.casefold())]
+            # The two stores can hold the same file; the llama copy is listed and GenieX
+            # still serves its own.
+            found.setdefault(model.model_id, model)
+    return sorted(found.values(), key=lambda model: model.model_id.casefold())
 
 
 def resolve_settings(model: LocalModel, overrides: dict[str, Any] | None = None) -> ModelSettings:
     """The operator's value wins, then the file's own, then the model family's template."""
     layers: list[tuple[str, dict[str, Any]]] = [("default", {"max_tokens": DEFAULT_MAX_TOKENS})]
-    if model.shipped:
-        defaults = model.entry.config.get("generation_defaults", {})
-        layers.append(("template", {key: defaults[key] for key in _NUMBER_BOUNDS if key in defaults}))
-    else:
-        layers.append(("template", _template(model)))
-        layers.append(("file", dict(model.details.sampling) if model.details else {}))
+    layers.append(("template", _template(model)))
+    layers.append(("file", dict(model.details.sampling) if model.details else {}))
     saved = dict(overrides or {})
     layers.append(("you", saved))
     values: dict[str, Any] = {}
@@ -214,11 +199,7 @@ def validate_overrides(model: LocalModel, raw: dict[str, Any]) -> dict[str, Any]
 
 def generation_settings(model: LocalModel, settings: ModelSettings) -> dict[str, Any]:
     """The request fields every reply is generated with."""
-    generation = {
-        key: value
-        for key, value in model.entry.config.get("generation_defaults", {}).items()
-        if key not in _NUMBER_BOUNDS
-    }
+    generation = dict(model.entry.config.get("generation_defaults", {}))
     for key in (*SAMPLING_FIELDS, "max_tokens"):
         if key in settings.values:
             generation[key] = settings.values[key]
@@ -226,14 +207,14 @@ def generation_settings(model: LocalModel, settings: ModelSettings) -> dict[str,
 
 
 def launch_settings(model: LocalModel, settings: ModelSettings, launch: dict[str, Any]) -> dict[str, Any]:
-    """The serve profile's launch options with this model's limits and the operator's choices."""
+    """The device's launch options with this model's limits and the operator's choices."""
     adjusted = dict(launch)
     limit = model.details.context_length if model.details else None
     if "ctx_size" in adjusted and limit:
         adjusted["ctx_size"] = min(int(adjusted["ctx_size"]) or limit, limit)
     if "context_size" in settings.overrides:
         adjusted["ctx_size"] = settings.overrides["context_size"]
-    # A profile without these options serves on a device or server that has no use for them.
+    # A device without these options serves on a device or server that has no use for them.
     if "gpu_layers" in settings.overrides and adjusted.get("gpu_layers"):
         adjusted["gpu_layers"] = settings.overrides["gpu_layers"]
     if "cache_type" in settings.overrides and "cache_type_k" in adjusted:
@@ -245,7 +226,7 @@ def _template(model: LocalModel) -> dict[str, Any]:
     """The most specific family template matching the repository or a model it was made from."""
     names = [model.repository, model.title, *(model.details.base_models if model.details else ())]
     candidates = [re.sub(r"[\s_]+", "-", name).casefold() for name in names if name]
-    templates = load_catalog("llm").get("templates", {})
+    templates = load_catalog("llm_serving").get("templates", {})
     # The repository is checked before its base models, so a fine-tune can have its own template.
     for name in candidates:
         matches = [
@@ -257,24 +238,6 @@ def _template(model: LocalModel) -> dict[str, Any]:
         if matches:
             return dict(max(matches, key=lambda item: item[0])[1]["settings"])
     return {}
-
-
-def _shipped_model(name: str, config: dict[str, Any]) -> LocalModel:
-    entry = ModelEntry("llm", name, config)
-    stored = stored_model(entry)
-    cached = cached_weights(entry)
-    path = entry.local_path if entry.local_path.is_file() else stored or cached
-    return LocalModel(
-        entry=entry,
-        title=str(entry.source.get("repo_id") or name).split("/")[-1].removesuffix("-GGUF"),
-        quantization=str(config.get("quantization") or "").upper(),
-        size_bytes=path.stat().st_size if path else int(entry.source.get("expected_size_mb", 0)) * 1_000_000,
-        store="jarvis" if path in (None, entry.local_path) else "geniex" if path == stored else "huggingface",
-        shipped=True,
-        installed=path is not None,
-        details=read_gguf_details(path) if path else None,
-        files=(path,) if path else (),
-    )
 
 
 def _repository_models(repository: str, weights: list[Path], store: str) -> list[LocalModel]:
@@ -304,10 +267,6 @@ def _repository_models(repository: str, weights: list[Path], store: str) -> list
 
 
 def _entry(repository: str, quantization: str, path: Path) -> ModelEntry:
-    shipped = next(iter(list_models("llm").values()), None)
-    if shipped is None:
-        raise ModelCatalogError("llm.yaml declares no models")
-    defaults = shipped["generation_defaults"]
     return ModelEntry(
         "llm",
         f"{repository}:{quantization}",
@@ -318,9 +277,7 @@ def _entry(repository: str, quantization: str, path: Path) -> ModelEntry:
             "quantization": quantization,
             "local_path": str(path),
             "source": {"type": "huggingface", "repo_id": repository, "file": path.name},
-            "routes": shipped["routes"],
-            "serve_profiles": shipped["serve_profiles"],
-            "generation_defaults": {key: value for key, value in defaults.items() if key not in _NUMBER_BOUNDS},
+            "generation_defaults": dict(_GENERATION_DEFAULTS),
         },
     )
 

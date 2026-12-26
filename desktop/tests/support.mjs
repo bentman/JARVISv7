@@ -194,7 +194,7 @@ export function desktopResponses() {
     get_llm_config: { profiles: [], selection: {} },
     get_model_download: { download: null },
     get_hub_token: { source: null },
-    get_local_models: { models: [], selected_model_id: "", loaded_model_id: null, fixed_by_environment: false, note: null },
+    get_local_models: { models: [], selected_model_id: "", loaded_model_id: null, note: null },
     list_agents: { agents: [] },
     list_agent_runs: { records: [] },
     list_agent_tools: { tools: [] },

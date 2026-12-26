@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -9,7 +8,6 @@ from backend.app.api.app import install_capability_error_handler
 from backend.app.api.routes import llm_config
 from backend.app.core.capabilities import HardwareProfile
 from backend.app.core.paths import MODELS_DIR
-from backend.app.core.settings import Settings
 from backend.app.models.catalog import ModelEntry
 from backend.app.models.gguf import GgufDetails
 from backend.app.models.library import LocalModel
@@ -314,9 +312,7 @@ def test_operator_chooses_a_local_model_and_its_settings(tmp_path, monkeypatch):
         details=GgufDetails(context_length=8192, sampling={"temperature": 0.3}),
         files=(MODELS_DIR / "llm" / "Cached.gguf",),
     )
-    missing = replace(cached, entry=ModelEntry("llm", "org/Missing:Q8_0", entry.config), installed=False)
-    monkeypatch.setattr(model_library, "list_local_models", lambda: [cached, missing])
-    monkeypatch.setattr(model_library, "load_settings", lambda: Settings(llm_model_id=None))
+    monkeypatch.setattr(model_library, "list_local_models", lambda: [cached])
     profile = HardwareProfile(os_name="windows", arch="amd64", memory_total_gb=32.0)
     monkeypatch.setattr("backend.app.hardware.profiler.run_profiler", lambda: SimpleNamespace(profile=profile))
     runtime = LlamaCppLLM(context_size=8192)
@@ -337,7 +333,7 @@ def test_operator_chooses_a_local_model_and_its_settings(tmp_path, monkeypatch):
 
     refused = client.put("/config/llm/models/choice", json={"model_id": "org/Missing:Q8_0"})
     assert refused.status_code == 400
-    assert "not downloaded" in refused.json()["detail"]["message"]
+    assert "not on this computer" in refused.json()["detail"]["message"]
     chosen = client.put("/config/llm/models/choice", json={"model_id": "org/Cached:Q4_K_M"})
     assert chosen.json() == {"restart_required": False}
 
@@ -359,7 +355,6 @@ def test_operator_chooses_a_local_model_and_its_settings(tmp_path, monkeypatch):
     assert shown["context_sizes"] == [4096, 6144, 8192]
     assert Path(shown["path"]) == MODELS_DIR / "llm" / "Cached.gguf"
     assert Path(shown["shown_path"]) == Path("models/llm/Cached.gguf")
-    assert body["models"][1]["path"] is None
     assert shown["settings"]["temperature"] == 0.3
     assert shown["setting_sources"] == {"max_tokens": "default", "temperature": "file", "context_size": "you"}
     assert shown["overrides"] == {"context_size": 4096}
@@ -374,8 +369,3 @@ def test_operator_chooses_a_local_model_and_its_settings(tmp_path, monkeypatch):
     assert [(choice["drafter_id"], choice["active"]) for choice in offered["choices"]] == [("none", True)]
     # The server was started for a drafter that is no longer the choice.
     assert offered["restart_required"] is True
-
-    monkeypatch.setattr(model_library, "load_settings", lambda: Settings(llm_model_id="assistant"))
-    fixed = client.put("/config/llm/models/choice", json={"model_id": "org/Cached:Q4_K_M"})
-    assert fixed.status_code == 400
-    assert "LLM_MODEL_ID" in fixed.json()["detail"]["message"]

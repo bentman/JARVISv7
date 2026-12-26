@@ -10,7 +10,6 @@ ENV_EXAMPLE_FILE = REPO_ROOT / ".env.example"
 
 SETTING_ENV_CLASSIFICATION: dict[str, str] = {
     "USE_LOCAL_MODEL": "primary",
-    "LLM_MODEL_ID": "advanced",
     "LLM_SERVE_PORT": "services",
     "JARVIS_SECRET_STORE_KEY": "secret",
     "JARVIS_SECRET_STORE_PREVIOUS_KEY": "secret",
@@ -92,7 +91,6 @@ class Settings:
     """Static, environment-independent defaults. Use load_settings() to read .env/.env.example."""
 
     use_local_model: bool = True
-    llm_model_id: str | None = None
     llm_serve_port: int = 8080
     jarvis_secret_store_key: str | None = None
     jarvis_secret_store_previous_key: str | None = None
@@ -131,7 +129,6 @@ def load_settings() -> Settings:
 
     return Settings(
         use_local_model=_env_bool("USE_LOCAL_MODEL", True),
-        llm_model_id=_env_str("LLM_MODEL_ID"),
         llm_serve_port=_env_int("LLM_SERVE_PORT") or 8080,
         jarvis_secret_store_key=_env_str("JARVIS_SECRET_STORE_KEY"),
         jarvis_secret_store_previous_key=_env_str("JARVIS_SECRET_STORE_PREVIOUS_KEY"),

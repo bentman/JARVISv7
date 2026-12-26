@@ -12,7 +12,9 @@ import httpx
 import pytest
 from backend.app.core.capabilities import CapabilityFlags, FullCapabilityReport, HardwareProfile
 from backend.app.models.catalog import ModelEntry, list_models
-from backend.app.models.llm_selection import select_llm_model
+from backend.app.models.library import default_model_id
+from backend.app.services import model_downloads
+from backend.tests.unit.models.test_library import write_gguf
 from scripts import ensure_models
 
 WINDOWS = HardwareProfile(os_name="windows", arch="amd64")
@@ -176,17 +178,10 @@ def test_hugging_face_speech_models_are_copied_into_the_models_folder(
 
 @pytest.mark.parametrize("npu_vendor", ["qualcomm", None])
 def test_the_language_model_is_fetched_once_into_the_store_that_serves_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hub: list[tuple[str, str]], npu_vendor: str | None
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, npu_vendor: str | None
 ) -> None:
-    entry = ModelEntry(
-        family="llm",
-        name="portable",
-        config={
-            "local_path": str(tmp_path / "models" / "m-Q4_K_M.gguf"),
-            "quantization": "q4_k_m",
-            "source": {"type": "huggingface", "repo_id": "org/m-GGUF", "file": "m-Q4_K_M.gguf"},
-        },
-    )
+    model_id = "org/m-GGUF:Q4_K_M"
+    llama_copy = tmp_path / "hub" / "models--org--m-GGUF" / "snapshots" / "abc" / "m-Q4_K_M.gguf"
     folder = tmp_path / "store" / "models" / "org" / "m-GGUF"
     pulls: list[list[str]] = []
 
@@ -194,45 +189,41 @@ def test_the_language_model_is_fetched_once_into_the_store_that_serves_it(
         pulls.append(argv)
         if len(pulls) == 1:
             return SimpleNamespace(returncode=1)
-        folder.mkdir(parents=True)
-        (folder / "m-Q4_K_M.gguf").write_bytes(b"gguf")
-        (folder / "geniex.json").write_text("{}", encoding="utf-8")
+        write_gguf(folder / "m-Q4_K_M.gguf" if npu_vendor else llama_copy)
+        if npu_vendor:
+            (folder / "geniex.json").write_text("{}", encoding="utf-8")
         return SimpleNamespace(returncode=0)
 
+    monkeypatch.setenv("LLAMA_CACHE", str(tmp_path / "hub"))
     monkeypatch.setenv("GENIEX_DATADIR", str(tmp_path / "store"))
-    monkeypatch.setattr(ensure_models, "get_model_entry", lambda *_args: entry)
     monkeypatch.setattr(ensure_models, "require_installed_geniex", lambda **_kw: SimpleNamespace(path=Path("geniex")))
+    monkeypatch.setattr(model_downloads, "require_installed_llama", lambda: SimpleNamespace(path=Path("llama")))
     monkeypatch.setattr(ensure_models.subprocess, "run", pull)
     host = HardwareProfile(os_name="windows", arch="arm64", npu_available=npu_vendor is not None, npu_vendor=npu_vendor)
-    ensure = partial(ensure_models._ensure_family, "llm", entry.name, hardware_profile=host)
+    if npu_vendor:
+        # A copy llama.cpp already has does not spare GenieX from pulling its own.
+        write_gguf(llama_copy)
+    ensure = partial(ensure_models._ensure_family, "llm", model_id, hardware_profile=host)
 
-    code, payload = ensure_models._verify_family("llm", entry.name, hardware_profile=host)
-    assert (code, payload["models"][0]["missing"]) == (1, ["m-Q4_K_M.gguf"])
+    code, payload = ensure_models._verify_family("llm", model_id, hardware_profile=host)
+    assert (code, payload["models"][0]["missing"]) == (1, [model_id])
     assert payload["models"][0]["degraded_reason"] == "Degraded-no-local-model-artifact"
     code, payload = ensure(dry_run=True)
-    assert (code, payload["models"][0]["acquired"]) == (0, ["m-Q4_K_M.gguf"])
-    assert (pulls, hub) == ([], [])
+    assert (code, payload["models"][0]["acquired"]) == (0, [model_id])
+    assert pulls == []
 
-    if npu_vendor:
-        with pytest.raises(RuntimeError, match="geniex pull org/m-GGUF:Q4_K_M exited with 1"):
-            ensure(dry_run=False)
+    with pytest.raises(RuntimeError, match=f"pulling {model_id} exited with 1"):
+        ensure(dry_run=False)
     for _attempt in range(2):
         assert ensure(dry_run=False)[0] == 0
-    assert ensure_models._verify_family("llm", entry.name, hardware_profile=host)[0] == 0
+    assert ensure_models._verify_family("llm", model_id, hardware_profile=host)[0] == 0
 
-    if npu_vendor:
-        assert [argv[2:4] for argv in pulls] == [["pull", "org/m-GGUF:Q4_K_M"]] * 2
-        assert hub == []
-    else:
-        assert pulls == []
-        assert hub == [("shared", "m-Q4_K_M.gguf")]
-        # A model file the user placed in the models folder counts too.
-        monkeypatch.setenv("LLAMA_CACHE", str(tmp_path / "empty"))
-        assert ensure_models._verify_family("llm", entry.name, hardware_profile=host)[0] == 1
-        entry.local_path.parent.mkdir()
-        entry.local_path.write_bytes(b"gguf")
-        code, payload = ensure_models._verify_family("llm", entry.name, hardware_profile=host)
-        assert (code, payload["models"][0]["present"]) == (0, ["m-Q4_K_M.gguf"])
+    expected = (
+        ["geniex", "--skip-update", "pull", model_id, "--model-hub", "hf", "--model-type", "llm"]
+        if npu_vendor
+        else ["llama", "download", "-hf", model_id, "--no-mmproj"]
+    )
+    assert pulls == [expected] * 2
 
 
 def test_setup_covers_the_models_this_computer_uses(
@@ -251,10 +242,9 @@ def test_setup_covers_the_models_this_computer_uses(
     code, planned = models("--dry-run")
     assert code == 0
     assert set(planned) == {"stt", "tts", "wake", "llm"}
-    assert set(planned["llm"]) == {select_llm_model(WINDOWS)}
+    assert set(planned["llm"]) == {default_model_id()}
     # Models built for the Snapdragon NPU are left out here without counting as missing.
     skipped = {name for name, model in planned["stt"].items() if model.get("state") == "skipped"}
     assert skipped == {name for name, config in list_models("stt").items() if "supported_hosts" in config} != set()
 
-    for options, expected in (([], {select_llm_model(WINDOWS)}), (["--all-llm"], set(list_models("llm")))):
-        assert set(models("--verify-only", "--family", "llm", *options)[1]["llm"]) == expected
+    assert set(models("--verify-only", "--family", "llm")[1]["llm"]) == {default_model_id()}

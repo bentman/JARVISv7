@@ -35,10 +35,10 @@ def test_search_public_provider_live(runtime_type, flag):
 
 
 @pytest.fixture(scope="module")
-def search_model(profiler_fixture, preflight_fixture):
+def search_model(profiler_fixture):
     if not load_settings().use_local_model:
         pytest.skip("local model disabled")
-    startup = prepare_managed_local_llm(profiler_fixture.profile, preflight_fixture, flags=profiler_fixture.flags)
+    startup = prepare_managed_local_llm(profiler_fixture.profile, flags=profiler_fixture.flags)
     try:
         assert startup.runtime is not None, startup.degraded_reason
         assert startup.runtime.is_available(), startup.runtime.reason

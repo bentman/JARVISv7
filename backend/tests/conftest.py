@@ -13,10 +13,11 @@ from backend.app.core.settings import load_settings
 from backend.app.hardware.preflight import PreflightResult, run_preflight
 from backend.app.hardware.provisioning import resolve_required_extras
 from backend.app.models.llm_profiles import resolve_llm_serve_profile
-from backend.app.models.llm_selection import select_llm_model
 from backend.app.runtimes.llm.local_runtime import LlamaCppLLM
+from backend.app.services.llm_provider_profiles import LLMProviderProfileStore
 from backend.app.services.local_llm_sidecar import LocalLLMSidecarService
 from backend.app.services.local_llm_startup import load_llama_model, wait_for_llama_cpp_ready
+from backend.app.services.model_library import ModelLibrary
 
 
 def _load_profiler():
@@ -80,38 +81,7 @@ def _is_ollama_running() -> bool:
         return False
 
 
-def _is_llama_cpp_available() -> bool:
-    try:
-        settings = _settings()
-        profile = _profile_report().profile
-        preflight = _preflight_report()
-        flags = _profile_report().flags
-        model_id = select_llm_model(profile, settings=settings)
-        resolution = resolve_llm_serve_profile(
-            "voice_chat",
-            profile,
-            preflight,
-            settings=settings,
-            flags=flags,
-            model_name=model_id,
-        )
-        return not bool(resolution.degraded_reason)
-    except Exception:
-        return False
-
-
-_llama_cpp_avail = _is_llama_cpp_available()
 _ollama_run = _is_ollama_running()
-
-if not _llama_cpp_avail and not _ollama_run:
-    import warnings
-    warnings.warn(
-        "Neither llama-server (local llama.cpp sidecar) nor local Ollama service is running/available. "
-        "Live LLM and continuity tests will be skipped.",
-        UserWarning,
-        stacklevel=2,
-    )
-
 
 SKIP_UNLESS_OLLAMA = not _ollama_run
 SKIP_UNLESS_REDIS = shutil.which("redis-server") is None
@@ -152,16 +122,21 @@ def preflight_fixture():
 
 
 @pytest.fixture(scope="session")
-def live_llama_cpp_sidecar(profiler_fixture, preflight_fixture):
+def live_llama_cpp_sidecar(profiler_fixture):
     settings = _settings()
-    resolution = resolve_llm_serve_profile(
-        "voice_chat",
-        profiler_fixture.profile,
-        preflight_fixture,
-        settings=settings,
-        flags=profiler_fixture.flags,
-        model_name=select_llm_model(profiler_fixture.profile, settings=settings),
-        geniex_unavailable="the llama.cpp live tests need llama.cpp",
+    library = ModelLibrary(LLMProviderProfileStore(), settings)
+    choice = library.choice()
+    if choice.model is None:
+        pytest.skip(f"requires the selected local model: {choice.note}")
+    resolution = library.configure(
+        resolve_llm_serve_profile(
+            "voice_chat",
+            choice.model.entry,
+            profiler_fixture.profile,
+            settings=settings,
+            flags=profiler_fixture.flags,
+            geniex_unavailable="the llama.cpp live tests need llama.cpp",
+        )
     )
     if resolution.degraded_reason:
         pytest.skip(f"requires selected local llama.cpp artifacts: {resolution.degraded_reason}")

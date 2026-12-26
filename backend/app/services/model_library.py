@@ -27,14 +27,14 @@ from backend.app.models.geniex_store import stored_model
 from backend.app.models.library import (
     LocalModel,
     ModelSettingsError,
+    default_model_id,
     generation_settings,
     launch_settings,
     list_local_models,
     resolve_settings,
     validate_overrides,
 )
-from backend.app.models.llm_profiles import LLMServeProfileResolution
-from backend.app.models.llm_selection import select_llm_model
+from backend.app.models.llm_profiles import LLMServeProfileResolution, launch_options
 from backend.app.services.llm_provider_profiles import LLMProviderProfileStore
 from backend.app.services.local_llm_sidecar import DRAFTER_MIN_CONTEXT, fit_flags
 
@@ -68,11 +68,6 @@ class ModelLibrary:
         self._store = store
         self._settings = settings or load_settings()
 
-    @property
-    def fixed_by_environment(self) -> bool:
-        """`LLM_MODEL_ID` in `.env` overrides the operator's choice here."""
-        return bool((self._settings.llm_model_id or "").strip())
-
     def models(self) -> list[LocalModel]:
         return list_local_models()
 
@@ -83,26 +78,33 @@ class ModelLibrary:
         raise ModelSettingsError(f"model is not on this computer: {model_id}")
 
     def choice(self) -> ModelChoice:
-        """The operator's model, or None with a reason when the standard model has to answer."""
-        chosen = None if self.fixed_by_environment else self._store.chosen_model()
-        if chosen is None:
-            return ModelChoice(None)
+        """The model to serve: the operator's, else the default.
+
+        The note says why it is not the operator's, and the model is None when neither is here.
+        """
+        note = None
+        if chosen := self._store.chosen_model():
+            try:
+                return ModelChoice(self.model(chosen))
+            except ModelSettingsError as exc:
+                note = f"{exc}; using the default model"
         try:
-            return ModelChoice(self.model(chosen))
-        except ModelSettingsError as exc:
-            return ModelChoice(None, f"{exc}; using the standard model")
+            return ModelChoice(self.model(default_model_id()), note)
+        except ModelSettingsError:
+            missing = (
+                f"the default model {default_model_id()} is not downloaded; "
+                "run scripts/ensure_models.py --family llm"
+            )
+            return ModelChoice(None, f"{note}; {missing}" if note else missing)
 
-    def selected_id(self, profile: HardwareProfile) -> str:
-        chosen = self.choice().model
-        return chosen.model_id if chosen else select_llm_model(profile, settings=self._settings)
+    def selected_id(self) -> str:
+        model = self.choice().model
+        return model.model_id if model else default_model_id()
 
-    def choose(self, model_id: str, profile: HardwareProfile) -> str:
-        if self.fixed_by_environment:
-            raise ModelSettingsError("LLM_MODEL_ID in .env sets the model; clear it to choose one here")
-        if not self.model(model_id).installed:
-            raise ModelSettingsError(f"model is not downloaded: {model_id}")
-        standard = select_llm_model(profile, settings=self._settings)
-        self._store.choose_model(None if model_id == standard else model_id)
+    def choose(self, model_id: str) -> str:
+        self.model(model_id)
+        # The default is not stored, so a changed default reaches whoever never chose another.
+        self._store.choose_model(None if model_id == default_model_id() else model_id)
         return model_id
 
     def overrides(self, model_id: str) -> dict[str, Any]:
@@ -170,19 +172,10 @@ class ModelLibrary:
     def _memory(
         self, model: LocalModel, profile: HardwareProfile, drafter: Drafter | None
     ) -> MemoryEstimate | None:
-        served = next(
-            (
-                item
-                for item in model.entry.config["serve_profiles"].values()
-                if (item["os"], item["arch"], item["accelerator"], item.get("command"))
-                == (profile.os_name, profile.arch, "gpu.cuda", "llama")
-            ),
-            None,
-        )
-        if served is None or not model.files:
+        if not uses_cuda(profile):
             return None
         settings = resolve_settings(model, self.overrides(model.model_id))
-        launch = launch_settings(model, settings, served["launch"])
+        launch = launch_settings(model, settings, launch_options("cuda", profile))
         context = int(launch["ctx_size"])
         estimate = memory_estimate(
             model.files[0],

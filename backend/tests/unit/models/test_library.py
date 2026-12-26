@@ -60,7 +60,7 @@ def _snapshot(cache: Path, repository: str) -> Path:
 
 
 def _cached(cache: Path):
-    return {model.model_id: model for model in list_local_models(cache=cache) if not model.shipped}
+    return {model.model_id: model for model in list_local_models(cache=cache)}
 
 
 def test_a_truncated_or_foreign_file_has_no_details(tmp_path: Path) -> None:
@@ -117,10 +117,11 @@ def test_settings_come_from_the_operator_then_the_file_then_the_template(cache: 
     generation = generation_settings(model, settings)
     assert generation["top_k"] == 5
     assert generation["chat_template_kwargs"] == {"enable_thinking": False}
+    assert generation["stop"] == ["\nUser:", "\nAssistant:"]
     assert "context_size" not in generation
     launch = {"ctx_size": 16384, "gpu_layers": 999}
     assert launch_settings(model, settings, launch)["ctx_size"] == 4096
-    # Without a choice, the serve profile's context is held to what the model supports.
+    # Without a choice, the device's context is held to what the model supports.
     assert launch_settings(model, resolve_settings(model), launch)["ctx_size"] == 8192
     assert launch_settings(model, resolve_settings(model), {"ctx_size": 0})["ctx_size"] == 8192
 

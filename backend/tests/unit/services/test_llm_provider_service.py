@@ -60,7 +60,7 @@ def test_prepare_provider_service_preserves_managed_then_ollama_env_order(tmp_pa
     managed_runtime = LlamaCppLLM()
     captured_settings = []
 
-    def prepare(profile, preflight, *, flags, settings, library):
+    def prepare(profile, *, flags, settings, library):
         captured_settings.append(settings)
         return SimpleNamespace(
             runtime=managed_runtime,
@@ -95,7 +95,7 @@ def test_saved_managed_selection_overrides_disabled_env_bootstrap(tmp_path, monk
     )
     captured_settings = []
 
-    def prepare(profile, preflight, *, flags, settings, library):
+    def prepare(profile, *, flags, settings, library):
         captured_settings.append(settings)
         return SimpleNamespace(
             runtime=LlamaCppLLM(),

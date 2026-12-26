@@ -14,8 +14,7 @@ class LocalModelResponse(BaseModel):
     store: str
     path: str | None
     shown_path: str | None
-    shipped: bool
-    installed: bool
+    npu_download: bool
     fit: str
     architecture: str | None
     size_label: str | None
@@ -36,7 +35,6 @@ class LocalModelsResponse(BaseModel):
     loaded_context: int | None
     loaded_accelerator: str | None
     loaded_with_drafter: bool
-    fixed_by_environment: bool
     note: str | None
     os_name: str
 

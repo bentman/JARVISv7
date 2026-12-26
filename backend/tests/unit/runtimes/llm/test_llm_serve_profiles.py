@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,12 +8,15 @@ import pytest
 from backend.app.core.capabilities import CapabilityFlags, HardwareProfile
 from backend.app.core.settings import Settings
 from backend.app.hardware import llama_runtime
-from backend.app.hardware.preflight import PreflightResult
-from backend.app.models.catalog import ModelCatalogError, ModelEntry, get_model_entry, list_models
-from backend.app.models.llm_profiles import LLMServeProfileResolution, resolve_llm_serve_profile
+from backend.app.models.catalog import ModelEntry
+from backend.app.models.llm_profiles import (
+    LLMServeProfileResolution,
+    launch_options,
+    resolve_llm_serve_profile,
+)
 from backend.app.services.local_llm_sidecar import build_server_command
 
-_FLAGS = CapabilityFlags(supports_cuda_llm=True, qnn_available=True)
+_FLAGS = CapabilityFlags(supports_cuda_llm=True)
 _CUDA = "  CUDA0: GPU (1 MiB)"
 _WINDOWS = HardwareProfile(os_name="windows", arch="amd64")
 _LINUX = HardwareProfile(os_name="linux", arch="amd64")
@@ -78,17 +80,20 @@ def test_the_context_shrinks_in_steps_before_the_model_leaves_the_gpu(
 
 
 class _Host:
-    """The shipped catalog on a host whose installed commands and helper builds the test chooses."""
+    """A computer whose installed commands the test chooses."""
 
     def __init__(self, root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.root = root
         self.monkeypatch = monkeypatch
-        config = deepcopy(get_model_entry("llm").config)
-        config["local_path"] = str(root / "models" / "model.gguf")
-        for profile_id, profile in config["serve_profiles"].items():
-            if "binary_path" in profile:
-                profile["binary_path"] = str(self.helper(profile_id))
-        self.entry = ModelEntry(family="llm", name="model", config=config)
+        self.entry = ModelEntry(
+            family="llm",
+            name="org/M-GGUF:Q4_K_M",
+            config={
+                "local_path": str(root / "models" / "M-Q4_K_M.gguf"),
+                "quantization": "Q4_K_M",
+                "source": {"type": "huggingface", "repo_id": "org/M-GGUF", "file": "M-Q4_K_M.gguf"},
+            },
+        )
         self.write(self.entry.local_path)
         self.llama = root / "installed" / "llama.exe"
         self.geniex = root / "GenieX CLI" / "geniex.exe"
@@ -103,9 +108,6 @@ class _Host:
             return "\x1b[32mGenieX CLI Version:     v0.13.0"
         return self.devices if name == "serve" else "version: 1.2 (build 13499, commit 0)"
 
-    def helper(self, profile_id: str) -> Path:
-        return self.root / "helpers" / profile_id / "llama-server"
-
     def write(self, path: Path) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"file")
@@ -115,18 +117,15 @@ class _Host:
         self,
         profile: HardwareProfile,
         *,
-        tokens: tuple[str, ...] = (),
         settings: Settings | None = None,
-        route: str = "voice_chat",
         geniex_unavailable: str | None = None,
     ) -> LLMServeProfileResolution:
         return resolve_llm_serve_profile(
-            route,
+            "voice_chat",
+            self.entry,
             profile,
-            PreflightResult(tokens=list(tokens), dll_discovery_log=[], probe_errors={}),
             settings=settings or Settings(),
             flags=_FLAGS,
-            entry=self.entry,
             geniex_unavailable=geniex_unavailable,
         )
 
@@ -139,15 +138,15 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Host:
 @pytest.mark.parametrize(
     ("profile", "devices", "profile_id", "reason"),
     [
-        (replace(_WINDOWS, **_NVIDIA), _CUDA, "windows_amd64_gpu_nvidia_cuda", "installed llama.cpp b13499"),
-        (replace(_LINUX, **_NVIDIA), _CUDA, "linux_amd64_gpu_nvidia_cuda", "installed llama.cpp b13499"),
-        (replace(_WINDOWS, **_NVIDIA), "", "windows_amd64_cpu", "reports no CUDA device"),
-        (_WINDOWS, "", "windows_amd64_cpu", "installed llama.cpp b13499"),
-        (_LINUX, "", "linux_amd64_cpu", "installed llama.cpp b13499"),
-        (replace(_LINUX, gpu_available=True, gpu_vendor="amd"), "", "linux_amd64_cpu", "installed llama.cpp"),
-        (replace(_WINDOWS, gpu_available=True, gpu_vendor="intel"), "", "windows_amd64_cpu", "installed llama.cpp"),
-        (_ARM64, "", "windows_arm64_cpu", "installed llama.cpp b13499"),
-        (replace(_LINUX, arch="arm64"), "", "linux_arm64_cpu", "installed llama.cpp b13499"),
+        (replace(_WINDOWS, **_NVIDIA), _CUDA, "llama-cuda", "installed llama.cpp b13499"),
+        (replace(_LINUX, **_NVIDIA), _CUDA, "llama-cuda", "installed llama.cpp b13499"),
+        (replace(_WINDOWS, **_NVIDIA), "", "llama-cpu", "reports no CUDA device"),
+        (_WINDOWS, "", "llama-cpu", "installed llama.cpp b13499"),
+        (_LINUX, "", "llama-cpu", "installed llama.cpp b13499"),
+        (replace(_LINUX, gpu_available=True, gpu_vendor="amd"), "", "llama-cpu", "installed llama.cpp"),
+        (replace(_WINDOWS, gpu_available=True, gpu_vendor="intel"), "", "llama-cpu", "installed llama.cpp"),
+        (_ARM64, "", "llama-cpu", "installed llama.cpp b13499"),
+        (replace(_LINUX, arch="arm64"), "", "llama-cpu", "installed llama.cpp b13499"),
     ],
 )
 def test_installed_llama_serves_cuda_hosts_and_every_other_host_on_cpu(
@@ -163,31 +162,6 @@ def test_installed_llama_serves_cuda_hosts_and_every_other_host_on_cpu(
     assert resolution.degraded_reason is None
     assert reason in resolution.selected_reason
     assert (resolution.launch.get("device") == "none") is (resolution.accelerator == "cpu")
-
-
-@pytest.mark.parametrize(
-    ("profile", "tokens", "profile_id"),
-    [
-        (replace(_LINUX, **_NVIDIA), (), "linux_amd64_gpu_nvidia_cuda_helper"),
-        (_SNAPDRAGON, ("opencl:adreno",), "windows_arm64_gpu_qualcomm_adreno_opencl"),
-        (_SNAPDRAGON, ("ep:QNNExecutionProvider", "dll:QnnHtp"), "windows_arm64_npu_qualcomm_qnn"),
-    ],
-)
-def test_a_helper_build_is_used_only_when_present_and_its_hardware_is_ready(
-    host: _Host, profile: HardwareProfile, tokens: tuple[str, ...], profile_id: str
-) -> None:
-    host.write(host.llama)
-
-    without_build = host.resolve(profile, tokens=tokens)
-    host.write(host.helper(profile_id))
-    with_build = host.resolve(profile, tokens=tokens)
-    other_hardware = host.resolve(HardwareProfile(os_name=profile.os_name, arch=profile.arch), tokens=tokens)
-
-    assert (without_build.server, without_build.accelerator) == ("llama", "cpu")
-    assert "helpers" not in without_build.selected_reason
-    assert (with_build.serve_profile_id, with_build.server) == (profile_id, "helper")
-    assert with_build.binary_path == host.helper(profile_id)
-    assert other_hardware.accelerator == "cpu"
 
 
 @pytest.mark.parametrize(
@@ -217,15 +191,16 @@ def test_geniex_serves_the_npu_only_when_it_can_and_otherwise_says_why(
     if stored:
         # The only copy, so llama.cpp has to read it from the GenieX store too.
         model.unlink()
-        source = host.entry.config["source"]
+        source = host.entry.source
         model = host.write(host.root / "store" / "models" / source["repo_id"] / source["file"])
         (model.parent / "geniex.json").write_text("{}", encoding="utf-8")
+        host.entry.config["local_path"] = str(model)
 
     resolution = host.resolve(_SNAPDRAGON, geniex_unavailable=unavailable)
 
-    assert resolution.serve_profile_id == ("windows_arm64_npu_qualcomm_base" if served else "windows_arm64_cpu")
+    assert resolution.serve_profile_id == ("geniex-npu" if served else "llama-cpu")
     assert resolution.server == ("geniex" if served else "llama")
-    assert resolution.served_model == ("Qwen/Qwen3-4B-GGUF:Q4_K_M" if served else None)
+    assert resolution.served_model == ("org/M-GGUF:Q4_K_M" if served else None)
     assert resolution.local_model_path == model
     assert resolution.degraded_reason is None
     assert reason in resolution.selected_reason
@@ -234,7 +209,7 @@ def test_geniex_serves_the_npu_only_when_it_can_and_otherwise_says_why(
 def test_a_missing_server_says_how_to_install_it(host: _Host) -> None:
     resolution = host.resolve(replace(_WINDOWS, **_NVIDIA))
 
-    assert resolution.serve_profile_id == "windows_amd64_cpu"
+    assert resolution.serve_profile_id == "llama-cpu"
     assert resolution.degraded_reasons == [
         "Degraded-no-sidecar-binary: llama.cpp is not installed; run scripts/provision.py install",
     ]
@@ -247,25 +222,12 @@ def test_the_server_listens_on_the_configured_port(host: _Host) -> None:
     assert host.resolve(_WINDOWS, settings=Settings(llm_serve_port=18080)).base_url == "http://127.0.0.1:18080"
 
 
-def test_resolve_rejects_routes_not_declared_in_catalog(host: _Host) -> None:
-    with pytest.raises(ModelCatalogError, match="not declared"):
-        host.resolve(_WINDOWS, route="unsupported")
-
-
-def test_every_catalog_profile_builds_a_server_command(host: _Host) -> None:
+@pytest.mark.parametrize(("device", "server"), [("cuda", "llama"), ("npu", "geniex"), ("cpu", "llama")])
+def test_every_device_launch_builds_a_server_command(host: _Host, device: str, server: str) -> None:
     base = host.resolve(_WINDOWS)
-    for name, config in list_models("llm").items():
-        hosts = {(item["os"], item["arch"]) for item in config["serve_profiles"].values()}
-        cpu_hosts = {
-            (item["os"], item["arch"])
-            for item in config["serve_profiles"].values()
-            if item["accelerator"] == "cpu" and item["command"] == "llama"
-        }
-        assert hosts == cpu_hosts == {(os, arch) for os in ("windows", "linux") for arch in ("amd64", "arm64")}, name
-        for item in config["serve_profiles"].values():
-            assert ("command" in item) is not ("binary_path" in item)
-            server = item.get("command", "helper")
-            assert build_server_command(replace(base, server=server, launch=item["launch"])).argv
+    for profile in (_WINDOWS, _LINUX, _ARM64, replace(_LINUX, arch="arm64")):
+        launch = launch_options(device, profile)
+        assert build_server_command(replace(base, server=server, launch=launch)).argv
 
 
 @pytest.mark.parametrize(

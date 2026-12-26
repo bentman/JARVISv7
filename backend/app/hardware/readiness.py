@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from backend.app.core.capabilities import CapabilityFlags, HardwareProfile
 from backend.app.core.settings import Settings, load_settings
 from backend.app.hardware.preflight import PreflightResult
+
+if TYPE_CHECKING:
+    from backend.app.services.model_library import ModelLibrary
 
 LLM_DEFAULT_ROUTE = "voice_chat"
 
@@ -97,18 +102,17 @@ def derive_tts_device_readiness(
 
 
 def _custom_llm_provider_reason(settings: Settings) -> tuple[str, str] | None:
-    """Detect an operator-customized LLM provider that supersedes llm.yaml.
+    """Detect an operator-customized LLM provider that replaces the local model.
 
     Returns (device_label, reason) when a non-catalog provider is configured,
-    or None when the llm.yaml catalog applies.
+    or None when the local model applies.
     """
     if not settings.use_local_model:
-        return ("disabled", "local model disabled (USE_LOCAL_MODEL=false); llm.yaml catalog not applicable")
+        return ("disabled", "local model disabled (USE_LOCAL_MODEL=false)")
     if settings.use_ollama:
         return (
             "custom",
-            f"ollama provider configured ({settings.ollama_base_url}); "
-            "llm.yaml catalog not applicable, reported as custom",
+            f"ollama provider configured ({settings.ollama_base_url}); reported as custom",
         )
     return None
 
@@ -119,11 +123,12 @@ def derive_llm_device_readiness(
     *,
     settings: Settings | None = None,
     flags: CapabilityFlags | None = None,
+    library: ModelLibrary | None = None,
 ) -> tuple[str, bool, str]:
     from backend.app.hardware.profiler import derive_capability_flags
-    from backend.app.models.catalog import ModelCatalogError
     from backend.app.models.llm_profiles import resolve_llm_serve_profile
-    from backend.app.models.llm_selection import select_llm_model
+    from backend.app.services.llm_provider_profiles import LLMProviderProfileStore
+    from backend.app.services.model_library import ModelLibrary
 
     resolved_settings = settings or load_settings()
 
@@ -133,18 +138,16 @@ def derive_llm_device_readiness(
         return (device, False, reason)
 
     resolved_flags = flags or derive_capability_flags(profile)
-    try:
-        model_id = select_llm_model(profile, settings=resolved_settings)
-        resolution = resolve_llm_serve_profile(
-            LLM_DEFAULT_ROUTE,
-            profile,
-            preflight,
-            settings=resolved_settings,
-            flags=resolved_flags,
-            model_name=model_id,
-        )
-    except ModelCatalogError as exc:
-        return ("cpu", False, str(exc))
+    choice = (library or ModelLibrary(LLMProviderProfileStore(), resolved_settings)).choice()
+    if choice.model is None:
+        return ("cpu", False, f"Degraded-no-local-model-artifact: {choice.note}")
+    resolution = resolve_llm_serve_profile(
+        LLM_DEFAULT_ROUTE,
+        choice.model.entry,
+        profile,
+        settings=resolved_settings,
+        flags=resolved_flags,
+    )
 
     if resolution.degraded_reason:
         return ("cpu", False, resolution.degraded_reason)

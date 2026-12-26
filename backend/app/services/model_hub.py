@@ -133,7 +133,7 @@ class ModelHub:
         local = {
             str(model.entry.source.get("file")): model.model_id
             for model in installed
-            if model.installed and model.repository.casefold() == info.id.casefold()
+            if model.repository.casefold() == info.id.casefold()
         }
         versions = [
             HubVersion(

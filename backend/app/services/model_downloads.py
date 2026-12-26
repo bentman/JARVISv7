@@ -6,7 +6,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import threading
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -16,9 +15,10 @@ from backend.app.hardware.llama_runtime import (
     LlamaRuntimeError,
     host_servers,
     require_installed_geniex,
+    require_installed_llama,
 )
 from backend.app.models.drafters import Drafter, installed_drafter
-from backend.app.models.geniex_store import geniex_store, served_name
+from backend.app.models.geniex_store import geniex_store, served_name, stored_file
 from backend.app.models.library import (
     LocalModel,
     ModelSettingsError,
@@ -70,9 +70,11 @@ class ModelDownloads:
         version = next((item for item in repository.versions if item.quantization == quantization), None)
         if version is None:
             raise ModelHubError(f"{name} has no {quantization} version.")
-        if version.installed_model_id:
+        geniex = _geniex_binary(profile)
+        # A copy only llama.cpp has can still be fetched for the NPU.
+        if version.installed_model_id and not (geniex and stored_file(name, version.files[0]) is None):
             raise ModelHubError(f"{name} {quantization} is already on this computer.")
-        return self._start(name, version, token, _geniex_binary(profile))
+        return self._start(name, version, token, geniex)
 
     def start_drafter(self, hub: ModelHub, drafter_id: str) -> DownloadStatus:
         drafter = hub.drafter(drafter_id)
@@ -82,13 +84,17 @@ class ModelDownloads:
         return self._start(drafter.repository, version, hub.token(), None)
 
     def _start(self, name: str, version: HubVersion, token: str | None, geniex: Path | None) -> DownloadStatus:
+        try:
+            argv = pull_argv(name, version.quantization, geniex=geniex, file=version.files[0])
+        except LlamaRuntimeError as exc:
+            raise ModelHubError(str(exc)) from exc
         root = geniex_store() if geniex else hugging_face_cache()
         folder = geniex_store() / "models" / name if geniex else repository_folder(name)
         with self._lock:
             if self._status is not None and self._status.state == "running":
                 raise ModelHubError(f"{self._status.repository} is still downloading.")
             _require_space(root, version.size_bytes)
-            partial = set(folder.rglob("*.incomplete"))
+            partial = _unfinished(folder)
             self._folder, self._existing_bytes = folder, _disk_bytes(folder)
             environment = {
                 **os.environ,
@@ -99,7 +105,7 @@ class ModelDownloads:
             }
             try:
                 process = OwnedProcess(
-                    _download_argv(name, version, geniex, root),
+                    argv,
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
@@ -111,7 +117,7 @@ class ModelDownloads:
             self._status = DownloadStatus(name, version.quantization, "running", version.size_bytes)
             started = self._status
         threading.Thread(
-            target=self._finish, args=(process, name, version, partial), name="model-download", daemon=True
+            target=self._finish, args=(process, name, version, partial, geniex), name="model-download", daemon=True
         ).start()
         return started
 
@@ -123,7 +129,9 @@ class ModelDownloads:
             self._status = replace(self._measured(self._status), state="cancelled")
         process.terminate()
 
-    def _finish(self, process: OwnedProcess, name: str, version: HubVersion, partial: set[Path]) -> None:
+    def _finish(
+        self, process: OwnedProcess, name: str, version: HubVersion, partial: set[Path], geniex: Path | None
+    ) -> None:
         assert process.stdout is not None
         with process.stdout:
             lines = [
@@ -134,7 +142,7 @@ class ModelDownloads:
         process.wait()
         process.release()
         # The Linux process guard hides the exit code, so the file itself is the proof.
-        present = _installed(name, version)
+        present = stored_file(name, version.files[0]) is not None if geniex else _installed(name, version)
         with self._lock:
             self._process = None
             status = self._status
@@ -148,7 +156,7 @@ class ModelDownloads:
                 self._status = replace(self._measured(status), state="failed", error=_failure(name, lines))
         if not present:
             # A stopped download cannot be resumed, so its unfinished file is only wasted space.
-            for path in set(self._folder.rglob("*.incomplete")) - partial:
+            for path in _unfinished(self._folder) - partial:
                 path.unlink(missing_ok=True)
 
     def _measured(self, status: DownloadStatus) -> DownloadStatus:
@@ -163,14 +171,12 @@ def delete_local_model(
     library: ModelLibrary, model_id: str, profile: HardwareProfile, loaded_model_id: str | None
 ) -> None:
     if drafter := installed_drafter(model_id):
-        _delete_drafter(library, drafter, {loaded_model_id, library.selected_id(profile)})
+        _delete_drafter(library, drafter, {loaded_model_id, library.selected_id()})
         return
     model = library.model(model_id)
-    if not model.installed:
-        raise ModelSettingsError(f"model is not downloaded: {model_id}")
     if model_id == loaded_model_id:
         raise ModelSettingsError("this model is answering now; use another one before deleting it")
-    if model_id == library.selected_id(profile):
+    if model_id == library.selected_id():
         raise ModelSettingsError("this model answers after a restart; choose another one before deleting it")
     _delete_files(model, profile)
 
@@ -207,11 +213,7 @@ def _delete_files(model: LocalModel, profile: HardwareProfile) -> None:
             raise ModelHubError(f"GenieX could not remove the model: {output[-300:] or result.returncode}")
         return
     try:
-        if model.store == "huggingface":
-            _delete_cached(model.repository, model.files)
-        else:
-            for path in model.files:
-                path.unlink(missing_ok=True)
+        _delete_cached(model.repository, model.files)
     except OSError as exc:
         raise ModelHubError(f"The model could not be deleted; another program may be using it: {exc}") from exc
 
@@ -247,12 +249,21 @@ def _geniex_binary(profile: HardwareProfile) -> Path | None:
         return None
 
 
-def _download_argv(name: str, version: HubVersion, geniex: Path | None, cache: Path) -> list[str]:
+def pull_argv(repository: str, quantization: str, *, geniex: Path | None, file: str | None = None) -> list[str]:
+    """The command that fetches a model into its server's own store.
+
+    Without a `file`, llama.cpp picks the file for the quantization.
+    """
     if geniex:
-        target = f"{name}:{version.quantization}"
+        target = f"{repository}:{quantization}"
         return [str(geniex), "--skip-update", "pull", target, "--model-hub", "hf", "--model-type", "llm"]
-    hf = [sys.executable, "-I", "-m", "huggingface_hub.cli.hf"]
-    return [*hf, "download", name, *version.files, "--cache-dir", str(cache)]
+    source = ["-hf", repository, "-hff", file] if file else ["-hf", f"{repository}:{quantization}"]
+    # llama.cpp fetches a repository's vision projector too unless told not to.
+    return [str(require_installed_llama().path), "download", *source, "--no-mmproj"]
+
+
+def _unfinished(folder: Path) -> set[Path]:
+    return {path for pattern in ("*.incomplete", "*.downloadInProgress") for path in folder.rglob(pattern)}
 
 
 def _installed(name: str, version: HubVersion) -> bool:
@@ -260,7 +271,7 @@ def _installed(name: str, version: HubVersion) -> bool:
         return installed_drafter(f"{name}/{version.files[0]}") is not None
     file = Path(version.files[0]).name
     return any(
-        model.installed and model.repository.casefold() == name.casefold() and model.entry.source.get("file") == file
+        model.repository.casefold() == name.casefold() and model.entry.source.get("file") == file
         for model in list_local_models()
     )
 

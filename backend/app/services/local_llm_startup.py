@@ -7,19 +7,17 @@ from dataclasses import dataclass, replace
 import httpx
 from backend.app.core.capabilities import CapabilityFlags, HardwareProfile
 from backend.app.core.settings import Settings, load_settings
-from backend.app.hardware.preflight import PreflightResult
-from backend.app.models.catalog import ModelCatalogError
 from backend.app.models.llm_profiles import (
     LLMServeProfileResolution,
     openai_api_base,
     resolve_llm_serve_profile,
     server_origin,
 )
-from backend.app.models.llm_selection import select_llm_model
 from backend.app.runtimes.llm.local_runtime import GenieXLLM, LlamaCppLLM, reply_timeout
 from backend.app.services.geniex_server import load_model
+from backend.app.services.llm_provider_profiles import LLMProviderProfileStore
 from backend.app.services.local_llm_sidecar import LocalLLMSidecarService, LocalLLMSidecarStatus
-from backend.app.services.model_library import ModelChoice, ModelLibrary
+from backend.app.services.model_library import ModelLibrary
 
 _ORIGINAL_GET = httpx.get
 
@@ -37,7 +35,6 @@ class ManagedLocalLLMStartup:
 
 def prepare_managed_local_llm(
     profile: HardwareProfile,
-    preflight: PreflightResult,
     *,
     flags: CapabilityFlags | None = None,
     settings: Settings | None = None,
@@ -54,50 +51,31 @@ def prepare_managed_local_llm(
             degraded_reason="local model disabled",
         )
 
-    try:
-        choice = library.choice() if library else ModelChoice(None)
-        model_id = choice.model.model_id if choice.model else select_llm_model(profile, settings=resolved_settings)
-        resolution = resolve_llm_serve_profile(
-            route,
-            profile,
-            preflight,
-            settings=resolved_settings,
-            flags=flags,
-            model_name=model_id,
-            entry=choice.model.entry if choice.model else None,
-            geniex_unavailable=geniex_unavailable,
-        )
-        cpu_model_id = select_llm_model(
-            HardwareProfile(os_name=profile.os_name, arch=profile.arch), settings=resolved_settings
-        )
-        if choice.model is None and resolution.accelerator == "cpu" and cpu_model_id != model_id:
-            cpu_resolution = resolve_llm_serve_profile(
-                route,
-                profile,
-                preflight,
-                settings=resolved_settings,
-                flags=flags,
-                model_name=cpu_model_id,
-                geniex_unavailable=geniex_unavailable,
-            )
-            # The larger model still answers on the CPU when the smaller one was never downloaded.
-            if resolution.degraded_reason or not cpu_resolution.degraded_reason:
-                resolution = cpu_resolution
-        if library:
-            resolution = library.configure(resolution)
-        if drafter_unavailable and resolution.drafter:
-            resolution = replace(
-                resolution,
-                drafter=None,
-                selected_reason=f"{resolution.selected_reason}; without its drafter: {drafter_unavailable}",
-            )
-        if choice.note:
-            resolution = replace(resolution, selected_reason=f"{resolution.selected_reason}; {choice.note}")
-    except ModelCatalogError as exc:
+    library = library or ModelLibrary(LLMProviderProfileStore(), resolved_settings)
+    choice = library.choice()
+    if choice.model is None:
         return ManagedLocalLLMStartup(
             runtime=None,
-            degraded_reason=str(exc),
+            degraded_reason=f"Degraded-no-local-model-artifact: {choice.note}",
         )
+    resolution = library.configure(
+        resolve_llm_serve_profile(
+            route,
+            choice.model.entry,
+            profile,
+            settings=resolved_settings,
+            flags=flags,
+            geniex_unavailable=geniex_unavailable,
+        )
+    )
+    if drafter_unavailable and resolution.drafter:
+        resolution = replace(
+            resolution,
+            drafter=None,
+            selected_reason=f"{resolution.selected_reason}; without its drafter: {drafter_unavailable}",
+        )
+    if choice.note:
+        resolution = replace(resolution, selected_reason=f"{resolution.selected_reason}; {choice.note}")
     if resolution.degraded_reason:
         return ManagedLocalLLMStartup(
             runtime=None,
@@ -113,7 +91,6 @@ def prepare_managed_local_llm(
         sidecar.stop()
         return prepare_managed_local_llm(
             profile,
-            preflight,
             flags=flags,
             settings=resolved_settings,
             route=route,

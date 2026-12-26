@@ -209,6 +209,17 @@ def test_llama_is_available_when_its_server_answers(server: _Server) -> None:
     assert runtime.reason == "llama.cpp /v1/models reachable"
 
 
+@pytest.mark.parametrize("runtime_type", [LlamaCppLLM, GenieXLLM])
+def test_the_server_is_asked_for_the_model_by_its_own_name(server: _Server, runtime_type: type[LlamaCppLLM]) -> None:
+    # The sidecar reports the library's id, which the server does not answer to.
+    status = _status(base_url=server.url, model_id="org/M-GGUF:UD-Q4_K_M")
+    runtime = runtime_type(model="org/M-GGUF@UD-Q4_K_M", sidecar_status=status)
+    server.replies["/health"] = {}
+
+    assert runtime.is_available(), runtime.reason
+    assert runtime.model == "org/M-GGUF@UD-Q4_K_M"
+
+
 def test_llama_says_why_it_has_no_server() -> None:
     never_started = LlamaCppLLM()
     stopped = LlamaCppLLM(sidecar_status=_status(running=False, degraded_reason="the server stopped"))

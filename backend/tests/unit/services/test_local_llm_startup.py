@@ -7,13 +7,13 @@ import httpx
 import pytest
 from backend.app.core.capabilities import HardwareProfile
 from backend.app.core.settings import Settings
-from backend.app.hardware.preflight import PreflightResult
 from backend.app.models.drafters import make_drafter
 from backend.app.models.llm_profiles import LLMServeProfileResolution
 from backend.app.services import geniex_server, local_llm_startup
 from backend.app.services.llm_provider_profiles import LLMProviderProfileStore
 from backend.app.services.local_llm_startup import prepare_managed_local_llm
 from backend.app.services.model_library import ModelLibrary
+from backend.tests.unit.models.test_library import write_gguf
 
 
 class _Response:
@@ -31,70 +31,21 @@ def _settings(*, use_local_model: bool = True) -> Settings:
     return Settings(use_local_model=use_local_model)
 
 
-def _preflight() -> PreflightResult:
-    return PreflightResult(tokens=[], dll_discovery_log=[], probe_errors={})
+# Stands in for the library where the test replaces how the model is resolved.
+_ANY_MODEL = SimpleNamespace(
+    choice=lambda: SimpleNamespace(model=SimpleNamespace(entry=None), note=None), configure=lambda item: item
+)
 
 
 def test_prepare_managed_local_llm_returns_no_candidate_when_local_model_disabled() -> None:
     result = prepare_managed_local_llm(
         HardwareProfile(os_name="windows", arch="amd64"),
-        _preflight(),
         settings=_settings(use_local_model=False),
     )
 
     assert result.runtime is None
     assert result.sidecar is None
     assert result.degraded_reason == "local model disabled"
-
-
-@pytest.mark.parametrize(
-    ("small_model_downloaded", "expected"),
-    [(True, "assistant-qwen3-4b-q4-portable"), (False, "assistant-qwen3-8b-q5-balanced")],
-)
-def test_cuda_host_served_by_cpu_drops_to_the_default_model_when_downloaded(
-    monkeypatch, tmp_path: Path, small_model_downloaded: bool, expected: str
-) -> None:
-    def resolve(*args, **kwargs):
-        missing = kwargs["model_name"] == "assistant-qwen3-4b-q4-portable" and not small_model_downloaded
-        return LLMServeProfileResolution(
-            model_id=kwargs["model_name"], route="voice_chat", serve_profile_id="linux_amd64_cpu",
-            local_model_path=tmp_path / "model.gguf", binary_path=tmp_path / "llama-server",
-            base_url="http://127.0.0.1:8080", accelerator="cpu", launch={"gpu_layers": 0}, generation_defaults={},
-            selected_reason="selected current-host CPU serve profile linux_amd64_cpu",
-            degraded_reasons=["Degraded-no-local-model-artifact"] if missing else [],
-        )
-
-    monkeypatch.setattr(local_llm_startup, "resolve_llm_serve_profile", resolve)
-    stopped = SimpleNamespace(running=False, degraded_reason="not started", last_error=None)
-    monkeypatch.setattr(
-        local_llm_startup, "LocalLLMSidecarService", lambda: SimpleNamespace(start=lambda _resolution: stopped)
-    )
-
-    result = prepare_managed_local_llm(
-        HardwareProfile(os_name="linux", arch="amd64", gpu_available=True, gpu_vendor="nvidia", cuda_available=True),
-        _preflight(),
-        settings=_settings(),
-    )
-
-    assert result.resolution is not None
-    assert result.resolution.model_id == expected
-    assert result.degraded_reason == "not started"
-
-
-def test_prepare_managed_local_llm_degrades_when_model_override_is_unknown() -> None:
-    result = prepare_managed_local_llm(
-        HardwareProfile(os_name="linux", arch="arm64"),
-        _preflight(),
-        settings=Settings(
-            use_local_model=True,
-            llm_model_id="nonexistent-model",
-        ),
-    )
-
-    assert result.runtime is None
-    assert result.sidecar is None
-    assert result.resolution is None
-    assert result.degraded_reason == "model 'nonexistent-model' not found in family 'llm'"
 
 
 @pytest.mark.parametrize(("models", "ready"), [({"data": []}, True), ({}, False)])
@@ -219,9 +170,9 @@ def test_prepare_managed_local_llm_falls_back_to_llama_when_geniex_fails(
 
     startup = prepare_managed_local_llm(
         HardwareProfile(os_name="windows", arch="arm64"),
-        _preflight(),
         settings=_settings(),
         readiness_probe=lambda *_args: (True, "ready"),
+        library=_ANY_MODEL,
     )
 
     if fallback_reason is None:
@@ -262,8 +213,8 @@ def test_a_drafter_the_server_cannot_load_leaves_the_model_answering_alone(monke
     )
 
     startup = prepare_managed_local_llm(
-        HardwareProfile(os_name="windows", arch="amd64"), _preflight(), settings=_settings(),
-        library=SimpleNamespace(choice=lambda: SimpleNamespace(model=None, note=None), configure=lambda item: item),
+        HardwareProfile(os_name="windows", arch="amd64"), settings=_settings(),
+        library=_ANY_MODEL,
         readiness_probe=lambda *_args: (True, "ready"),
     )
 
@@ -275,10 +226,17 @@ def test_a_drafter_the_server_cannot_load_leaves_the_model_answering_alone(monke
     assert "without its drafter: bad head" in startup.resolution.selected_reason
 
 
-def test_a_chosen_model_that_was_removed_gives_way_to_the_standard_one(monkeypatch, tmp_path: Path) -> None:
+@pytest.mark.parametrize("default_downloaded", [True, False])
+def test_a_chosen_model_that_was_removed_gives_way_to_the_default(
+    monkeypatch, tmp_path: Path, default_downloaded: bool
+) -> None:
+    monkeypatch.setenv("LLAMA_CACHE", str(tmp_path / "hub"))
+    monkeypatch.setenv("GENIEX_DATADIR", str(tmp_path / "geniex"))
+    if default_downloaded:
+        snapshot = tmp_path / "hub" / "models--unsloth--Qwen3.5-2B-GGUF" / "snapshots" / "abc"
+        write_gguf(snapshot / "Qwen3.5-2B-Q4_K_M.gguf")
     store = LLMProviderProfileStore(tmp_path / "operator.sqlite", tmp_path / ".env")
     store.choose_model("org/Removed:Q4_K_M")
-    settings = Settings(use_local_model=True, llm_model_id=None)
     monkeypatch.setattr(
         local_llm_startup,
         "LocalLLMSidecarService",
@@ -288,12 +246,16 @@ def test_a_chosen_model_that_was_removed_gives_way_to_the_standard_one(monkeypat
     )
 
     result = prepare_managed_local_llm(
-        HardwareProfile(os_name="windows", arch="amd64"),
-        _preflight(),
-        settings=settings,
-        library=ModelLibrary(store, settings),
+        HardwareProfile(os_name="linux", arch="arm64"),
+        settings=_settings(),
+        library=ModelLibrary(store, _settings()),
     )
 
-    assert result.resolution is not None
-    assert result.resolution.model_id == "assistant-qwen3-4b-q4-portable"
-    assert "org/Removed:Q4_K_M; using the standard model" in result.resolution.selected_reason
+    assert result.runtime is None
+    if default_downloaded:
+        assert result.resolution is not None
+        assert result.resolution.model_id == "unsloth/Qwen3.5-2B-GGUF:Q4_K_M"
+        assert "org/Removed:Q4_K_M; using the default model" in result.resolution.selected_reason
+    else:
+        assert result.resolution is None
+        assert "Qwen3.5-2B-GGUF:Q4_K_M is not downloaded" in str(result.degraded_reason)

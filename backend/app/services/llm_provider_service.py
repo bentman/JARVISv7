@@ -89,7 +89,6 @@ def prepare_llm_providers(
                 managed_settings = replace(resolved_settings, use_local_model=True)
             startup = prepare_managed_local_llm(
                 hardware_profile,
-                preflight,
                 flags=flags,
                 settings=managed_settings,
                 library=ModelLibrary(profile_store, managed_settings),

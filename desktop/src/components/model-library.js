@@ -13,7 +13,6 @@ export const FIT_TEXT = {
   too_large: "Too big for this computer",
 };
 const STORE_TEXT = {
-  jarvis: "JARVIS models folder",
   huggingface: "Hugging Face cache",
   geniex: "GenieX store",
 };
@@ -51,7 +50,6 @@ export function formatSize(bytes) {
 }
 
 function modelBadge(model, payload) {
-  if (!model.installed) return statusBadge("Not downloaded", "idle");
   if (model.model_id === payload.loaded_model_id) return statusBadge("Answering", "ready");
   if (model.model_id === payload.selected_model_id) return statusBadge("Chosen", "running");
   return null;
@@ -82,7 +80,7 @@ function modelFacts(model, payload, openFolder, memory) {
     ["Type", [model.architecture, model.size_label, model.expert_count && `${model.expert_count} experts`].filter(Boolean).join(", ")],
     ["Made from", (model.base_models || []).join(", ")],
     ["License", model.license],
-    ["Stored in", model.installed && STORE_TEXT[model.store]],
+    ["Stored in", STORE_TEXT[model.store]],
     ["Path", model.shown_path && pathButton(model, payload, openFolder)],
   ];
   return facts(entries.filter(([, value]) => value));
@@ -283,25 +281,26 @@ export function createModelLibrary(initial, handlers, callbacks = {}) {
 
   const detail = (model) => {
     const memory = element("span", FIT_TEXT[model.fit] || model.fit);
-    drafters = model.installed ? drafterChoices(model, memory) : null;
+    drafters = drafterChoices(model, memory);
     drafterList = drafters?.load();
     const chosen = model.model_id === payload.selected_model_id;
     const inUse = chosen || model.model_id === payload.loaded_model_id;
-    const use = !model.installed ? button("Download", {
-      variant: "primary",
+    const getForNpu = model.npu_download && button("Get for NPU", {
       focusKey: "model:download",
+      title: "GenieX needs its own copy to run this model on the NPU; until then it runs on the CPU",
       disabled: callbacks.downloading?.(),
       onClick: () => callbacks.onDownload?.(model),
-    }) : button(model.model_id === payload.loaded_model_id && chosen ? "In use" : chosen ? "Chosen" : "Use this model", {
+    });
+    const use = button(model.model_id === payload.loaded_model_id && chosen ? "In use" : chosen ? "Chosen" : "Use this model", {
       variant: "primary",
       focusKey: "model:use",
-      disabled: chosen || payload.fixed_by_environment,
+      disabled: chosen,
       onClick: () => choose(model),
     });
     const heading = element("div", "", "model-heading");
     const title = element("div");
     title.append(element("h3", model.title), element("p", model.repository, "panel-help"));
-    heading.append(title, use);
+    heading.append(title, getForNpu ? buttonRow(getForNpu, use) : use);
     return [
       heading,
       status,
@@ -315,14 +314,14 @@ export function createModelLibrary(initial, handlers, callbacks = {}) {
         }
       }, memory),
       drafters?.node,
-      model.installed && settingsForm(model, handlers, {
+      settingsForm(model, handlers, {
         onRestartRequired: callbacks.onRestartRequired,
         onSaved: (updated) => {
           payload = updated;
           drafters?.load();
         },
       }),
-      model.installed && buttonRow(button("Delete from this computer", {
+      buttonRow(button("Delete from this computer", {
         variant: "danger",
         focusKey: "model:delete",
         disabled: inUse,
@@ -339,7 +338,6 @@ export function createModelLibrary(initial, handlers, callbacks = {}) {
       models.find((model) => model.model_id === payload.selected_model_id) ||
       models[0];
     const notes = [
-      payload.fixed_by_environment && "LLM_MODEL_ID in .env sets the model. Clear it there to choose one here.",
       payload.note && `${payload.note.charAt(0).toUpperCase()}${payload.note.slice(1)}.`,
       callbacks.firstAnswer && `${callbacks.firstAnswer} answers first in Connections, so these models are used only if it fails.`,
     ].filter(Boolean).map((text) => element("p", text, "panel-help"));
