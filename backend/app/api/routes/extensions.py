@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import asdict
-from typing import Any, TypeVar
+from typing import TypeVar
 
 from backend.app.actions import catalog
 from backend.app.api.dependencies import (
@@ -12,44 +13,23 @@ from backend.app.api.dependencies import (
 from backend.app.api.schemas.extensions import (
     ExtensionBodyResponse,
     ExtensionCatalogResponse,
+    ExtensionCredentialRequest,
     ExtensionDefinitionResponse,
     ExtensionErrorListResponse,
+    ExtensionInputRequest,
+    ExtensionInvocationRequest,
+    ExtensionOAuthCompletionRequest,
     ExtensionResponse,
     ExtensionStateRequest,
 )
 from backend.app.services.capability_service import CapabilityService, execute_operator_action
 from backend.app.services.extension_service import ExtensionService, ExtensionServiceError
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
-from pydantic import BaseModel, ConfigDict, Field
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/extensions")
 
 T = TypeVar("T")
-
-
-class ExtensionInvocation(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    capability_id: str = Field(min_length=1, max_length=64)
-    arguments: dict[str, Any] = Field(default_factory=dict)
-
-
-class ExtensionInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    request_id: str = Field(min_length=1, max_length=64)
-    answer: dict[str, Any]
-
-
-class ExtensionCredential(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    name: str = Field(min_length=1, max_length=64)
-    secret: str = Field(min_length=1, max_length=8000)
-
-
-class ExtensionOAuthCompletion(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    code: str = Field(min_length=1, max_length=4000)
-    state: str = Field(min_length=1, max_length=512)
-    iss: str | None = Field(default=None, min_length=1, max_length=512)
 
 
 def get_runtime(request: Request):
@@ -65,7 +45,7 @@ def list_extension_runs(service=Depends(get_runtime)):
 
 
 @router.post("/runs/{run_id}/input")
-def answer_extension_input(run_id: str, payload: ExtensionInput, service=Depends(get_runtime)):
+def answer_extension_input(run_id: str, payload: ExtensionInputRequest, service=Depends(get_runtime)):
     try:
         service.answer(run_id, payload.request_id, payload.answer)
         return {"accepted": True}
@@ -79,7 +59,7 @@ def read_extension_runtime(extension_id: str, service=Depends(get_runtime)):
 
 
 @router.post("/{extension_id}/invoke")
-def invoke_extension(extension_id: str, payload: ExtensionInvocation, service=Depends(get_runtime)):
+def invoke_extension(extension_id: str, payload: ExtensionInvocationRequest, service=Depends(get_runtime)):
     try:
         return asdict(service.invoke(extension_id, payload.capability_id, payload.arguments))
     except ValueError as exc:
@@ -87,7 +67,7 @@ def invoke_extension(extension_id: str, payload: ExtensionInvocation, service=De
 
 
 @router.post("/{extension_id}/credentials")
-def write_extension_credential(extension_id: str, payload: ExtensionCredential, service=Depends(get_runtime)):
+def write_extension_credential(extension_id: str, payload: ExtensionCredentialRequest, service=Depends(get_runtime)):
     try:
         service.credential(extension_id, payload.name, payload.secret)
         return {"stored": True}
@@ -113,7 +93,7 @@ def start_extension_oauth(extension_id: str, service=Depends(get_runtime)):
 
 @router.post("/{extension_id}/oauth/complete")
 def complete_extension_oauth(
-    extension_id: str, payload: ExtensionOAuthCompletion, service=Depends(get_runtime)
+    extension_id: str, payload: ExtensionOAuthCompletionRequest, service=Depends(get_runtime)
 ):
     try:
         return service.oauth_complete(extension_id, payload.code, payload.state, payload.iss)
@@ -152,6 +132,7 @@ def _execute(operation: Callable[[], T]) -> T:
     except ExtensionServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail()) from exc
     except Exception as exc:
+        logger.exception("extension operation failed")
         raise HTTPException(
             status_code=500,
             detail={"error": "internal_error", "message": "extension operation failed"},

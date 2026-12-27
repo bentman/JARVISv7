@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from backend.app.artifacts.storage import write_text_atomic
 from backend.app.core.paths import REPO_ROOT
 
 DAEMON_SERVICE = "jarvisv7-backend"
@@ -131,9 +132,9 @@ class DaemonRegistry:
             owner={"state": "owned", "lock_file": str(self.lock_path), "hostname": socket.gethostname()},
             health={"status": "ok", "service": DAEMON_SERVICE},
         )
-        self.metadata_path.write_text(
+        write_text_atomic(
+            self.metadata_path,
             json.dumps(metadata.to_json(), indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
         )
         return metadata
 

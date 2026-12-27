@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Callable
 from dataclasses import asdict
@@ -9,6 +10,8 @@ from backend.app.artifacts.storage import append_action_event
 from backend.app.extensions.discovery import DefinitionManifest
 from backend.app.extensions.lifecycle import HOOK_EVENTS, HookDefinition
 from backend.app.services.capability_service import CapabilityService
+
+logger = logging.getLogger(__name__)
 
 
 class HookRunner:
@@ -62,6 +65,7 @@ class HookRunner:
                     else:
                         raise ValueError("inline hooks require an application-owned record_event handler")
                 except Exception:
+                    logger.warning("hook %s failed for event %s", manifest.local_id, event, exc_info=True)
                     results.append({"hook_id": manifest.local_id, "event": event, "status": "failure"})
             for record in results:
                 self._append_evidence({"kind": "hook_event", "record": record, **context})

@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import argparse
-import io
 import json
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
@@ -360,21 +360,25 @@ def _download_url_zip(entry: ModelEntry, dry_run: bool) -> list[str]:
             return [str(item) for item in required_files if isinstance(item, str)]
         return ["<archive-extracted>"]
 
-    with httpx.Client(follow_redirects=True, timeout=300.0) as client:
-        response = client.get(url)
-        response.raise_for_status()
-        payload = response.content
-
     extracted: list[str] = []
-    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
-        targets = _validated_zip_file_targets(archive)
-        entry.local_path.mkdir(parents=True, exist_ok=True)
-        for member, target_name in targets:
-            target = entry.local_path / target_name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with archive.open(member) as source, target.open("wb") as destination:
-                shutil.copyfileobj(source, destination)
-            extracted.append(target_name.as_posix())
+    with (
+        tempfile.TemporaryFile() as temp_zip,
+        httpx.Client(follow_redirects=True, timeout=300.0) as client,
+    ):
+        with client.stream("GET", url) as response:
+            response.raise_for_status()
+            for chunk in response.iter_bytes():
+                temp_zip.write(chunk)
+        temp_zip.seek(0)
+        with zipfile.ZipFile(temp_zip) as archive:
+            targets = _validated_zip_file_targets(archive)
+            entry.local_path.mkdir(parents=True, exist_ok=True)
+            for member, target_name in targets:
+                target = entry.local_path / target_name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(member) as source, target.open("wb") as destination:
+                    shutil.copyfileobj(source, destination)
+                extracted.append(target_name.as_posix())
 
     if not extracted:
         raise RuntimeError(f"zip source for model '{entry.name}' extracted no files")

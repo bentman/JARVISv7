@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -52,7 +53,7 @@ class ExtensionOverlayStore:
         if not self.available():
             return {}
         try:
-            with self._connect() as connection:
+            with contextlib.closing(self._connect()) as connection, connection:
                 rows = connection.execute(
                     "SELECT extension_id, state, trust FROM extension_overlay"
                 ).fetchall()
@@ -63,7 +64,7 @@ class ExtensionOverlayStore:
     def read(self, extension_id: str) -> ExtensionOverlay | None:
         if not self.available():
             return None
-        with self._connect() as connection:
+        with contextlib.closing(self._connect()) as connection, connection:
             row = connection.execute(
                 "SELECT * FROM extension_overlay WHERE extension_id = ?", (extension_id,)
             ).fetchone()
@@ -83,7 +84,7 @@ class ExtensionOverlayStore:
         if state not in EXTENSION_STATES:
             raise ExtensionError(f"state must be one of: {', '.join(sorted(EXTENSION_STATES))}")
         now = datetime.now(UTC).isoformat()
-        with self._connect() as connection:
+        with contextlib.closing(self._connect()) as connection, connection:
             row = connection.execute(
                 "SELECT * FROM extension_overlay WHERE extension_id = ?", (extension_id,)
             ).fetchone()
@@ -121,7 +122,7 @@ class ExtensionOverlayStore:
     def events(self, extension_id: str, *, limit: int = 20) -> list[dict[str, object]]:
         if not self.available():
             return []
-        with self._connect() as connection:
+        with contextlib.closing(self._connect()) as connection, connection:
             rows = connection.execute(
                 "SELECT prior_state, resulting_state, reason, occurred_at FROM extension_event"
                 " WHERE extension_id = ? ORDER BY event_id DESC LIMIT ?",

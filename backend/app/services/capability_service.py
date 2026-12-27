@@ -637,6 +637,25 @@ class CapabilityService:
         )
         return True
 
+    def cancel_capability(self, capability_id: str) -> bool:
+        with self._lock:
+            proposal_ids = [
+                proposal_id
+                for proposal_id, operation in self._active.items()
+                if operation.capability_id == capability_id
+            ]
+            if not proposal_ids:
+                proposal_ids = [
+                    proposal_id
+                    for proposal_id, pending in self._pending.items()
+                    if pending.proposal.capability_id == capability_id and not pending.decided
+                ]
+        cancelled = False
+        for proposal_id in proposal_ids:
+            if self.cancel(proposal_id):
+                cancelled = True
+        return cancelled
+
     def pending(self) -> list[PendingApprovalView]:
         with self._lock:
             self._evict_expired()

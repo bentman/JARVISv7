@@ -313,6 +313,10 @@ async def lifespan(app: FastAPI):
             model_downloads.cancel()
         stop_resident_audio_stream(state)
         stop_managed_local_llm(state)
+        llm = getattr(state, "llm", None)
+        close_llm = getattr(llm, "close", None)
+        if callable(close_llm):
+            close_llm()
 
 
 def install_capability_error_handler(app: FastAPI) -> None:

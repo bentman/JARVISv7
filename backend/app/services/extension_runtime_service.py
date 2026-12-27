@@ -553,8 +553,13 @@ class ExtensionRuntimeService:
                 # The open connection (if any) belongs to the definition that just changed -
                 # a still-running process for the old command/URL must not keep serving
                 # calls under a definition it no longer matches.
-                self._sessions.close(identifier)
+                confirmed = self._sessions.close(identifier)
                 self._mcp_call_context.pop(identifier, None)
+                if not confirmed:
+                    raise ValueError(
+                        "The definition was saved, but the existing connection could not be "
+                        "confirmed closed and may still be running."
+                    )
             elif family == "acp":
                 # Same reasoning as the mcp branch above: a still-running agent process
                 # for the old argv/boundary must not keep serving prompts under a
@@ -565,8 +570,13 @@ class ExtensionRuntimeService:
                 # session_id}`), so closing the one bare `identifier` would not match
                 # any of them - close_prefix closes every conversation's connection
                 # for this agent instead.
-                self._sessions.close_prefix(f"{identifier}:")
+                confirmed = self._sessions.close_prefix(f"{identifier}:")
                 self._forget_acp_session_ids(identifier)
+                if not confirmed:
+                    raise ValueError(
+                        "The definition was saved, but one or more existing connections could not "
+                        "be confirmed closed and may still be running."
+                    )
         self.actions.refresh()
         return {
             "extension_id": f"{family}:{local_id}",
@@ -574,21 +584,39 @@ class ExtensionRuntimeService:
             "fingerprint": definition_fingerprint(manifest),
         }
 
-    def delete_definition(self, family: str, local_id: str) -> dict[str, Any]:
+    def delete_definition(
+        self, family: str, local_id: str, *, expected_fingerprint: str | None = None
+    ) -> dict[str, Any]:
+        definition_family = self._definition_family(family)
         path = self._definition_path(family, local_id)
         if not path.is_file():
             raise ValueError("unknown operator definition")
+        if expected_fingerprint is not None:
+            current = parse_definition_manifest(
+                definition_family, path.read_text(encoding="utf-8"), str(path),
+                "data/extensions", "operator",
+            )
+            if definition_fingerprint(current) != expected_fingerprint:
+                raise ValueError(
+                    "the definition changed since it was read; reload before deleting"
+                )
         path.unlink()
         identifier = f"{family}:{local_id}"
+        confirmed = True
         if family == "mcp":
             self.snapshots.delete(identifier)
             self._snapshots.pop(identifier, None)
-            self._sessions.close(identifier)
+            confirmed = self._sessions.close(identifier)
             self._mcp_call_context.pop(identifier, None)
         elif family == "acp":
-            self._sessions.close_prefix(f"{identifier}:")
+            confirmed = self._sessions.close_prefix(f"{identifier}:")
             self._forget_acp_session_ids(identifier)
         self.actions.refresh()
+        if not confirmed:
+            raise ValueError(
+                "The definition was removed, but the existing connection could not be "
+                "confirmed closed and may still be running."
+            )
         return {"extension_id": identifier, "removed": True}
 
     def _forget_acp_session_ids(self, identifier: str) -> None:
@@ -614,13 +642,17 @@ class ExtensionRuntimeService:
             for _ in self._operations_for(manifest):
                 break
 
-    def write_skill(self, local_id: str, body: str) -> dict[str, Any]:
+    def write_skill(
+        self, local_id: str, body: str, *, expected_fingerprint: str | None = None
+    ) -> dict[str, Any]:
         """Create or replace an operator-owned skill.
 
         The manifest is parsed before it is written, so a skill that declares authority or
         malformed frontmatter is refused with its reason instead of landing on disk and
         failing at discovery.
         """
+        import hashlib
+
         from backend.app.extensions.skills import (
             SKILL_MANIFEST,
             operator_skills_directory,
@@ -636,12 +668,27 @@ class ExtensionRuntimeService:
         if application.is_file():
             raise ValueError("an application skill owns this id")
         directory = operator_skills_directory(self.data_dir) / local_id
+        manifest_path = directory / SKILL_MANIFEST
+        if expected_fingerprint is not None:
+            if not manifest_path.is_file():
+                raise ValueError("the skill being edited no longer exists; reload before saving")
+            current = hashlib.sha256(manifest_path.read_text(encoding="utf-8").encode("utf-8")).hexdigest()
+            if current != expected_fingerprint:
+                raise ValueError("the skill changed since it was read; reload before saving")
         directory.mkdir(parents=True, exist_ok=True)
-        (directory / SKILL_MANIFEST).write_text(body, encoding="utf-8")
+        write_text_atomic(manifest_path, body)
         self.actions.refresh()
-        return {"extension_id": f"skill:{local_id}", "source": str(directory / SKILL_MANIFEST)}
+        return {
+            "extension_id": f"skill:{local_id}",
+            "source": str(manifest_path),
+            "fingerprint": hashlib.sha256(body.encode("utf-8")).hexdigest(),
+        }
 
-    def delete_skill(self, local_id: str) -> dict[str, Any]:
+    def delete_skill(
+        self, local_id: str, *, expected_fingerprint: str | None = None
+    ) -> dict[str, Any]:
+        import hashlib
+
         from backend.app.extensions.skills import SKILL_MANIFEST, operator_skills_directory
 
         if not SAFE_LOCAL_ID.match(local_id):
@@ -649,6 +696,10 @@ class ExtensionRuntimeService:
         manifest = operator_skills_directory(self.data_dir) / local_id / SKILL_MANIFEST
         if not manifest.is_file():
             raise ValueError("unknown operator skill")
+        if expected_fingerprint is not None:
+            current = hashlib.sha256(manifest.read_text(encoding="utf-8").encode("utf-8")).hexdigest()
+            if current != expected_fingerprint:
+                raise ValueError("the skill changed since it was read; reload before deleting")
         manifest.unlink()
         directory = manifest.parent
         if not any(directory.iterdir()):

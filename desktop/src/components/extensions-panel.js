@@ -1746,7 +1746,7 @@ function renderDetail(state) {
     list.className = "panel-list";
     for (const capability of requested) {
       const item = document.createElement("li");
-      appendText(item, capability);
+      appendText(item, humanize(capability));
       list.appendChild(item);
     }
     block.appendChild(list);

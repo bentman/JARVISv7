@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
+from backend.app.artifacts.storage import write_text_atomic
 from backend.app.core.paths import REPO_ROOT
 
 
@@ -106,6 +109,10 @@ class OperatorConfigService:
                 continue
             if spec.secret and value == SECRET_SENTINEL:
                 continue
+            validation_error = _validate_operator_value(key, value)
+            if validation_error is not None:
+                rejected.append(OperatorConfigRejectedFieldView(key=key, reason=validation_error))
+                continue
             accepted[key] = value
 
         lines = self._lines(env_file)
@@ -130,7 +137,7 @@ class OperatorConfigService:
                 written.append(key)
 
         if written:
-            env_file.write_text("".join(rewritten), encoding="utf-8")
+            write_text_atomic(env_file, "".join(rewritten))
         return OperatorConfigWriteView(written=written, rejected=rejected)
 
     def _lines(self, env_file: Path) -> list[str]:
@@ -170,3 +177,41 @@ def _replace_env_line(line: str, value: str) -> str:
     key, _old_value = line.split("=", 1)
     newline = "\r\n" if line.endswith("\r\n") else "\n" if line.endswith("\n") else ""
     return f"{key}={value}{newline}"
+
+
+_BOOL_VALUES = frozenset({"1", "0", "true", "false", "yes", "no", "on", "off"})
+
+
+def _validate_operator_value(key: str, value: str) -> str | None:
+    stripped = value.strip()
+    if not stripped:
+        return None
+    if key in {"USE_SEARXNG", "USE_DDGS", "USE_TAVILY"}:
+        return None if stripped.lower() in _BOOL_VALUES else "invalid_boolean"
+    if key in {"SEARXNG_PORT", "REDIS_PORT"}:
+        try:
+            port = int(stripped)
+        except ValueError:
+            return "invalid_port"
+        return None if 1 <= port <= 65535 else "invalid_port"
+    if key == "REDIS_DB":
+        try:
+            return None if int(stripped) >= 0 else "invalid_integer"
+        except ValueError:
+            return "invalid_integer"
+    if key == "REDIS_MAX_CONNECTIONS":
+        try:
+            return None if int(stripped) >= 1 else "invalid_integer"
+        except ValueError:
+            return "invalid_integer"
+    if key == "REDIS_SOCKET_TIMEOUT":
+        try:
+            timeout = float(stripped)
+        except ValueError:
+            return "invalid_number"
+        return None if math.isfinite(timeout) and timeout > 0 else "invalid_number"
+    if key == "SEARXNG_BASE_URL":
+        parsed = urlsplit(stripped)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            return "invalid_url"
+    return None

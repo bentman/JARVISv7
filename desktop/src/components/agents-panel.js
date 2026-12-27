@@ -2,7 +2,7 @@ import { capabilityTitle, formatActionTime, groupAuditRecords, renderAuditSteps 
 import { ACTIVE_RUN_STATUSES, appendRunControls } from "./run-request.js";
 import { confirmDestructive } from "./ui/confirm.js";
 import { appendText, button, buttonRow, details, facts, field, listRow, option, statusBadge } from "./ui/dom.js";
-import { errorMessage, isConflict, statusState, statusText } from "./ui/format.js";
+import { errorMessage, humanize, isConflict, statusState, statusText } from "./ui/format.js";
 import { createPanelLifecycle, messageRegion, renderPanelHeader, section, sectionState, splitView } from "./ui/panel.js";
 import { VERB } from "./ui/vocabulary.js";
 
@@ -234,7 +234,7 @@ export function agentStateNotice(enabled) {
 }
 
 export function handoffStatusText(activeAgent) {
-  return activeAgent ? `Talking to ${activeAgent.display_name || activeAgent.profile_id}` : "";
+  return activeAgent ? `Talking to ${activeAgent.display_name || humanize(activeAgent.profile_id)}` : "";
 }
 
 export function createHandoffStatus({ label, endButton, openButton = null, openAgent = null, endHandoff, onEnded, onError }) {
@@ -1066,7 +1066,7 @@ function renderToolChoices(state) {
     ...state.tools,
     ...state.form.capability_ids
       .filter((id) => !known.has(id))
-      .map((id) => ({ capability_id: id, label: id, needs_approval: false, available: false })),
+      .map((id) => ({ capability_id: id, label: humanize(id), needs_approval: false, available: false })),
   ];
   if (state.toolsError) appendText(tools, state.toolsError, "p", "panel-error");
   if (!choices.length) {

@@ -256,17 +256,24 @@ def _recommended(versions: list[HubVersion], profile: HardwareProfile) -> HubVer
 
 def _remote_details(repository: str, revision: str, file: str, token: str | bool) -> GgufDetails | None:
     """The version's own description, read from the start of the file without downloading it."""
+    chunks = bytearray()
     try:
-        response = httpx.get(
+        with httpx.stream(
+            "GET",
             hf_hub_url(repository, file, revision=revision),
             headers={**build_hf_headers(token=token), "Range": f"bytes=0-{_HEADER_BYTES - 1}"},
             follow_redirects=True,
             timeout=_TIMEOUT_SECONDS,
-        )
-        response.raise_for_status()
+        ) as response:
+            response.raise_for_status()
+            for chunk in response.iter_bytes():
+                remaining = _HEADER_BYTES - len(chunks)
+                if remaining <= 0:
+                    break
+                chunks.extend(chunk[:remaining])
     except httpx.HTTPError:
         return None
-    return parse_gguf_header(response.content)
+    return parse_gguf_header(bytes(chunks))
 
 
 def _describes_companion(info: Any) -> bool:

@@ -589,6 +589,7 @@ test("the readiness panel must render family readiness", async () => {
     
     const sttRow = familyRows.find(n => n.dataset && n.dataset.family === "stt");
     assert.ok(sttRow, "STT family row must be rendered");
+    assert.ok(!familyRows.some((n) => n.dataset && n.dataset.family === "ptt"), "readiness panel must not invent a PTT row");
     assert.ok(findElement(sttRow, (n) => n.className === "family-reason" && n.textContent === "missing model"), "an unready family must show its reason");
     assert.equal(familyRows.find((n) => n.dataset.family === "tts").dataset.readinessState, "failed", "CPU voice output must not hide the backend's readiness");
     assert.ok(!findElement(familyRows.find((n) => n.dataset.family === "llm"), (n) => n.className === "family-reason"), "a ready family needs no explanation");

@@ -8,10 +8,7 @@ const FAMILY_LABELS = {
   tts: "Voice output",
   llm: "Language model",
   wake: "Wake word",
-  ptt: "Push to talk",
 };
-
-const FAILED_REASON_TOKENS = ["MISSING", "unavailable"];
 
 function orderedFamilies(families) {
   const entries = families || {};
@@ -24,9 +21,7 @@ function orderedFamilies(families) {
 }
 
 function classifyFamily(family) {
-  if (family?.ready) return "ready";
-  const reason = String(family?.reason || "");
-  return FAILED_REASON_TOKENS.some((token) => reason.includes(token)) ? "failed" : "degraded";
+  return family?.ready ? "ready" : "failed";
 }
 
 function appendFamilyRow(family, listEl) {
@@ -44,19 +39,6 @@ function appendFamilyRow(family, listEl) {
   listEl.appendChild(item);
 }
 
-function readinessRows(families) {
-  const rows = orderedFamilies(families);
-  const ptt = {
-    family: "ptt",
-    runtime: "microphone",
-    ready: true,
-    reason: "Manual push-to-talk capture is available from the desktop voice controls.",
-  };
-  const llmIndex = rows.findIndex((family) => family?.family === "llm");
-  rows.splice(llmIndex >= 0 ? llmIndex + 1 : 0, 0, ptt);
-  return rows;
-}
-
 export function renderReadiness(readinessPayload, containerEl) {
   if (!containerEl) return;
 
@@ -71,7 +53,7 @@ export function renderReadiness(readinessPayload, containerEl) {
 
   const list = document.createElement("ul");
   list.className = "families readiness-family-list";
-  for (const family of readinessRows(readinessPayload.families)) {
+  for (const family of orderedFamilies(readinessPayload.families)) {
     appendFamilyRow(family, list);
   }
   containerEl.appendChild(list);

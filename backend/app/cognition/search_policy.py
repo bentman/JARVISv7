@@ -61,6 +61,10 @@ class SearchPlan:
 ActionRef = tuple[str, str, str]
 
 
+def contains_secret(text: str, *, extra_values: tuple[str, ...] = ()) -> bool:
+    return bool(_SECRET.search(text) or any(value in text for value in extra_values))
+
+
 class SearchGate:
     """Decides what of a model's search request may leave the computer."""
 
@@ -76,7 +80,7 @@ class SearchGate:
         self.pending_action_ref = None
 
     def has_secret(self, text: str) -> bool:
-        return bool(_SECRET.search(text) or any(value in text for value in self.secret_values))
+        return contains_secret(text, extra_values=self.secret_values)
 
     def settle(self, reply: str) -> tuple[Literal["approved", "denied", "expired"], SearchPlan, ActionRef | None] | None:
         """Resolve a parked query with the next thing the user says."""

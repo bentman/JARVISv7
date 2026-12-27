@@ -4,6 +4,7 @@ from typing import Any
 
 from backend.app.actions import catalog
 from backend.app.agents.registry import AgentProfileError, AgentRegistry, profile_fingerprint
+from backend.app.api.dependencies import get_capability_service
 from backend.app.api.schemas.agents import (
     AgentInvokeRequest,
     AgentInvokeResponse,
@@ -40,20 +41,6 @@ def _get_agent_registry(request: Request) -> AgentRegistry:
             },
         )
     return registry
-
-
-def _get_capability_service(request: Request) -> CapabilityService:
-    state = getattr(request.app.state, "jarvis_state", None)
-    service = getattr(state, "capability_service", None)
-    if service is None:
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "error": "unavailable",
-                "message": "capability service is unavailable",
-            },
-        )
-    return service
 
 
 def _profile_to_response(registry: AgentRegistry, profile: Any) -> AgentProfileResponse:
@@ -94,7 +81,7 @@ def list_agents(
 def create_agent(
     request: AgentProfileWriteRequest,
     registry: AgentRegistry = Depends(_get_agent_registry),
-    service: CapabilityService = Depends(_get_capability_service),
+    service: CapabilityService = Depends(get_capability_service),
 ) -> AgentProfileWriteResponse:
     if request.expected_fingerprint is not None:
         raise HTTPException(
@@ -113,7 +100,7 @@ def update_agent(
     request: AgentProfileWriteRequest,
     profile_id: str = Path(min_length=1, max_length=64),
     registry: AgentRegistry = Depends(_get_agent_registry),
-    service: CapabilityService = Depends(_get_capability_service),
+    service: CapabilityService = Depends(get_capability_service),
 ) -> AgentProfileWriteResponse:
     if request.profile.get("profile_id") != profile_id:
         raise HTTPException(
@@ -140,7 +127,7 @@ def delete_agent(
     profile_id: str = Path(min_length=1, max_length=64),
     expected_fingerprint: str | None = Query(default=None, min_length=1),
     registry: AgentRegistry = Depends(_get_agent_registry),
-    service: CapabilityService = Depends(_get_capability_service),
+    service: CapabilityService = Depends(get_capability_service),
 ) -> dict[str, Any]:
     arguments: dict[str, Any] = {"profile_id": profile_id}
     if expected_fingerprint is not None:
@@ -154,7 +141,7 @@ def delete_agent(
 @router.get("/tools", response_model=AgentToolListResponse)
 def list_agent_tools(
     request: Request,
-    service: CapabilityService = Depends(_get_capability_service),
+    service: CapabilityService = Depends(get_capability_service),
 ) -> AgentToolListResponse:
     """Capabilities an agent profile may allow: the ones the assistant's model may use."""
     runtime = getattr(request.app.state.jarvis_state, "extension_runtime", None)
@@ -177,7 +164,7 @@ def list_agent_tools(
 @router.get("/runs", response_model=AgentRunResponse)
 def list_agent_runs(
     limit: int = Query(default=20, ge=1, le=MAX_AUDIT_LIMIT),
-    service: CapabilityService = Depends(_get_capability_service),
+    service: CapabilityService = Depends(get_capability_service),
 ) -> AgentRunResponse:
     try:
         audit = service.audit(limit=limit)
@@ -205,7 +192,7 @@ def get_agent(
 @router.post("/invoke", response_model=AgentInvokeResponse)
 def invoke_agent(
     request: AgentInvokeRequest,
-    service: CapabilityService = Depends(_get_capability_service),
+    service: CapabilityService = Depends(get_capability_service),
 ) -> AgentInvokeResponse:
     try:
         view = service.invoke_operator_capability(
@@ -238,20 +225,10 @@ def invoke_agent(
 @router.post("/{profile_id}/cancel")
 def cancel_agent(
     profile_id: str = Path(min_length=1, max_length=64),
-    service: CapabilityService = Depends(_get_capability_service),
+    service: CapabilityService = Depends(get_capability_service),
 ) -> dict[str, Any]:
     try:
-        audit = service.audit(limit=50)
+        cancelled = service.cancel_capability(f"agent-invoke-{profile_id}")
     except CapabilityServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail()) from exc
-    capability_id = f"agent-invoke-{profile_id}"
-    for record in audit.records:
-        if record.get("capability_id") == capability_id and record.get("kind") == "action_proposal":
-            proposal_id = record.get("proposal_id")
-            if proposal_id:
-                try:
-                    cancelled = service.cancel(proposal_id)
-                except CapabilityServiceError as exc:
-                    raise HTTPException(status_code=exc.status_code, detail=exc.detail()) from exc
-                return {"profile_id": profile_id, "cancelled": cancelled}
-    return {"profile_id": profile_id, "cancelled": False}
+    return {"profile_id": profile_id, "cancelled": cancelled}

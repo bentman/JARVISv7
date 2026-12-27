@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import asdict
 from typing import TypeVar
@@ -17,6 +18,7 @@ from backend.app.api.schemas.actions import (
 from backend.app.services.capability_service import CapabilityService, CapabilityServiceError
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/actions")
 
 MAX_AUDIT_LIMIT = 100
@@ -30,6 +32,7 @@ def _execute(operation: Callable[[], T]) -> T:
     except CapabilityServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail()) from exc
     except Exception as exc:
+        logger.exception("action operation failed")
         raise HTTPException(
             status_code=500,
             detail={"error": "internal_error", "message": "action operation failed"},

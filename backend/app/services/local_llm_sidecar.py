@@ -198,6 +198,8 @@ class LocalLLMSidecarService:
                     process.wait(timeout=self._stop_timeout_seconds)
             if isinstance(process, OwnedProcess):
                 process.release()
+        if self._last_resolution is not None and self._last_resolution.server == "llama":
+            _preset_path(self._last_resolution.base_url).unlink(missing_ok=True)
         self._process = None
         return self._status(state="stopped", running=False)
 

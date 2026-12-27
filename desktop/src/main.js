@@ -106,17 +106,17 @@ const extensionsPanel = createExtensionsPanel(
     setExtensionState: (...args) => api.setExtensionState(...args),
     getExtensionRuntime: (...args) => api.getExtensionRuntime(...args),
     getExtensionRuns: (...args) => api.getExtensionRuns(...args),
-    invokeExtension: (...args) => api.invokeExtension(...args),
+    invokeExtension: thenRecount((...args) => api.invokeExtension(...args)),
     answerExtensionInput: (...args) => api.answerExtensionInput(...args),
     writeExtensionCredential: (...args) => api.writeExtensionCredential(...args),
-    proposeAction: (...args) => api.proposeAction(...args),
+    proposeAction: thenRecount((...args) => api.proposeAction(...args)),
     getExtensionOauth: (...args) => api.getExtensionOauth(...args),
     startExtensionOauth: (...args) => api.startExtensionOauth(...args),
     completeExtensionOauth: (...args) => api.completeExtensionOauth(...args),
     forgetExtensionOauth: (...args) => api.forgetExtensionOauth(...args),
     disconnectExtension: (...args) => api.disconnectExtension(...args),
-    decideAction: (...args) => api.decideAction(...args),
-    cancelAction: (...args) => api.cancelAction(...args),
+    decideAction: thenRecount((...args) => api.decideAction(...args)),
+    cancelAction: thenRecount((...args) => api.cancelAction(...args)),
   },
   { onClose: () => advancedPanel.requestClose() },
 );
@@ -132,7 +132,7 @@ const agentsPanel = createAgentsPanel(
     listAgents: (...args) => api.listAgents(...args),
     listAgentRuns: (...args) => api.listAgentRuns(...args),
     listAgentTools: (...args) => api.listAgentTools(...args),
-    invokeAgent: (...args) => api.invokeAgent(...args),
+    invokeAgent: thenRecount((...args) => api.invokeAgent(...args)),
     cancelAgent: (...args) => api.cancelAgent(...args),
     createAgent: (...args) => api.createAgent(...args),
     updateAgent: (...args) => api.updateAgent(...args),
@@ -141,11 +141,11 @@ const agentsPanel = createAgentsPanel(
     getExtensions: (...args) => api.getExtensions(...args),
     getExtensionRuntime: (...args) => api.getExtensionRuntime(...args),
     getExtensionRuns: (...args) => api.getExtensionRuns(...args),
-    invokeExtension: (...args) => api.invokeExtension(...args),
+    invokeExtension: thenRecount((...args) => api.invokeExtension(...args)),
     answerExtensionInput: (...args) => api.answerExtensionInput(...args),
     getPendingActions: (...args) => api.getPendingActions(...args),
-    decideAction: (...args) => api.decideAction(...args),
-    cancelAction: (...args) => api.cancelAction(...args),
+    decideAction: thenRecount((...args) => api.decideAction(...args)),
+    cancelAction: thenRecount((...args) => api.cancelAction(...args)),
   },
   { onClose: () => advancedPanel.requestClose() },
 );
@@ -316,6 +316,7 @@ const conversation = createConversation({
   getTurns: (after) => api.getSessionTurns(after),
   decide: async (proposalId, outcome) => {
     await api.decideAction(proposalId, outcome);
+    refreshAdvancedCounts();
     await refreshSessionStatus();
   },
 });

@@ -292,7 +292,7 @@ export function createActionsPanelController(handlers, render = () => undefined)
       return payload;
     } catch (error) {
       if (request !== capabilitiesSequence) return null;
-      state.capabilitiesError = errorMessage(error, "Capabilities are unavailable.");
+      state.capabilitiesError = errorMessage(error, "Actions are unavailable.");
       return null;
     } finally {
       if (request === capabilitiesSequence) {
@@ -681,7 +681,7 @@ function renderDetail(state, groups) {
   ));
   const execution = detail.execution;
   if (execution?.error) appendText(node, execution.error, "p", "panel-error");
-  const entries = [["Reason", detail.reason], ["Decision", AUTHORIZATION_TEXT[detail.outcome] || detail.outcome]];
+  const entries = [["Reason", detail.reason], ["Decision", AUTHORIZATION_TEXT[detail.outcome] || humanize(detail.outcome)]];
   if (detail.expires_at) entries.push(["Expires", formatActionTime(detail.expires_at)]);
   if (execution?.started_at) entries.push(["Started", formatActionTime(execution.started_at)]);
   if (execution?.completed_at) entries.push(["Finished", formatActionTime(execution.completed_at)]);

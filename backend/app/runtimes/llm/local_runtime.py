@@ -70,6 +70,9 @@ class LlamaCppLLM(LLMBase):
         self.generation_defaults = generation_defaults
         self.timeout = reply_timeout(generation_defaults)
 
+    def close(self) -> None:
+        self.client.close()
+
     def is_available(self) -> bool:
         if not self._sidecar_ready():
             return False

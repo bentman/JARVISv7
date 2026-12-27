@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 import threading
@@ -33,19 +34,19 @@ class ExtensionRuns:
             "started_at": utc_now_iso(), "updated_at": utc_now_iso(),
             "events": [], "request": None,
         }
-        with self._connect() as connection:
+        with contextlib.closing(self._connect()) as connection, connection:
             connection.execute("INSERT INTO extension_run VALUES (?, ?)", (run_id, json.dumps(payload)))
         return run_id
 
     def read(self, run_id: str) -> dict[str, Any]:
-        with self._connect() as connection:
+        with contextlib.closing(self._connect()) as connection, connection:
             row = connection.execute("SELECT payload FROM extension_run WHERE run_id = ?", (run_id,)).fetchone()
         if row is None:
             raise ValueError("unknown extension run")
         return json.loads(row[0])
 
     def list(self) -> list[dict[str, Any]]:
-        with self._connect() as connection:
+        with contextlib.closing(self._connect()) as connection, connection:
             rows = connection.execute("SELECT payload FROM extension_run ORDER BY rowid DESC LIMIT 100").fetchall()
         return [json.loads(row[0]) for row in rows]
 
@@ -53,7 +54,7 @@ class ExtensionRuns:
         with self._lock:
             payload = self.read(run_id)
             payload.update(fields, updated_at=utc_now_iso())
-            with self._connect() as connection:
+            with contextlib.closing(self._connect()) as connection, connection:
                 connection.execute("UPDATE extension_run SET payload = ? WHERE run_id = ?", (json.dumps(payload), run_id))
             return payload
 
@@ -113,7 +114,7 @@ class McpSnapshots:
         return sqlite3.connect(self.store.db_path, timeout=10)
 
     def save(self, extension_id: str, snapshot: dict[str, Any]) -> None:
-        with self._connect() as connection:
+        with contextlib.closing(self._connect()) as connection, connection:
             connection.execute(
                 "INSERT INTO mcp_discovery_snapshot VALUES (?, ?, ?) "
                 "ON CONFLICT(extension_id) DO UPDATE SET payload = excluded.payload, "
@@ -122,7 +123,7 @@ class McpSnapshots:
             )
 
     def all(self) -> dict[str, dict[str, Any]]:
-        with self._connect() as connection:
+        with contextlib.closing(self._connect()) as connection, connection:
             rows = connection.execute(
                 "SELECT extension_id, payload, discovered_at FROM mcp_discovery_snapshot"
             ).fetchall()
@@ -138,7 +139,7 @@ class McpSnapshots:
         return result
 
     def delete(self, extension_id: str) -> None:
-        with self._connect() as connection:
+        with contextlib.closing(self._connect()) as connection, connection:
             connection.execute(
                 "DELETE FROM mcp_discovery_snapshot WHERE extension_id = ?", (extension_id,)
             )

@@ -11,7 +11,8 @@ from types import SimpleNamespace
 import pytest
 from backend.app.actions import ActionOperation, ExecutionBoundary, boundaries
 from backend.app.actions.catalog import CapabilityObservation
-from backend.app.api.routes.extensions import ExtensionInput, answer_extension_input
+from backend.app.api.routes.extensions import answer_extension_input
+from backend.app.api.schemas.extensions import ExtensionInputRequest
 from backend.app.conversation.engine import TurnEngine
 from backend.app.conversation.session_manager import SessionManager
 from backend.app.extensions.discovery import definitions_directory
@@ -367,7 +368,7 @@ def test_cancelled_acp_input_returns_conflict_from_the_input_route(
     assert not thread.is_alive()
     with pytest.raises(HTTPException) as response:
         answer_extension_input(
-            run["run_id"], ExtensionInput(request_id=run["request"]["request_id"], answer={"action": "accept"}), runtime
+            run["run_id"], ExtensionInputRequest(request_id=run["request"]["request_id"], answer={"action": "accept"}), runtime
         )
 
     assert response.value.status_code == 409

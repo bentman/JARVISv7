@@ -101,19 +101,21 @@ def run_process(
         _stop_process_tree(process.pid)
         raise
     finally:
-        if cancelled:
-            _stop_process_tree(process.pid)
         try:
-            process.wait(timeout=_STOP_SECONDS)
-        except subprocess.TimeoutExpired:
-            _stop_process_tree(process.pid)
-            process.wait(timeout=_STOP_SECONDS)
-        if not cancelled and (stdout_thread.is_alive() or stderr_thread.is_alive()):
-            _stop_leftover_process_group(process.pid, job)
-        _close_job(job)
-        stdout_thread.join(timeout=_STOP_SECONDS)
-        stderr_thread.join(timeout=_STOP_SECONDS)
-        operation.done.set()
+            if cancelled:
+                _stop_process_tree(process.pid)
+            try:
+                process.wait(timeout=_STOP_SECONDS)
+            except subprocess.TimeoutExpired:
+                _stop_process_tree(process.pid)
+                process.wait(timeout=_STOP_SECONDS)
+            if not cancelled and (stdout_thread.is_alive() or stderr_thread.is_alive()):
+                _stop_leftover_process_group(process.pid, job)
+        finally:
+            _close_job(job)
+            stdout_thread.join(timeout=_STOP_SECONDS)
+            stderr_thread.join(timeout=_STOP_SECONDS)
+            operation.done.set()
 
     if cancelled:
         raise ActionCancelledError(f"action cancelled: {operation.capability_id}")

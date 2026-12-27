@@ -67,3 +67,24 @@ class ExtensionDefinitionResponse(StrictExtensionModel):
     metadata: dict[str, Any]
     definition: dict[str, Any]
     fingerprint: str
+
+
+class ExtensionInvocationRequest(StrictExtensionModel):
+    capability_id: str = Field(min_length=1, max_length=64)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+class ExtensionInputRequest(StrictExtensionModel):
+    request_id: str = Field(min_length=1, max_length=64)
+    answer: dict[str, Any]
+
+
+class ExtensionCredentialRequest(StrictExtensionModel):
+    name: str = Field(min_length=1, max_length=64)
+    secret: str = Field(min_length=1, max_length=8000)
+
+
+class ExtensionOAuthCompletionRequest(StrictExtensionModel):
+    code: str = Field(min_length=1, max_length=4000)
+    state: str = Field(min_length=1, max_length=512)
+    iss: str | None = Field(default=None, min_length=1, max_length=512)

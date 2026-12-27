@@ -8,6 +8,9 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from backend.app.artifacts.storage import write_text_atomic
+from backend.app.cognition.search_policy import contains_secret
+
 MEMORY_NOTE_TOOL = "remember"
 # The notes travel in every prompt, so they have to stay small.
 NOTES_CHARS = 4000
@@ -39,6 +42,8 @@ class MemoryNotes:
         note = " ".join(note.split())
         if not note:
             raise ValueError("There was nothing to remember.")
+        if contains_secret(note):
+            raise ValueError("I don't keep passwords or keys in your memory notes.")
         text = self.text()
         line = f"- {note}"
         if line in text.splitlines():
@@ -57,6 +62,8 @@ class MemoryNotes:
             raise NotesChangedError("The notes changed while you were editing. Reload them and try again.")
         if len(text.strip()) > NOTES_CHARS:
             raise ValueError(f"Keep the notes to {NOTES_CHARS:,} characters.")
+        if contains_secret(text):
+            raise ValueError("I don't keep passwords or keys in your memory notes.")
         self._write(text)
 
     def text(self) -> str:
@@ -69,4 +76,4 @@ class MemoryNotes:
 
     def _write(self, text: str) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(text, encoding="utf-8")
+        write_text_atomic(self.path, text)
