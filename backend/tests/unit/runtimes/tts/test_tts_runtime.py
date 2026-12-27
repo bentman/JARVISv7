@@ -53,7 +53,7 @@ def test_kokoro_speaks_from_the_model_loaded_on_its_device(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, device: str, loaded_with: object
 ) -> None:
     model, voices = tmp_path / "kokoro-v1.0.onnx", tmp_path / "voices-v1.0.bin"
-    spoken: list[tuple[str, str]] = []
+    spoken: list[tuple[str, str, str]] = []
 
     class Kokoro:
         def __init__(self, model_path: str, voices_path: str, session: object = None) -> None:
@@ -63,8 +63,8 @@ def test_kokoro_speaks_from_the_model_loaded_on_its_device(
         def from_session(cls, session: tuple[str, object], voices_path: str) -> Kokoro:
             return cls(session[0], voices_path, session[1])
 
-        def create(self, text: str, *, voice: str) -> tuple[list[float], int]:
-            spoken.append((text, voice))
+        def create(self, text: str, *, voice: str, lang: str = "en-us") -> tuple[list[float], int]:
+            spoken.append((text, voice, lang))
             return [1.0] * 4, 22050
 
     def create_qnn_session(path: Path, *, disable_cpu_fallback: bool) -> tuple[tuple[str, object], str]:
@@ -84,7 +84,7 @@ def test_kokoro_speaks_from_the_model_loaded_on_its_device(
 
     assert (audio.dtype, audio.shape) == (np.dtype("float32"), (4,))
     assert runtime.sample_rate() == 22050
-    assert spoken == [("hello world", "af_heart")]
+    assert spoken == [("hello world", "af_heart", "en-us")]
 
 
 def test_blank_text_is_not_sent_to_the_model(tmp_path: Path) -> None:

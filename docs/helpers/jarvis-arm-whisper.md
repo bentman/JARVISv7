@@ -14,7 +14,7 @@ The helper is intentionally conservative. It does not modify runtime/provider co
 The only intended repo-side handoff artifact from the AMD64 helper is a zip under:
 
 ```text
-docs\temp\
+cache\temp\
 ```
 
 The final ARM64 model identity is:
@@ -47,7 +47,7 @@ For ARM64 runtime validation:
 - Windows ARM64 Snapdragon host.
 - Repo ARM64 environment: `backend\.venv`.
 - QNN provider readiness with `QNNExecutionProvider` and `QnnHtp.dll` available.
-- The prepared zip copied or present under `docs\temp`.
+- The prepared zip copied or present under `cache\temp`.
 
 ## Qualcomm account setup
 
@@ -149,7 +149,7 @@ The helper keeps Qualcomm work outside the repo by default:
 The repo receives only the final zip package:
 
 ```text
-docs\temp\jarvis-whisper-qualcomm-qnn-YYYYMMDDHHMMSS.zip
+cache\temp\jarvis-whisper-qualcomm-qnn-YYYYMMDDHHMMSS.zip
 ```
 
 A package normally includes:

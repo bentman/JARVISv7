@@ -24,10 +24,12 @@ export function statusPollingInterval(isVisible = true) {
 export function createDesktopPolling({
   refreshSessionStatus,
   refreshDesktopStatus,
+  onError = null,
 }) {
   let pollTimer = null;
   let isPollingRunning = false;
   let lastStatusPollAt = 0;
+  let reportedFailure = false;
 
   const isVisible = () => document.visibilityState !== "hidden";
 
@@ -40,7 +42,13 @@ export function createDesktopPolling({
     if (refreshFullStatus) lastStatusPollAt = now;
     try {
       status = refreshFullStatus ? await refreshDesktopStatus() : await refreshSessionStatus();
-    } catch {}
+      reportedFailure = false;
+    } catch (error) {
+      if (!reportedFailure) {
+        reportedFailure = true;
+        onError?.(error);
+      }
+    }
     if (!isPollingRunning) return;
     pollTimer = window.setTimeout(pollDesktopStatus, sessionPollingInterval(status, isVisible()));
   }
@@ -56,6 +64,7 @@ export function createDesktopPolling({
     if (pollTimer) window.clearTimeout(pollTimer);
     isPollingRunning = true;
     lastStatusPollAt = 0;
+    reportedFailure = false;
     if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
       document.removeEventListener("visibilitychange", rescheduleForVisibility);
     }

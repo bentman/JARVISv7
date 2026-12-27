@@ -52,8 +52,7 @@ def derive_stt_device_readiness(
     if _cuda_voice_proven(preflight, profile):
         return ("cuda", True, "ep:CUDAExecutionProvider proven; selecting cuda")
 
-    # x64 Windows DirectML slot remains defined for deterministic ordering,
-    # but current installed provider evidence does not activate it.
+    # x64 Windows DirectML is selected when provider evidence proves it.
     if (
         profile.os_name == "windows"
         and profile.gpu_available

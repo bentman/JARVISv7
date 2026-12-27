@@ -16,7 +16,7 @@
   --text-lg: 1rem;
   --text-xl: 1.25rem;
   --text-2xl: 1.5rem;
-  --compact-xs: calc(var(--text-xs) - 0.0625rem);
+  --compact-xs: var(--text-xs);
   --compact-sm: var(--text-xs);
   --compact-md: var(--text-sm);
   --compact-lg: var(--text-md);

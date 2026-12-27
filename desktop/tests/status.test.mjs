@@ -79,6 +79,51 @@ test("desktop statuses must share one adaptive poll timer", async () => {
   Date.now = originalDateNow;
 });
 
+test("polling reports a failure once per outage and resets after recovery", async () => {
+  const originalDocument = globalThis.document;
+  const originalWindow = globalThis.window;
+  const originalDateNow = Date.now;
+  let scheduled = null;
+  let shouldFail = true;
+  const errors = [];
+  Date.now = () => 1000;
+  globalThis.document = { visibilityState: "visible", addEventListener() {}, removeEventListener() {} };
+  globalThis.window = {
+    setTimeout(callback) {
+      scheduled = callback;
+      return 1;
+    },
+    clearTimeout() {},
+  };
+  const polling = createDesktopPolling({
+    refreshSessionStatus: async () => {
+      if (shouldFail) throw new Error("offline");
+      return { state: "idle" };
+    },
+    refreshDesktopStatus: async () => {
+      if (shouldFail) throw new Error("offline");
+      return { state: "idle" };
+    },
+    onError: (err) => errors.push(err.message),
+  });
+  polling.startAllPolling();
+  await new Promise((resolve) => setImmediate(resolve));
+  scheduled();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(errors, ["offline"]);
+  shouldFail = false;
+  scheduled();
+  await new Promise((resolve) => setImmediate(resolve));
+  shouldFail = true;
+  scheduled();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(errors, ["offline", "offline"]);
+  polling.stopAllPolling();
+  globalThis.document = originalDocument;
+  globalThis.window = originalWindow;
+  Date.now = originalDateNow;
+});
+
 test("model api calls must use their Tauri commands", async () => {
   const providerInvocations = [];
   const providerApi = createApiClient(async (command, args) => {

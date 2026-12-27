@@ -5,7 +5,7 @@ Create a JARVISv7 Whisper/QNN export fixture package.
 .DESCRIPTION
 Manual helper for AMD64-host fixture generation. The script keeps Qualcomm
 Workbench export work outside the repo and writes the only intended JARVIS artifact
-as a zip under docs\temp. It never stages files into models\stt.
+as a zip under cache\temp. It never stages files into models\stt.
 
 By default, this script does not call Qualcomm Workbench export. Use
 -RunWorkbenchExport and confirm the warning prompt to create remote Qualcomm jobs/models.
@@ -88,7 +88,7 @@ $downloadStdoutPath = Join-Path $outputDir "workbench-download.stdout.txt"
 $downloadStderrPath = Join-Path $outputDir "workbench-download.stderr.txt"
 $downloadMonitorPath = Join-Path $outputDir "download-monitor.txt"
 $workbenchIdsPath = Join-Path $outputDir "workbench-ids.json"
-$docsTemp = Join-Path $jarvisRoot "docs\temp"
+$docsTemp = Join-Path $jarvisRoot "cache\temp"
 $zipPath = Join-Path $docsTemp "jarvis-$modelName-$timestamp.zip"
 $jarvisModelPath = "models/stt/$modelName"
 $exportCommand = @(
@@ -658,7 +658,7 @@ try {
     }
 
     # Phase 8: create the only repo artifact for this helper.
-    Invoke-Step "Create zip package in docs\temp" {
+    Invoke-Step "Create zip package in cache\temp" {
         Compress-Archive -Path (Join-Path $outputDir "*") -DestinationPath $zipPath -Force
         $zipItem = Get-Item $zipPath
         if ($zipItem.Length -le 0) {

@@ -1032,7 +1032,7 @@ class TurnEngine:
         call = result.call
         if call.name == NOTE_TOOL.name and NOTE_TOOL in tools:
             return self._remember(context, transcript, envelope, call)
-        if call.name == MEMORY_TOOL.name:
+        if call.name == MEMORY_TOOL.name and MEMORY_TOOL in tools:
             call = ToolCall(MEMORY_SEARCH, call.arguments)
         response = self._run_selected_tool(context, envelope, call)
         if response is not None:

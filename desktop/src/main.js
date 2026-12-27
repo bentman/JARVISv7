@@ -613,6 +613,7 @@ async function startWakeMonitorIfAvailable() {
 const polling = createDesktopPolling({
   refreshSessionStatus,
   refreshDesktopStatus,
+  onError: (error) => showError(errorMessage(error)),
 });
 
 const { startAllPolling, stopAllPolling } = polling;

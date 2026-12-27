@@ -91,6 +91,33 @@ test("desktop markup must not use inline styles", async () => {
   assert.deepEqual(undefinedTokens, [], "every token a rule reads must be defined");
   const rawSizes = [...outsideTokens.matchAll(/font-size:\s*([^;]+);/g)].map((match) => match[1]).filter((value) => !value.startsWith("var(--text-"));
   assert.deepEqual(rawSizes, [], "type sizes outside the token section must come from the scale");
+
+  const tokenBlock = style.slice(style.indexOf(tokenStart), style.indexOf(tokenEnd) + tokenEnd.length);
+  const rootFontPx = Number(tokenBlock.match(/font-size:\s*([\d.]+)px/)?.[1] || 16);
+  const tokenValues = new Map([...tokenBlock.matchAll(/(--(?:text|compact)-[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
+  const resolvePx = (expr, seen = new Set()) => {
+    const trimmed = expr.trim();
+    const alias = trimmed.match(/^var\((--[\w-]+)\)$/);
+    if (alias) {
+      assert.ok(!seen.has(alias[1]), `circular font token: ${alias[1]}`);
+      seen.add(alias[1]);
+      return resolvePx(tokenValues.get(alias[1]) || "", seen);
+    }
+    const calc = trimmed.match(/^calc\(\s*(.+?)\s*([+-])\s*([\d.]+)rem\s*\)$/);
+    if (calc) {
+      const base = resolvePx(calc[1], seen);
+      const delta = Number(calc[3]) * rootFontPx;
+      return calc[2] === "+" ? base + delta : base - delta;
+    }
+    const rem = trimmed.match(/^([\d.]+)rem$/);
+    if (rem) return Number(rem[1]) * rootFontPx;
+    const px = trimmed.match(/^([\d.]+)px$/);
+    if (px) return Number(px[1]);
+    assert.fail(`unrecognized font-size token expression: ${expr}`);
+  };
+  for (const name of ["--text-xs", "--compact-xs"]) {
+    assert.ok(resolvePx(tokenValues.get(name)) >= 12, `${name} must compute to at least 12px`);
+  }
 });
 
 test("System State must be sized to the operator column", async () => {

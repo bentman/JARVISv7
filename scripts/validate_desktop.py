@@ -72,6 +72,7 @@ def _command_regression() -> int:
 
     report_content = "\n".join(report_lines) + "\n"
     validate_backend._write_report_at_path(report_path, report_content)
+    validate_backend._clean_old_reports()
 
     if return_code == 0:
         print(f"{status_tag} JARVISv7 desktop regression is validated!")

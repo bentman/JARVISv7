@@ -21,13 +21,17 @@ def _provider_for_device(device: str) -> str | None:
     return None
 
 
+def _lang_for_voice(voice: str) -> str:
+    return "en-gb" if voice.startswith("b") else "en-us"
+
+
 class KokoroOnnxRuntime(TTSBase):
     def __init__(
         self,
         device: str = "cpu",
         model_path: Path | None = None,
         model_name: str | None = None,
-        voice: str = "af_heart",
+        voice: str = "bf_isabella",
     ) -> None:
         super().__init__(device=device, model_path=model_path or get_model_path("tts", model_name))
         self.model_name = model_name
@@ -81,7 +85,9 @@ class KokoroOnnxRuntime(TTSBase):
     def synthesize(self, text: str) -> np.ndarray:
         if not text.strip():
             return np.array([], dtype=np.float32)
-        audio, sample_rate = self._load_model().create(text, voice=self.voice)
+        audio, sample_rate = self._load_model().create(
+            text, voice=self.voice, lang=_lang_for_voice(self.voice)
+        )
         self._sample_rate = int(sample_rate)
         return np.asarray(audio, dtype=np.float32)
 
@@ -96,7 +102,7 @@ class KokoroOnnxRuntime(TTSBase):
         if isinstance(voice, str):
             voice = model.get_voice_style(voice)
 
-        phonemes = model.tokenizer.phonemize(text, "en-us")
+        phonemes = model.tokenizer.phonemize(text, _lang_for_voice(self.voice))
         batched_phonemes = model._split_phonemes(phonemes)
         from kokoro_onnx.trim import trim as trim_audio
 

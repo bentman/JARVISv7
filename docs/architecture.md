@@ -10,7 +10,7 @@ Keep this file under 1,500 words. Change it only when a rule changes: edit or de
 - **Readiness needs proof.** A device is selected from observed evidence, never from a package merely being installed. When proof is missing, fall back and report the reason.
 - **Configured is not validated.** Catalog entries may describe hosts nobody has tested. `validation_status` stays honest until that host and device path has run.
 - **One serving path.** `llama` serves every chat model, and GenieX serves it on a Qualcomm NPU. There is no model catalog, other provider, or fallback to one: a new model needs no declaration, only the hardware and its file.
-- **Voice stays off the GPU the LLM uses.** Speech models take VRAM and push the LLM to spill, which costs more than CPU speech does.
+- **Voice uses proven accelerators with CPU fallback.** Speech runtimes select CUDA, DirectML, or QNN only when readiness proves them, and fall back to CPU otherwise.
 - **Only stop servers JARVIS owns.** JARVIS serves only from a server it started; a held endpoint is reported, never used or stopped. The installed `llama` command is shared with the operator's other work, so JARVIS runs it from a preset file as its own child process, never through the shared `llama` service, and stops only that process tree.
 
 ## Turns and sessions
@@ -62,7 +62,7 @@ Keep this file under 1,500 words. Change it only when a rule changes: edit or de
 - **MCP servers cannot lower their own risk.** All MCP tools need approval when the model proposes them. A missing or malformed hint keeps the stricter transport default, and a destructive hint beats a read-only one.
 - **MCP tokens belong to one server.** They are bound to that resource and kept in the encrypted secret store. "Forget authorization" is local, closes the connection, and must not claim remote revocation.
 - **ACP connections follow the conversation.** One host conversation reuses one agent process; separate conversations never share one.
-- **Hooks and plugins stay internal.** Their contracts are undecided, so nothing should be built on the existing scaffolding.
+- **Hooks and plugins are governed like other extensions.** Both stay visible through the extension catalog and routes, and side effects go through registered capabilities; their final contract remains subject to change.
 
 ## Agents
 

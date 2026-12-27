@@ -58,17 +58,17 @@ def _env_bool(name: str, default: bool = False) -> bool:
     return stripped.lower() in {"1", "true", "yes", "on"}
 
 
-def _env_int(name: str) -> int | None:
+def _env_int(name: str, default: int) -> int:
     value = os.getenv(name)
     if value is None or not value.strip():
-        return None
+        return default
     return int(value)
 
 
-def _env_float(name: str) -> float | None:
+def _env_float(name: str, default: float) -> float:
     value = os.getenv(name)
     if value is None or not value.strip():
-        return None
+        return default
     return float(value)
 
 
@@ -99,9 +99,9 @@ class Settings:
     redis_max_connections: int = 10
     redis_socket_timeout: float = 2.0
     use_searxng: bool = False
-    searxng_port: int = 8888
-    searxng_base_url: str = "http://127.0.0.1:8888"
-    use_ddgs: bool = True
+    searxng_port: int = 8910
+    searxng_base_url: str = "http://127.0.0.1:8910"
+    use_ddgs: bool = False
     use_tavily: bool = False
     tavily_api_key: str = ""
 
@@ -110,29 +110,29 @@ def load_settings() -> Settings:
     """Build Settings from .env (or .env.example when .env is absent), overriding the static defaults above."""
     _load_dotenv_if_present()
 
-    searxng_port = _env_int("SEARXNG_PORT") or 8888
+    searxng_port = _env_int("SEARXNG_PORT", 8910)
     searxng_base_url = _env_str("SEARXNG_BASE_URL") or f"http://127.0.0.1:{searxng_port}"
 
     return Settings(
-        llm_serve_port=_env_int("LLM_SERVE_PORT") or 8080,
+        llm_serve_port=_env_int("LLM_SERVE_PORT", 8080),
         jarvis_secret_store_key=_env_str("JARVIS_SECRET_STORE_KEY"),
         jarvis_secret_store_previous_key=_env_str("JARVIS_SECRET_STORE_PREVIOUS_KEY"),
-        resident_voice_speech_rms_threshold=_env_float("RESIDENT_VOICE_SPEECH_RMS_THRESHOLD") or 0.012,
-        resident_voice_no_speech_timeout_seconds=_env_float("RESIDENT_VOICE_NO_SPEECH_TIMEOUT_SECONDS") or 5.0,
-        resident_voice_silence_end_seconds=_env_float("RESIDENT_VOICE_SILENCE_END_SECONDS") or 0.5,
-        resident_voice_max_duration_seconds=_env_float("RESIDENT_VOICE_MAX_DURATION_SECONDS") or 8.0,
-        resident_voice_pre_roll_seconds=_env_float("RESIDENT_VOICE_PRE_ROLL_SECONDS") or 0.25,
-        resident_voice_min_speech_seconds=_env_float("RESIDENT_VOICE_MIN_SPEECH_SECONDS") or 0.2,
+        resident_voice_speech_rms_threshold=_env_float("RESIDENT_VOICE_SPEECH_RMS_THRESHOLD", 0.012),
+        resident_voice_no_speech_timeout_seconds=_env_float("RESIDENT_VOICE_NO_SPEECH_TIMEOUT_SECONDS", 5.0),
+        resident_voice_silence_end_seconds=_env_float("RESIDENT_VOICE_SILENCE_END_SECONDS", 0.5),
+        resident_voice_max_duration_seconds=_env_float("RESIDENT_VOICE_MAX_DURATION_SECONDS", 8.0),
+        resident_voice_pre_roll_seconds=_env_float("RESIDENT_VOICE_PRE_ROLL_SECONDS", 0.25),
+        resident_voice_min_speech_seconds=_env_float("RESIDENT_VOICE_MIN_SPEECH_SECONDS", 0.2),
         qairt_sdk_path=_env_str("QAIRT_SDK_PATH"),
         redis_host=_env_str("REDIS_HOST", "127.0.0.1") or "127.0.0.1",
-        redis_port=_env_int("REDIS_PORT") or 6379,
-        redis_db=_env_int("REDIS_DB") or 0,
-        redis_max_connections=_env_int("REDIS_MAX_CONNECTIONS") or 10,
-        redis_socket_timeout=_env_float("REDIS_SOCKET_TIMEOUT") or 2.0,
+        redis_port=_env_int("REDIS_PORT", 6379),
+        redis_db=_env_int("REDIS_DB", 0),
+        redis_max_connections=_env_int("REDIS_MAX_CONNECTIONS", 10),
+        redis_socket_timeout=_env_float("REDIS_SOCKET_TIMEOUT", 2.0),
         use_searxng=_env_bool("USE_SEARXNG", False),
         searxng_port=searxng_port,
         searxng_base_url=searxng_base_url,
-        use_ddgs=_env_bool("USE_DDGS", True),
+        use_ddgs=_env_bool("USE_DDGS", False),
         use_tavily=_env_bool("USE_TAVILY", False),
         tavily_api_key=_env_str("TAVILY_API_KEY", "") or "",
     )

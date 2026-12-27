@@ -52,7 +52,7 @@ models:
       decoder: decoder/model.onnx
     source:
       type: url_zip
-      handoff_package: docs/temp/jarvis-whisper-qnn-aihub-20260628110114.zip
+      handoff_package: cache/temp/jarvis-whisper-qualcomm-qnn-20260628110114.zip
       required_files_anywhere:
         - model.onnx
         - model.bin

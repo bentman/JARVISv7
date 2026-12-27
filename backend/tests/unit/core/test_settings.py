@@ -76,6 +76,14 @@ def test_service_addresses_follow_the_port(env_files: Path) -> None:
     assert load_settings().searxng_base_url == "http://127.0.0.1:9999"
 
 
+def test_explicit_zero_overrides_default(env_files: Path) -> None:
+    (env_files / ".env").write_text("RESIDENT_VOICE_PRE_ROLL_SECONDS=0\nREDIS_SOCKET_TIMEOUT=0.0\n", encoding="utf-8")
+
+    loaded = load_settings()
+    assert loaded.resident_voice_pre_roll_seconds == 0.0
+    assert loaded.redis_socket_timeout == 0.0
+
+
 def test_every_setting_is_classified_and_secrets_are_marked_and_shipped_empty() -> None:
     assert set(SETTING_ENV_CLASSIFICATION) == SETTING_NAMES
     secrets = {name for name, kind in SETTING_ENV_CLASSIFICATION.items() if kind == "secret"}

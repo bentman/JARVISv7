@@ -3,5 +3,5 @@ name: Record lifecycle events
 version: 1.0.0
 enabled: false
 definition:
-  event: session_start
+  event: session_started
   handler: record_event

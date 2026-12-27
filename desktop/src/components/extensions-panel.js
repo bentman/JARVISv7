@@ -1931,12 +1931,25 @@ function renderDetail(state) {
       );
       if (state.oauth?.extensionId === detail.extension_id) {
         // The backend holds the verifier and state; the operator only carries the code back.
-        const link = document.createElement("a");
-        link.href = state.oauth.url;
-        link.textContent = "Open authorization page";
-        link.target = "_blank";
-        link.rel = "noreferrer noopener";
-        oauth.appendChild(link);
+        let authUrl = null;
+        try {
+          const parsed = new URL(state.oauth.url);
+          if (["http:", "https:"].includes(parsed.protocol) && !parsed.username && !parsed.password) {
+            authUrl = parsed.href;
+          }
+        } catch {
+          authUrl = null;
+        }
+        if (authUrl) {
+          const link = document.createElement("a");
+          link.href = authUrl;
+          link.textContent = "Open authorization page";
+          link.target = "_blank";
+          link.rel = "noreferrer noopener";
+          oauth.appendChild(link);
+        } else {
+          appendText(oauth, "Authorization link is unavailable.", "p");
+        }
         const finish = document.createElement("form");
         const code = document.createElement("input");
         code.required = true;

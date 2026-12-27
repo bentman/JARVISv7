@@ -378,8 +378,9 @@ def _combine_codes(codes: list[int]) -> int:
 
 
 def _command_all(**options) -> int:
+    opts = {"marker_expr": "not live", **options}
     return _combine_codes(
-        [_command_unit(**options), _command_integration(**options), _command_regression(**options)]
+        [_command_unit(**opts), _command_integration(**opts), _command_regression(**opts)]
     )
 
 
@@ -569,6 +570,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         _write_report_at_path(report_path, report)
         xml_path.unlink(missing_ok=True)
+        _clean_old_reports()
         return validator_code
     if args.command == "matrix":
         return _command_matrix()

@@ -2,7 +2,7 @@
 
 JARVISv7 is a local-first, voice-first personal assistant for real conversation on hardware you own.
 
-It should feel less like a chat window and more like a capable presence: available, interruptible, honest about its limits, and consistent in personality. You speak naturally. It listens, answers aloud, recovers when interrupted, remembers what it is allowed to remember, and says plainly when something is unavailable or has failed.
+It should feel less like a chat window and more like a capable presence: available, interruptible, honest about its limits, and consistent in behavior. You speak naturally. It listens, answers aloud, recovers when interrupted, remembers what it is allowed to remember, and says plainly when something is unavailable or has failed.
 
 Text matters too, but it is another doorway into the same assistant, not a separate product.
 
@@ -14,7 +14,7 @@ This document says where the project is going. [architecture.md](architecture.md
 - local by default, with cloud use only by choice
 - aware of its hardware from the moment it starts
 - predictable in how it runs, and explicit about memory, policy, and action
-- interruptible, with a personality
+- interruptible, with a clear presence
 - extensible through a few familiar shapes
 - able to delegate to agents only because the assistant underneath is dependable
 
@@ -34,7 +34,7 @@ Each promise rests on the ones before it. Later work may influence an earlier la
 
 2. **One honest interaction loop.** Voice and text share one path. At any moment JARVIS can say what state it is in, what it heard, what context it used, what it tried, what failed, what it kept, and what happens next. This loop is the heart of the project; everything else strengthens it rather than routing around it.
 
-3. **A mind with boundaries.** Models interpret, synthesize, and propose. The application owns state, permissions, action, and recovery. Personality, memory, and policy live outside the model, where they can be inspected and changed.
+3. **A mind with boundaries.** Models interpret, synthesize, and propose. The application owns state, permissions, action, and recovery. Memory, profile notes, and policy live outside the model, where they can be inspected and changed.
 
 4. **Memory with meaning.** Different memories serve different purposes and are kept apart:
 
@@ -70,7 +70,7 @@ Each promise rests on the ones before it. Later work may influence an earlier la
 
 ## What it should feel like
 
-Immediate, dependable, private, understandable, interruptible, and personal. You should not have to think about architecture.
+Immediate, dependable, private, understandable, and interruptible. You should not have to think about architecture.
 
 The defining quality is not the number of features. It is coherence.
 

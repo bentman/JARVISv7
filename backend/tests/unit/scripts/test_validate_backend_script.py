@@ -44,7 +44,14 @@ def reports(context: StartupContext, monkeypatch: pytest.MonkeyPatch, tmp_path: 
         ),
         (["regression"], [f'pytest -q -m "not live" {REGRESSION}']),
         (["matrix"], ["pytest -q backend/tests/runtime/acceleration_matrix"]),
-        (["all"], [UNIT, INTEGRATION, f"pytest -q {REGRESSION}"]),
+        (
+            ["all"],
+            [
+                'pytest -q -m "not live" backend/tests/unit',
+                'pytest -q -m "not live" backend/tests/integration',
+                f'pytest -q -m "not live" {REGRESSION}',
+            ],
+        ),
         (
             ["ci"],
             [

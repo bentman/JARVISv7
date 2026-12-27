@@ -202,7 +202,7 @@ The backend runs without them:
 The configured search provider order is DDGS, SearXNG, then Tavily. Defaults:
 
 ```dotenv
-USE_DDGS=true
+USE_DDGS=false
 USE_SEARXNG=false
 USE_TAVILY=false
 TAVILY_API_KEY=
