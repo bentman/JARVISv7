@@ -1375,7 +1375,7 @@ def test_oauth_forget_closes_the_live_session_so_a_stale_credential_cannot_keep_
                     runtime._sessions.call(identifier, handlers, work)
                 assert len(closed) == 1
             else:
-                assert forget_extension_oauth(identifier, service=runtime)["authorized"] is False
+                assert forget_extension_oauth(identifier, service=runtime).authorized is False
                 assert runtime._sessions.is_open(identifier) is False
             assert runtime.oauth_status(identifier)["authorized"] is False
             assert identifier not in runtime._oauth_flows

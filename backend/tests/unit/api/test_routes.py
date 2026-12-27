@@ -14,7 +14,6 @@ from backend.app.api import app as app_module
 from backend.app.api.app import ApiState, bind_session, create_app
 from backend.app.api.routes import config as config_route
 from backend.app.api.routes import daemon as daemon_route
-from backend.app.api.service_status import ServiceStatus
 from backend.app.artifacts.turn_artifact import TurnArtifact
 from backend.app.conversation.session_manager import SessionManager
 from backend.app.core.capabilities import CapabilityFlags, FullCapabilityReport, HardwareProfile
@@ -29,6 +28,7 @@ from backend.app.services.resident_voice_invocation import (
     default_utterance_segmenter,
 )
 from backend.app.services.search_service import SearchService
+from backend.app.services.service_status import ServiceStatus
 from backend.app.services.session_service import SessionService
 from backend.app.services.startup_context import StartupContext
 from backend.app.services.wake_monitor import WakeMonitorService

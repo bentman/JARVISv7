@@ -12,8 +12,8 @@ from backend.app.api.schemas.readiness import (
     ResidentAudioReadiness,
     ServiceReadiness,
 )
-from backend.app.api.service_status import collect_service_statuses
 from backend.app.routing.runtime_selector import SelectionTrace
+from backend.app.services.service_status import collect_service_statuses
 from fastapi import APIRouter, Depends
 
 router = APIRouter()

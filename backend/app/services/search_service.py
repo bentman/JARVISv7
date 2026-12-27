@@ -94,6 +94,12 @@ class SearchService:
     def configured(cls, settings: Settings) -> SearchService:
         return cls([DDGSRuntime(settings), SearXNGRuntime(settings), TavilyRuntime(settings)])
 
+    def close(self) -> None:
+        for provider in self.providers:
+            close = getattr(provider, "close", None)
+            if callable(close):
+                close()
+
     @contextmanager
     def operation(self, session_id: str, turn_id: str) -> Iterator[SearchOperation]:
         operation = SearchOperation(session_id, turn_id)

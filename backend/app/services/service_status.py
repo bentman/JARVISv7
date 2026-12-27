@@ -29,26 +29,20 @@ def _probe_searxng(settings: Settings) -> ServiceStatus:
     base_url = settings.searxng_base_url.rstrip("/")
     if not settings.use_searxng or not base_url:
         return ServiceStatus(reachable=False, reason="not configured", endpoint=base_url or None)
-    try:
-        health_response = httpx.get(
-            f"{base_url}/healthz",
-            timeout=_READINESS_TIMEOUT_S,
-        )
-    except Exception as exc:
-        return ServiceStatus(reachable=False, reason=f"unreachable: {type(exc).__name__}", endpoint=base_url)
-    if health_response.status_code >= 400:
-        return ServiceStatus(reachable=False, reason=f"unreachable: healthz HTTP {health_response.status_code}", endpoint=base_url)
+    with httpx.Client(timeout=_READINESS_TIMEOUT_S) as client:
+        try:
+            health_response = client.get(f"{base_url}/healthz")
+        except Exception as exc:
+            return ServiceStatus(reachable=False, reason=f"unreachable: {type(exc).__name__}", endpoint=base_url)
+        if health_response.status_code >= 400:
+            return ServiceStatus(reachable=False, reason=f"unreachable: healthz HTTP {health_response.status_code}", endpoint=base_url)
 
-    try:
-        response = httpx.get(
-            f"{base_url}/search",
-            params={"q": "", "format": "json"},
-            timeout=_READINESS_TIMEOUT_S,
-        )
-    except httpx.TimeoutException as exc:
-        return ServiceStatus(reachable=False, reason=f"container reachable; json probe timeout: {type(exc).__name__}", endpoint=base_url)
-    except Exception as exc:
-        return ServiceStatus(reachable=False, reason=f"container reachable; json probe failed: {type(exc).__name__}", endpoint=base_url)
+        try:
+            response = client.get(f"{base_url}/search", params={"q": "", "format": "json"})
+        except httpx.TimeoutException as exc:
+            return ServiceStatus(reachable=False, reason=f"container reachable; json probe timeout: {type(exc).__name__}", endpoint=base_url)
+        except Exception as exc:
+            return ServiceStatus(reachable=False, reason=f"container reachable; json probe failed: {type(exc).__name__}", endpoint=base_url)
 
     try:
         payload = response.json()

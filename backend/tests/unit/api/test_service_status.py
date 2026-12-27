@@ -8,9 +8,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 import yaml
-from backend.app.api.service_status import _probe_redis, _probe_searxng
 from backend.app.core.paths import REPO_ROOT
 from backend.app.core.settings import Settings
+from backend.app.services.service_status import _probe_redis, _probe_searxng
 
 
 @pytest.fixture

@@ -88,3 +88,46 @@ class ExtensionOAuthCompletionRequest(StrictExtensionModel):
     code: str = Field(min_length=1, max_length=4000)
     state: str = Field(min_length=1, max_length=512)
     iss: str | None = Field(default=None, min_length=1, max_length=512)
+
+
+class ExtensionRunsResponse(StrictExtensionModel):
+    runs: list[dict[str, Any]]
+
+
+class ExtensionAcceptedResponse(StrictExtensionModel):
+    accepted: bool
+
+
+class ExtensionRuntimeDetailResponse(StrictExtensionModel):
+    extension_id: str
+    operations: list[dict[str, Any]]
+    snapshot: dict[str, Any] | None = None
+    error: str | None = None
+    connected: bool
+
+
+class ExtensionStoredResponse(StrictExtensionModel):
+    stored: bool
+
+
+class ExtensionOAuthStatusResponse(StrictExtensionModel):
+    extension_id: str
+    configured: bool
+    authorized: bool
+    expires_at: str | None = None
+
+
+class ExtensionOAuthAuthorizeResponse(StrictExtensionModel):
+    extension_id: str
+    authorization_url: str
+    state: str
+
+
+class ExtensionOAuthAuthorizedResponse(StrictExtensionModel):
+    extension_id: str
+    authorized: bool
+
+
+class ExtensionDisconnectResponse(StrictExtensionModel):
+    extension_id: str
+    connected: bool
