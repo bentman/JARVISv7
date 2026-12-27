@@ -34,9 +34,8 @@ def _preflight(*tokens: str) -> PreflightResult:
     ("profile", "tokens", "device", "why"),
     [
         (PLAIN, (), "cpu", "selecting cpu"),
-        (NVIDIA, (CUDA,), "cuda", "CUDAExecutionProvider proven"),
+        (NVIDIA, (CUDA,), "cpu", "selecting cpu"),
         (NVIDIA, (), "cpu", "selecting cpu"),
-        (NVIDIA, (CUDA, "dll:cudnn:MISSING"), "cpu", "dll:cudnn:MISSING rules out cuda"),
         (NVIDIA, (DIRECTML,), "directml", "DmlExecutionProvider proven"),
         (PLAIN, (DIRECTML,), "cpu", "selecting cpu"),
         (QUALCOMM, QNN, "qnn", "qnn prerequisites proven"),

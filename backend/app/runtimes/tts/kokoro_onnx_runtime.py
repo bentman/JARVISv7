@@ -12,13 +12,13 @@ KOKORO_SAMPLE_RATE = 24000
 
 
 def _provider_for_device(device: str) -> str | None:
-    if device == "cuda":
-        return "CUDAExecutionProvider"
+    if device == "cpu":
+        return None
     if device == "directml":
         return "DmlExecutionProvider"
     if device == "qnn":
         return "QNNExecutionProvider"
-    return None
+    raise ValueError(f"unsupported TTS device '{device}'")
 
 
 def _lang_for_voice(voice: str) -> str:

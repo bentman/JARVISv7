@@ -13,7 +13,7 @@ _EXTRA_REQUIREMENT_SPECS: dict[str, tuple[str, ...]] = {
     "hw-x64-ort-cpu": ("onnxruntime",),
     "hw-arm64-base": ("onnx-asr", "kokoro-onnx"),
     "hw-arm64-ort-cpu": ("onnxruntime",),
-    "hw-gpu-nvidia-cuda": ("onnxruntime-gpu",),
+    "hw-gpu-nvidia-cuda": (),
     "hw-gpu-amd": ("onnxruntime-directml",),
     "hw-gpu-intel": ("onnxruntime-directml",),
     "hw-npu-qualcomm-qnn": (
@@ -39,12 +39,14 @@ def _extra_reason(profile: HardwareProfile, extra: str) -> str:
         return "cpu baseline always included"
     if extra == "hw-x64-base":
         return f"arch={profile.arch}"
+    if extra == "hw-x64-ort-cpu":
+        return "x64 cpu onnxruntime baseline"
     if extra == "hw-arm64-base":
         return f"arch={profile.arch}"
     if extra == "hw-arm64-ort-cpu":
         return "arm64 cpu onnxruntime baseline"
     if extra == "hw-gpu-nvidia-cuda":
-        return "nvidia gpu with cuda available"
+        return "nvidia gpu with cuda available (reserved for llama.cpp; speech uses cpu)"
     if extra == "hw-gpu-amd":
         return "amd gpu present"
     if extra == "hw-gpu-intel":
@@ -76,8 +78,7 @@ def resolve_required_extras(profile: HardwareProfile) -> list[str]:
     elif profile.arch == "amd64":
         extras.append("hw-x64-base")
         has_accel_ort = (
-            (profile.os_name != "linux" and _has_nvidia_cuda(profile))
-            or (profile.gpu_available and profile.gpu_vendor in {"amd", "intel"})
+            (profile.os_name != "linux" and profile.gpu_available and profile.gpu_vendor in {"amd", "intel"})
             or (profile.npu_available and profile.npu_vendor == "qualcomm")
         )
         if not has_accel_ort:
@@ -104,10 +105,9 @@ def explain_required_extras(profile: HardwareProfile) -> list[tuple[str, str]]:
 def resolve_required_requirement_specs(profile: HardwareProfile) -> list[str]:
     requirement_specs: list[str] = []
     for extra in resolve_required_extras(profile):
-        if extra == "hw-gpu-nvidia-cuda" and profile.os_name != "windows":
-            # The CUDA extra is still selected on Linux for llama.cpp runtime-artifact
-            # selection, but pyproject.toml gates onnxruntime-gpu to Windows. Linux
-            # application ONNX runtimes use the CPU ORT extra selected above.
+        if extra in {"hw-gpu-amd", "hw-gpu-intel"} and profile.os_name != "windows":
+            # pyproject.toml gates Windows DirectML ONNX Runtime wheels to win32.
+            # Linux application ONNX runtimes use the CPU ORT extra selected above.
             continue
         for requirement in _EXTRA_REQUIREMENT_SPECS.get(extra, ()):
             if requirement not in requirement_specs:

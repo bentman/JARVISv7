@@ -33,7 +33,7 @@ def _detect(monkeypatch: pytest.MonkeyPatch, profile: HardwareProfile) -> None:
     ("profile", "runtimes"),
     [
         (replace(WINDOWS_CUDA, cuda_available=False, gpu_available=False, gpu_vendor=None), {"onnxruntime"}),
-        (WINDOWS_CUDA, {"onnxruntime_gpu"}),
+        (WINDOWS_CUDA, {"onnxruntime"}),
         (LINUX_CUDA, {"onnxruntime"}),
         (LINUX_ARM, {"onnxruntime"}),
         (SNAPDRAGON, {"onnxruntime", "onnxruntime_qnn"}),

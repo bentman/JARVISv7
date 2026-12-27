@@ -61,7 +61,6 @@ def _settings():
 
 SKIP_UNLESS_X64 = _profile_report().profile.arch != "amd64"
 SKIP_UNLESS_ARM64 = _profile_report().profile.arch != "arm64"
-SKIP_UNLESS_CUDA = not _has_token("ep:CUDAExecutionProvider") or _has_token("dll:cudnn:MISSING")
 SKIP_UNLESS_DIRECTML = not _has_token("ep:DmlExecutionProvider")
 SKIP_UNLESS_QNN = not _has_token("ep:QNNExecutionProvider")
 SKIP_UNLESS_LIVE = os.getenv("JARVISV7_LIVE_TESTS", "").strip().lower() not in {"1", "true", "yes", "on"}

@@ -33,8 +33,8 @@ def _preflight(*tokens: str) -> PreflightResult:
         (
             ("ep:CUDAExecutionProvider",),
             HardwareProfile(gpu_vendor="nvidia", cuda_available=True),
-            "cuda",
-            ["CUDAExecutionProvider", "CPUExecutionProvider"],
+            "cpu",
+            ["CPUExecutionProvider"],
         ),
         (
             ("ep:DmlExecutionProvider",),

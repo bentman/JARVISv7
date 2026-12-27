@@ -36,7 +36,13 @@ _NUMBER_BOUNDS: dict[str, tuple[type, float, float]] = {
     "gpu_layers": (int, 0, 999),
 }
 _CACHE_TYPES = ("f16", "q8_0")
-SETTING_FIELDS = (*_NUMBER_BOUNDS, "cache_type", "drafter")
+_MOE_MODES = ("auto", "gpu", "cpu_experts")
+SETTING_FIELDS = (*_NUMBER_BOUNDS, "cache_type", "drafter", "moe_mode", "moe_cache_mib", "moe_cache_cpu_share", "n_cpu_moe")
+_MOE_NUMBER_BOUNDS: dict[str, tuple[type, float, float]] = {
+    "moe_cache_mib": (int, 0, 65536),
+    "moe_cache_cpu_share": (float, 0.0, 1.0),
+    "n_cpu_moe": (int, 0, 512),
+}
 # Every reply is generated without thinking and stops before a next turn begins.
 _GENERATION_DEFAULTS: dict[str, Any] = {
     "chat_template_kwargs": {"enable_thinking": False},
@@ -184,7 +190,13 @@ def validate_overrides(model: LocalModel, raw: dict[str, Any]) -> dict[str, Any]
         if key == "drafter":
             cleaned[key] = str(value)
             continue
-        kind, low, high = _NUMBER_BOUNDS[key]
+        if key == "moe_mode":
+            if value not in _MOE_MODES:
+                raise ModelSettingsError(f"moe_mode must be one of: {', '.join(_MOE_MODES)}")
+            if value != "auto":
+                cleaned[key] = value
+            continue
+        kind, low, high = _MOE_NUMBER_BOUNDS.get(key) or _NUMBER_BOUNDS[key]
         if key == "context_size" and model.details and model.details.context_length:
             high = model.details.context_length
         if isinstance(value, bool) or not isinstance(value, int | float) or (kind is int and value != int(value)):
@@ -219,6 +231,15 @@ def launch_settings(model: LocalModel, settings: ModelSettings, launch: dict[str
         adjusted["gpu_layers"] = settings.overrides["gpu_layers"]
     if "cache_type" in settings.overrides and "cache_type_k" in adjusted:
         adjusted["cache_type_k"] = adjusted["cache_type_v"] = settings.overrides["cache_type"]
+    if adjusted.get("device") != "none" and adjusted.get("device") != "npu":
+        if settings.overrides.get("moe_mode") == "cpu_experts" and "n_cpu_moe" not in settings.overrides:
+            adjusted["cpu_moe"] = True
+        if "n_cpu_moe" in settings.overrides:
+            adjusted["n_cpu_moe"] = settings.overrides["n_cpu_moe"]
+        if "moe_cache_mib" in settings.overrides:
+            adjusted["moe_cache_mib"] = settings.overrides["moe_cache_mib"]
+        if "moe_cache_cpu_share" in settings.overrides:
+            adjusted["moe_cache_cpu_share"] = settings.overrides["moe_cache_cpu_share"]
     return adjusted
 
 

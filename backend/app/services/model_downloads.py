@@ -64,7 +64,7 @@ class ModelDownloads:
     def start(
         self, hub: ModelHub, repository_id: str, quantization: str, profile: HardwareProfile
     ) -> DownloadStatus:
-        repository = hub.repository(repository_id, profile, list_local_models())
+        repository = hub.repository(repository_id, profile, list_local_models(), include_drafters=False)
         token = hub.token()
         name = repository.model.repository
         version = next((item for item in repository.versions if item.quantization == quantization), None)

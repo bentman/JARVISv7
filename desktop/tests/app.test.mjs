@@ -606,6 +606,52 @@ test("a drafter must show its memory, download, and be used once the operator pi
   }
 });
 
+test("an MoE model must display split status, controls, and expert-cache drafter memory", async () => {
+  const model = {
+    model_id: "unsloth/MoE-35B-A3B-GGUF:UD-Q4_K_S", title: "MoE-35B-A3B", repository: "unsloth/MoE-35B-A3B-GGUF",
+    quantization: "UD-Q4_K_S", size_bytes: 20.9e9, store: "huggingface", npu_download: false, fit: "moe_split",
+    architecture: "qwen35moe", size_label: "35B-A3B", expert_count: 256, base_models: [],
+    context_sizes: [32768, 131072], settings: {}, setting_sources: {}, overrides: {},
+  };
+  const gib = 1024 ** 3;
+  const saved = [];
+  const app = await started({ responses: {
+    get_local_models: () => ({
+      models: [model], selected_model_id: model.model_id, loaded_model_id: model.model_id,
+      loaded_context: 131072, loaded_accelerator: "gpu.cuda", loaded_with_drafter: true,
+      loaded_drafter_id: "org/D/m-dflash2.gguf", loaded_moe_split: true, loaded_moe_cache_mib: 2560, note: null,
+    }),
+    get_model_drafters: () => ({
+      note: null, restart_required: false,
+      choices: [{
+        drafter_id: "org/D/m-dflash2.gguf", repository: "org/D", method: "DFlash2", source: "declared",
+        target: "", size_bytes: 3.1e8, installed: true, store: "huggingface", recommended: false, active: true,
+        memory: { gpu_bytes: 7.6 * gib, gpu_total_bytes: 12 * gib, ram_bytes: 17.7 * gib, context: 131072, fits: true, moe_split: true, moe_cache_mib: 2560 },
+      }],
+    }),
+    save_local_model_settings: ({ settings }) => {
+      saved.push(settings);
+      model.overrides = settings;
+      return { restart_required: true };
+    },
+  } });
+  try {
+    app.$("#advanced-controls-trigger").click();
+    await app.until(() => app.$('[data-focus-key="model:setting:moe_mode"]'), "the MoE split selector");
+    assert.match(app.$(`[data-focus-key="model:row:${model.model_id}"]`).textContent, /MoE, UD-Q4_K_S, 20\.9 GB, Experts in RAM \+ GPU cache/);
+    assert.match(app.$(".model-library").textContent, /experts in RAM \(2\.5 GB GPU cache\), with drafter m-dflash2\.gguf/);
+    assert.match(app.$(".model-library").textContent, /incl\. 2\.5 GB expert cache/);
+    assert.match(app.$(".model-drafters").textContent, /Experts in RAM \(17\.7 GB\), 2\.5 GB GPU cache, 131,072-token context/);
+    const moeMode = app.$('[data-focus-key="model:setting:moe_mode"]');
+    moeMode.value = "cpu_experts";
+    moeMode.dispatchEvent(new app.window.Event("change"));
+    await app.until(() => saved.length === 1, "the saved MoE mode");
+    assert.deepEqual(saved[0], { moe_mode: "cpu_experts" });
+  } finally {
+    app.close();
+  }
+});
+
 test("Explore must search, download the chosen version, and show the model once it is on this computer", async () => {
   const hubModel = { repository: "org/Small-GGUF", downloads: 1200, likes: 3, updated_at: null, gated: false, architecture: "qwen3", parameters: 6e8, context_length: 4096 };
   const installed = {
@@ -657,6 +703,61 @@ test("Explore must search, download the chosen version, and show the model once 
     app.$('[data-focus-key="confirm:action"]').click();
     await app.until(() => !app.$(`[data-focus-key="model:row:${installed.model_id}"]`), "the model to leave the list");
     await app.until(() => app.$('[data-focus-key="model:download:Q4_K_M"]'), "the version to be offered again");
+  } finally {
+    app.close();
+  }
+});
+
+test("Explore must filter by family and queue a chosen drafter download after the model", async () => {
+  const hubModel = { repository: "unsloth/Qwen3.6-35B-A3B-GGUF", downloads: 5000, likes: 40, updated_at: null, gated: false, architecture: "qwen35moe", parameters: 35e9, context_length: 262144, is_moe: true };
+  const drafterId = "org/Qwen3.6-35B-A3B-DFlash2-GGUF/dflash2-Q4_K_M.gguf";
+  const queries = [];
+  const startedDownloads = [];
+  let stage = "idle";
+  const app = await started({ responses: {
+    get_local_models: () => ({ models: [], selected_model_id: "", loaded_model_id: null, note: null }),
+    search_model_hub: (args) => {
+      queries.push(args.query);
+      return { models: [hubModel] };
+    },
+    get_hub_repository: () => ({
+      model: hubModel, license: "apache-2.0", base_models: [], size_label: "35B-A3B", expert_count: 256,
+      versions: [{ quantization: "UD-Q4_K_S", size_bytes: 20.9e9, fit: "moe_split", recommended: true, installed_model_id: null }],
+      drafters: [{ drafter_id: drafterId, repository: "org/Qwen3.6-35B-A3B-DFlash2-GGUF", method: "DFlash2", source: "reviewed", target: "", size_bytes: 3.1e8, installed: false, store: "", recommended: true }],
+    }),
+    start_model_download: (args) => {
+      startedDownloads.push(["model", args]);
+      stage = "model_done";
+      return { download: { repository: args.repository, quantization: args.quantization, state: "running", total_bytes: 20.9e9, downloaded_bytes: 0, error: null } };
+    },
+    start_drafter_download: (args) => {
+      startedDownloads.push(["drafter", args]);
+      stage = "drafter_done";
+      return { download: { repository: "org/Qwen3.6-35B-A3B-DFlash2-GGUF", quantization: "drafter", state: "running", total_bytes: 3.1e8, downloaded_bytes: 0, error: null } };
+    },
+    get_model_download: () => {
+      if (stage === "model_done") return { download: { repository: hubModel.repository, quantization: "UD-Q4_K_S", state: "completed", total_bytes: 20.9e9, downloaded_bytes: 20.9e9, error: null } };
+      if (stage === "drafter_done") return { download: { repository: "org/Qwen3.6-35B-A3B-DFlash2-GGUF", quantization: "drafter", state: "completed", total_bytes: 3.1e8, downloaded_bytes: 3.1e8, error: null } };
+      return { download: null };
+    },
+  } });
+  try {
+    app.$("#advanced-controls-trigger").click();
+    await app.until(() => app.$('[data-focus-key="models:view:explore"]'), "the Explore tab");
+    app.$('[data-focus-key="models:view:explore"]').click();
+    await app.until(() => app.$('[data-focus-key="model:family:qwen"]'), "the family selector");
+    app.$('[data-focus-key="model:family:qwen"]').click();
+    await app.until(() => queries.includes("qwen"), "the Qwen family query");
+    await app.until(() => app.$(`[data-focus-key="model:explore-drafter:${drafterId}"]`), "the compatible drafter");
+    assert.match(app.$(".model-explorer").textContent, /1 Qwen model found\./);
+    assert.match(app.$(`[data-focus-key="model:hub:${hubModel.repository}"]`).textContent, /MoE/);
+    assert.match(app.$(".model-versions").textContent, /Experts in RAM \+ GPU cache/);
+    app.$(`[data-focus-key="model:explore-drafter:${drafterId}"]`).click();
+    await app.until(() => app.$('[data-focus-key="model:download:UD-Q4_K_S"]')?.textContent === "Download + drafter", "the paired download button");
+    app.$('[data-focus-key="model:download:UD-Q4_K_S"]').click();
+    await app.until(() => startedDownloads.length === 2, "the queued drafter download");
+    assert.deepEqual(startedDownloads[0], ["model", { repository: hubModel.repository, quantization: "UD-Q4_K_S" }]);
+    assert.deepEqual(startedDownloads[1], ["drafter", { drafterId }]);
   } finally {
     app.close();
   }

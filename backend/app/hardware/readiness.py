@@ -16,18 +16,7 @@ def _has_token(preflight: PreflightResult, token: str) -> bool:
     return token in preflight.tokens
 
 
-def _cuda_voice_proven(preflight: PreflightResult, profile: HardwareProfile) -> bool:
-    return (
-        profile.gpu_vendor == "nvidia"
-        and profile.cuda_available
-        and _has_token(preflight, "ep:CUDAExecutionProvider")
-        and not _has_token(preflight, "dll:cudnn:MISSING")
-    )
-
-
-def _reason_for_cpu(preflight: PreflightResult, import_token: str) -> str:
-    if _has_token(preflight, "dll:cudnn:MISSING"):
-        return f"{import_token} present; dll:cudnn:MISSING rules out cuda; selecting cpu"
+def _reason_for_cpu(import_token: str) -> str:
     return f"{import_token} present; selecting cpu"
 
 
@@ -48,10 +37,6 @@ def derive_stt_device_readiness(
             return ("qnn", True, "qnn prerequisites proven; selecting qnn")
         return ("cpu", True, "selecting cpu")
 
-    # CUDA selection requires matching vendor, capability, and provider evidence.
-    if _cuda_voice_proven(preflight, profile):
-        return ("cuda", True, "ep:CUDAExecutionProvider proven; selecting cuda")
-
     # x64 Windows DirectML is selected when provider evidence proves it.
     if (
         profile.os_name == "windows"
@@ -60,9 +45,10 @@ def derive_stt_device_readiness(
     ):
         return ("directml", True, "ep:DmlExecutionProvider proven; selecting directml")
 
-    # Baseline fallback path after accelerated branches are not proven.
+    # Baseline fallback path after non-CUDA accelerated branches are not proven.
+    # On x64 NVIDIA hosts, the GPU stays dedicated to the LLM server.
     if _has_token(preflight, "import:onnxruntime"):
-        return ("cpu", True, _reason_for_cpu(preflight, "import:onnxruntime"))
+        return ("cpu", True, _reason_for_cpu("import:onnxruntime"))
 
     return ("cpu", False, "import:onnxruntime:MISSING; cpu unavailable")
 
@@ -71,9 +57,6 @@ def derive_tts_device_readiness(
     preflight: PreflightResult,
     profile: HardwareProfile,
 ) -> tuple[str, bool, str]:
-    if _cuda_voice_proven(preflight, profile):
-        return ("cuda", True, "ep:CUDAExecutionProvider proven; selecting cuda")
-
     if (
         profile.os_name == "windows"
         and profile.gpu_available
@@ -96,7 +79,7 @@ def derive_tts_device_readiness(
         return ("cpu", True, "provider-override-missing: QNNExecutionProvider unavailable to kokoro_onnx (boundary preserved)")
 
     if _has_token(preflight, "import:kokoro_onnx"):
-        return ("cpu", True, _reason_for_cpu(preflight, "import:kokoro_onnx"))
+        return ("cpu", True, _reason_for_cpu("import:kokoro_onnx"))
     return ("cpu", False, "import:kokoro_onnx:MISSING; cpu unavailable")
 
 

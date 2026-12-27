@@ -121,7 +121,7 @@ What is validated or materially present:
 * live voice tests for selected host paths
 * desktop resident voice proof paths
 * automated validation logs and garbage collection for repeatable proof
-* Windows AMD64 local voice paths, including validated CUDA and DirectML TTS execution where supported
+* Windows AMD64 local voice paths (CPU by default on NVIDIA so the GPU stays dedicated to the LLM; DirectML where supported)
 * Windows ARM64 Qualcomm QNN STT and TTS paths
 * Linux voice and runtime paths where explicitly documented and validated — optimism sold separately
 
@@ -139,7 +139,7 @@ Host-class support means the framework is expected to define the configuration, 
 
 Proven runtime posture:
 
-* Windows AMD64 is the most widely tested target, with CPU fallback and selected CUDA/DirectML paths.
+* Windows AMD64 is the most widely tested target, with CPU speech (NVIDIA GPU reserved for the LLM) and DirectML where supported.
 * Windows ARM64 is a first-class target, including validated Qualcomm QNN voice acceleration where supported.
 * Linux has defined and validated paths where recorded, with unvalidated paths kept explicit rather than implied.
 * All accelerator claims remain bounded by what has actually been proven.

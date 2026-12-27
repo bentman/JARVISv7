@@ -245,6 +245,68 @@ def test_a_drafter_is_served_only_when_it_fits_on_the_gpu_with_its_model(
     )
 
 
+def test_an_moe_model_keeps_its_drafter_by_splitting_experts_into_ram(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    drafter = make_drafter("org/D", "m-dflash2-Q4_0.gguf", 500 * 1024**2, "reviewed")
+    assert drafter is not None
+    drafter = replace(drafter, path=tmp_path / "m-dflash2-Q4_0.gguf")
+
+    def fake_fitted(_binary, _model, options, _longest, extra_gpu_bytes=0):
+        return 131072 if "--cpu-moe" in options else None
+
+    monkeypatch.setattr(local_llm_sidecar, "fitted_context", fake_fitted)
+    monkeypatch.setattr(local_llm_sidecar, "fitted_gpu_bytes", lambda *_args: (4000 * 1024**2, 18000 * 1024**2))
+    resolution = _resolution(
+        tmp_path,
+        accelerator="gpu.cuda",
+        launch={"ctx_size": 262144, "gpu_layers": "all", "cache_type_k": "q8_0"},
+    )
+    write_gguf(resolution.local_model_path, test__expert_count=256)
+    service = LocalLLMSidecarService(process_factory=lambda _argv: _FakeProcess())
+
+    started = service.start(
+        replace(resolution, drafter=drafter, gpu_total_bytes=12288 * 1024**2)
+    )
+
+    preset = (tmp_path / "preset.ini").read_text(encoding="utf-8").splitlines()
+    assert started.drafter_id == drafter.drafter_id
+    assert started.moe_split is True
+    assert started.moe_cache_mib > 0
+    assert "cpu-moe = true" in preset
+    assert "ctx-size = 131072" in preset
+    assert "spec-type = draft-dflash2" in preset
+    assert f"moe-cache-mib = {started.moe_cache_mib}" in preset
+    assert not [line for line in preset if line.startswith("moe-cache-fit")]
+
+
+def test_operator_moe_split_options_are_preserved_in_preset(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(local_llm_sidecar, "fitted_context", lambda *_args, **_kwargs: 65536)
+    resolution = _resolution(
+        tmp_path,
+        accelerator="gpu.cuda",
+        launch={
+            "ctx_size": 131072,
+            "gpu_layers": "all",
+            "n_cpu_moe": 20,
+            "moe_cache_mib": 2048,
+            "moe_cache_cpu_share": 0.25,
+        },
+    )
+    write_gguf(resolution.local_model_path, test__expert_count=128)
+    service = LocalLLMSidecarService(process_factory=lambda _argv: _FakeProcess())
+
+    started = service.start(replace(resolution, fixed_launch=frozenset({"n_cpu_moe", "moe_cache_mib"})))
+
+    preset = (tmp_path / "preset.ini").read_text(encoding="utf-8").splitlines()
+    assert started.moe_split is True
+    assert started.moe_cache_mib == 2048
+    assert {"n-cpu-moe = 20", "moe-cache-mib = 2048", "moe-cache-cpu-share = 0.25"} <= set(preset)
+    assert not [line for line in preset if line.startswith("moe-cache-fit")]
+
+
 def _geniex_resolution(tmp_path: Path) -> LLMServeProfileResolution:
     return replace(
         _resolution(tmp_path),

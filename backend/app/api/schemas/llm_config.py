@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, SecretStr, model_validator
+from pydantic import BaseModel, Field, SecretStr, model_validator
 
 
 class LocalModelResponse(BaseModel):
@@ -35,6 +35,9 @@ class LocalModelsResponse(BaseModel):
     loaded_context: int | None
     loaded_accelerator: str | None
     loaded_with_drafter: bool
+    loaded_drafter_id: str | None = None
+    loaded_moe_split: bool = False
+    loaded_moe_cache_mib: int = 0
     note: str | None
     os_name: str
 
@@ -45,6 +48,8 @@ class MemoryEstimateResponse(BaseModel):
     ram_bytes: int
     context: int
     fits: bool
+    moe_split: bool = False
+    moe_cache_mib: int = 0
 
 
 class DrafterChoiceResponse(BaseModel):
@@ -76,6 +81,7 @@ class HubModelResponse(BaseModel):
     architecture: str | None
     parameters: int | None
     context_length: int | None
+    is_moe: bool = False
 
 
 class HubSearchResponse(BaseModel):
@@ -90,6 +96,18 @@ class HubVersionResponse(BaseModel):
     installed_model_id: str | None
 
 
+class HubDrafterResponse(BaseModel):
+    drafter_id: str
+    repository: str
+    method: str
+    source: str
+    target: str
+    size_bytes: int
+    installed: bool
+    store: str
+    recommended: bool = False
+
+
 class HubRepositoryResponse(BaseModel):
     model: HubModelResponse
     license: str | None
@@ -97,6 +115,7 @@ class HubRepositoryResponse(BaseModel):
     size_label: str | None
     expert_count: int | None
     versions: list[HubVersionResponse]
+    drafters: list[HubDrafterResponse] = Field(default_factory=list)
 
 
 class ModelDownloadRequest(BaseModel):

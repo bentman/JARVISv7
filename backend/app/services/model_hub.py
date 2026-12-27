@@ -14,7 +14,17 @@ from typing import Any, Literal
 import httpx
 from backend.app.core.capabilities import HardwareProfile
 from backend.app.hardware.llama_runtime import host_servers, memory_fit
-from backend.app.models.drafters import Drafter, make_drafter, original_model
+from backend.app.models.catalog import load_catalog
+from backend.app.models.drafters import (
+    Drafter,
+    _cached_matching_drafters,
+    _repository_copies,
+    _reviewed,
+    make_drafter,
+    original_model,
+    ranked,
+    recommended_drafter,
+)
 from backend.app.models.gguf import GgufDetails, parse_gguf_header
 from backend.app.models.library import LocalModel, gguf_versions, is_drafter, is_weights
 from backend.app.services.secret_store import SecretStore
@@ -31,7 +41,8 @@ SearchOrder = Literal["trending_score", "downloads", "likes", "last_modified"]
 
 TOKEN_OWNER = "service:huggingface"
 _TOKEN_NAME = "token"
-_SEARCH_LIMIT = 40
+_SEARCH_LIMIT = 100
+_SEARCH_RESULT_MAX = 60
 # The file describes itself in its first few kilobytes; the tokenizer tables that follow are skipped.
 _HEADER_BYTES = 256 * 1024
 _TIMEOUT_SECONDS = 15.0
@@ -39,6 +50,7 @@ _COMPANION_ARCHITECTURES = frozenset({"dflash", "eagle3", "clip"})
 _UNCOMPRESSED = frozenset({"F32", "F16", "BF16"})
 # Below four bits answers get noticeably worse, so a smaller version is offered but never suggested.
 _LOW_BITS = re.compile(r"Q[1-3]_")
+_MOE_NAME = re.compile(r"-A\d+B\b|moe", re.IGNORECASE)
 # Room for the conversation beside the model on the GPU.
 _CONTEXT_BYTES = 2 * 1024**3
 # A drafter list is read again each time a setting changes, but publishers rarely change it.
@@ -63,6 +75,7 @@ class HubModel:
     architecture: str | None
     parameters: int | None
     context_length: int | None
+    is_moe: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +95,8 @@ class HubRepository:
     base_models: tuple[str, ...]
     details: GgufDetails | None
     versions: list[HubVersion] = field(default_factory=list)
+    drafters: list[Drafter] = field(default_factory=list)
+    recommended_drafter_id: str | None = None
 
 
 class ModelHub:
@@ -123,10 +138,16 @@ class ModelHub:
                 limit=_SEARCH_LIMIT,
                 expand=["downloads", "likes", "gated", "gguf", "lastModified", "siblings"],
             )
-            return [_hub_model(info) for info in found if _can_chat(info)]
+            models = [_hub_model(info) for info in found if _can_chat(info)]
+            return models[:_SEARCH_RESULT_MAX]
 
     def repository(
-        self, repository: str, profile: HardwareProfile, installed: list[LocalModel]
+        self,
+        repository: str,
+        profile: HardwareProfile,
+        installed: list[LocalModel],
+        *,
+        include_drafters: bool = True,
     ) -> HubRepository:
         token = self._api_token()
         with _hub_errors(repository):
@@ -138,12 +159,13 @@ class ModelHub:
             for model in installed
             if model.repository.casefold() == info.id.casefold()
         }
+        is_moe = bool(_MOE_NAME.search(info.id))
         versions = [
             HubVersion(
                 quantization=quantization,
                 files=tuple(str(file) for file in files),
                 size_bytes=(size := sum(sizes[str(file)] for file in files)),
-                fit=download_fit(profile, size),
+                fit=download_fit(profile, size, is_moe=is_moe),
                 installed_model_id=local.get(files[0].name),
             )
             for quantization, files in gguf_versions(path for path in weights if is_weights(path)).items()
@@ -157,14 +179,59 @@ class ModelHub:
             if details is None or not is_drafter(details, versions[0].size_bytes):
                 break
             versions.pop(0)
+        if details and details.expert_count and not is_moe:
+            versions = [
+                replace(version, fit=download_fit(profile, version.size_bytes, is_moe=True))
+                for version in versions
+            ]
         base = card.get("base_model") or []
+        base_models = tuple([base] if isinstance(base, str) else base)
+        drafters = self._repository_drafters(info, details, base_models) if include_drafters else []
+        recommended = recommended_drafter(drafters)
         return HubRepository(
             model=_described_by_file(_hub_model(info), details),
             license=str(card.get("license_name") or card.get("license") or "") or None,
-            base_models=tuple([base] if isinstance(base, str) else base),
+            base_models=base_models,
             details=details,
             versions=_with_recommendation(versions, profile),
+            drafters=drafters,
+            recommended_drafter_id=recommended.drafter_id if recommended else None,
         )
+
+    def _repository_drafters(
+        self, info: Any, details: GgufDetails | None, base_models: tuple[str, ...]
+    ) -> list[Drafter]:
+        target, exact = _target_model(info.id, details, base_models)
+        now = time.monotonic()
+        with _drafter_lists_lock:
+            read_at, cached = _drafter_lists.get(info.id, (0.0, []))
+        if not read_at or now - read_at > _DRAFTER_LIST_SECONDS:
+            try:
+                cached = self._published_drafters_for(info, target, exact)
+            except (ModelHubError, HfHubHTTPError, httpx.HTTPError, OSError):
+                cached = [(info.id, file, size, "model", "") for file, size in _gguf_sizes(info).items()]
+            else:
+                with _drafter_lists_lock:
+                    if len(_drafter_lists) >= _DRAFTER_LIST_MAX_ENTRIES and info.id not in _drafter_lists:
+                        oldest = min(_drafter_lists, key=lambda key: _drafter_lists[key][0])
+                        _drafter_lists.pop(oldest, None)
+                    _drafter_lists[info.id] = (time.monotonic(), cached)
+        found = [drafter for item in cached if (drafter := make_drafter(*item))]
+        for name, entry in load_catalog("llm_serving").get("drafters", {}).items():
+            if name.casefold() == target.casefold():
+                reviewed = _reviewed(name, entry, exact)
+                if reviewed is not None:
+                    found.append(reviewed)
+        target_stem = target.split("/")[-1]
+        model_stem = info.id.split("/")[-1]
+        for store, folder in _repository_copies(info.id):
+            del store
+            for path in folder.rglob("*.gguf"):
+                own = make_drafter(info.id, path.relative_to(folder).as_posix(), path.stat().st_size, "model")
+                if own is not None:
+                    found.append(own)
+        found.extend(_cached_matching_drafters_for_stems(info.id, target, (target_stem, model_stem)))
+        return ranked(found)
 
     def drafters(self, model: LocalModel) -> list[Drafter]:
         """Drafters published with this model, or whose publisher declares them made for it."""
@@ -196,12 +263,20 @@ class ModelHub:
     def _published_drafters(self, model: LocalModel) -> list[tuple[str, str, int, str, str]]:
         api = HfApi(token=self._api_token())
         own = api.model_info(model.repository, files_metadata=True, timeout=_TIMEOUT_SECONDS)
-        found = [(model.repository, file, size, "model", "") for file, size in _gguf_sizes(own).items()]
         target, exact = original_model(model)
+        return self._published_drafters_for(own, target, exact)
+
+    def _published_drafters_for(
+        self, own: Any, target: str, exact: bool
+    ) -> list[tuple[str, str, int, str, str]]:
+        api = HfApi(token=self._api_token())
+        found = [(own.id, file, size, "model", "") for file, size in _gguf_sizes(own).items()]
         try:
             # Declarations are matched exactly, and a model file can spell the name differently.
             target = api.model_info(target, timeout=_TIMEOUT_SECONDS).id
         except RepositoryNotFoundError:
+            return found
+        if not hasattr(api, "list_models"):
             return found
         declared = api.list_models(
             filter=[f"base_model:drafter:{target}", "gguf"], sort="downloads", expand=["tags"],
@@ -228,8 +303,8 @@ def _gguf_sizes(info: Any) -> dict[str, int]:
     }
 
 
-def download_fit(profile: HardwareProfile, size_bytes: int) -> str:
-    fit = memory_fit(profile, size_bytes)
+def download_fit(profile: HardwareProfile, size_bytes: int, *, is_moe: bool = False) -> str:
+    fit = memory_fit(profile, size_bytes, is_moe=is_moe)
     # The NPU shares system memory.
     return "npu" if fit != "too_large" and "geniex" in host_servers(profile) else fit
 
@@ -304,17 +379,49 @@ def _described_by_file(model: HubModel, details: GgufDetails | None) -> HubModel
     return replace(model, architecture=details.architecture, context_length=details.context_length)
 
 
+def _target_model(repository: str, details: GgufDetails | None, base_models: tuple[str, ...]) -> tuple[str, bool]:
+    packaged = re.sub(r"-gguf$", "", repository, flags=re.IGNORECASE)
+    bases = details.base_repositories if details and details.base_repositories else base_models
+    if not bases:
+        return packaged, True
+    target = bases[0].removeprefix("https://huggingface.co/").strip("/")
+    name = packaged.split("/")[-1].casefold()
+    return target, name in {target.split("/")[-1].casefold(), target.replace("/", "_").casefold()}
+
+
+def _cached_matching_drafters_for_stems(
+    repository: str, target: str, stems: tuple[str, ...]
+) -> list[Drafter]:
+    from backend.app.models.catalog import ModelEntry
+
+    entry = ModelEntry("llm", repository, {"source": {"repo_id": repository}})
+    dummy = LocalModel(
+        entry=entry,
+        title=stems[-1],
+        quantization="",
+        size_bytes=0,
+        store="huggingface",
+    )
+    return _cached_matching_drafters(dummy, target)
+
+
 def _hub_model(info: Any) -> HubModel:
     header = {} if _describes_companion(info) else info.gguf or {}
+    arch = header.get("architecture")
+    is_moe = bool(
+        (isinstance(arch, str) and "moe" in arch.casefold())
+        or _MOE_NAME.search(info.id)
+    )
     return HubModel(
         repository=info.id,
         downloads=int(info.downloads or 0),
         likes=int(info.likes or 0),
         updated_at=info.last_modified.isoformat() if info.last_modified else None,
         gated=bool(info.gated),
-        architecture=header.get("architecture"),
+        architecture=arch,
         parameters=header.get("total"),
         context_length=header.get("context_length"),
+        is_moe=is_moe,
     )
 
 

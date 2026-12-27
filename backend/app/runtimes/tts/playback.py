@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import logging
 import queue
 import threading
 import time
 from typing import Any
 
 import numpy as np
+
+logger = logging.getLogger(__name__)
 
 _sounddevice: Any | None = None
 _sounddevice_error: Exception | None = None
@@ -171,12 +174,16 @@ class IterablePlayer:
     def stop(self) -> None:
         self.active = False
         if self._stream is not None:
-            try:
-                self._stream.stop()
-                self._stream.close()
-            except Exception:
-                pass
+            stream = self._stream
             self._stream = None
+            try:
+                stream.stop()
+            except Exception:
+                logger.warning("Failed to stop TTS output stream", exc_info=True)
+            try:
+                stream.close()
+            except Exception:
+                logger.warning("Failed to close TTS output stream", exc_info=True)
 
     def is_playing(self) -> bool:
         if not self.active:

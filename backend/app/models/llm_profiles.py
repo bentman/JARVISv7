@@ -83,6 +83,7 @@ class LLMServeProfileResolution:
     # Launch options the operator set, which fitting the model to memory must not change.
     fixed_launch: frozenset[str] = frozenset()
     drafter: Drafter | None = None
+    gpu_total_bytes: int = 0
     degraded_reasons: list[str] = field(default_factory=list)
 
     @property
@@ -148,6 +149,7 @@ def resolve_llm_serve_profile(
         selected_reason="; ".join([reason, *skipped]),
         server=server,
         served_model=served_name(entry) if server == "geniex" else None,
+        gpu_total_bytes=int((profile.gpu_vram_gb or 0) * 1024**3) if device == "cuda" else 0,
         degraded_reasons=degraded_reasons,
     )
 

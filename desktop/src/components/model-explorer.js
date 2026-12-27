@@ -1,5 +1,5 @@
 // Finding models on Hugging Face: search, the versions of one model, and the download in progress.
-import { FIT_TEXT, formatSize } from "./model-library.js";
+import { FIT_BADGE_STATE, FIT_TEXT, formatSize } from "./model-library.js";
 import { confirmDestructive } from "./ui/confirm.js";
 import { button, buttonRow, element, facts, field, listRow, option, statusBadge } from "./ui/dom.js";
 import { errorMessage } from "./ui/format.js";
@@ -12,6 +12,26 @@ const ORDERS = [
   ["likes", "Most liked"],
   ["last_modified", "Newest"],
 ];
+const FAMILIES = [
+  ["", "All"],
+  ["qwen", "Qwen"],
+  ["deepseek", "DeepSeek"],
+  ["gemma", "Gemma"],
+  ["llama", "Llama"],
+  ["mistral", "Mistral"],
+  ["glm", "GLM"],
+  ["nemotron", "Nemotron"],
+  ["lfm", "LFM"],
+  ["muse", "Muse"],
+  ["granite", "Granite"],
+  ["minicpm", "MiniCPM"],
+];
+const DRAFTER_SOURCE_TEXT = {
+  model: "Published with this model",
+  reviewed: "Made for this model",
+  declared: "Made for this model (publisher-declared)",
+  base: "Made for its base model",
+};
 const TOKEN_TEXT = {
   jarvis: "Downloads use the token saved in JARVIS.",
   computer: "Downloads use the Hugging Face token already set up on this computer. A token saved here is used instead.",
@@ -49,6 +69,7 @@ export function createModelDownload(handlers, { onChange = () => {}, onInstalled
   progress.append(bar, amount, cancel);
   node.append(message, progress);
   let running = false;
+  let queuedDrafterId = null;
 
   const say = (text, failed = false) => {
     node.hidden = false;
@@ -60,7 +81,7 @@ export function createModelDownload(handlers, { onChange = () => {}, onInstalled
     running = download?.state === "running";
     progress.hidden = !running;
     if (running) {
-      say(`Downloading ${downloadName(download)}`);
+      say(queuedDrafterId ? `Downloading ${downloadName(download)} (drafter queued next)` : `Downloading ${downloadName(download)}`);
       cancel.disabled = false;
       bar.max = download.total_bytes;
       if (download.downloaded_bytes) bar.value = Math.min(download.downloaded_bytes, download.total_bytes);
@@ -69,9 +90,21 @@ export function createModelDownload(handlers, { onChange = () => {}, onInstalled
         ? `${formatSize(download.downloaded_bytes)} of ${formatSize(download.total_bytes)}`
         : `${formatSize(download.total_bytes)}, starting`;
     } else if (wasRunning && download) {
-      if (download.state === "completed") say(`${downloadName(download)} is ready in Your models.`);
-      else if (download.state === "cancelled") say(`The download of ${downloadName(download)} was cancelled.`);
-      else say(`${downloadName(download)} was not downloaded: ${download.error}`, true);
+      if (download.state === "completed") {
+        if (queuedDrafterId) {
+          const nextDrafter = queuedDrafterId;
+          queuedDrafterId = null;
+          onChange();
+          onInstalled();
+          begin("the drafter", () => handlers.startDrafterDownload(nextDrafter));
+          return;
+        }
+        say(`${downloadName(download)} is ready in Your models.`);
+      } else {
+        queuedDrafterId = null;
+        if (download.state === "cancelled") say(`The download of ${downloadName(download)} was cancelled.`);
+        else say(`${downloadName(download)} was not downloaded: ${download.error}`, true);
+      }
     }
     if (running !== wasRunning) {
       onChange();
@@ -95,6 +128,7 @@ export function createModelDownload(handlers, { onChange = () => {}, onInstalled
     try {
       apply((await request()).download);
     } catch (error) {
+      queuedDrafterId = null;
       say(`The download could not start: ${errorMessage(error)}`, true);
     }
   };
@@ -102,9 +136,14 @@ export function createModelDownload(handlers, { onChange = () => {}, onInstalled
   return {
     node,
     running: () => running,
-    start: (repository, quantization) =>
-      begin(`${shortName(repository)} ${quantization}`, () => handlers.startModelDownload(repository, quantization)),
-    startDrafter: (drafterId) => begin("the drafter", () => handlers.startDrafterDownload(drafterId)),
+    start: (repository, quantization, drafterId = null) => {
+      queuedDrafterId = drafterId || null;
+      return begin(`${shortName(repository)} ${quantization}`, () => handlers.startModelDownload(repository, quantization));
+    },
+    startDrafter: (drafterId) => {
+      queuedDrafterId = null;
+      return begin("the drafter", () => handlers.startDrafterDownload(drafterId));
+    },
     resume: async () => {
       try {
         apply((await handlers.getModelDownload()).download);
@@ -210,19 +249,59 @@ export function createModelExplorer(state, handlers, download, { confirm = confi
   const order = element("select");
   order.dataset.focusKey = "model:search-order";
   order.append(...ORDERS.map(([value, label]) => option(value, label, value === state.order)));
+  state.family = state.family || "";
+
+  const familiesBar = element("div", "", "model-families");
+  familiesBar.setAttribute("role", "group");
+  familiesBar.setAttribute("aria-label", "Supported model families");
+  const updateFamilyButtons = () => {
+    for (const btn of familiesBar.querySelectorAll("button")) {
+      btn.setAttribute("aria-pressed", String((btn.dataset.family || "") === (state.family || "")));
+    }
+  };
+  for (const [value, label] of FAMILIES) {
+    const chip = button(label, {
+      variant: "ghost",
+      focusKey: `model:family:${value || "all"}`,
+      onClick: () => {
+        state.family = value;
+        updateFamilyButtons();
+        search();
+      },
+    });
+    chip.dataset.family = value;
+    chip.setAttribute("aria-pressed", String(value === state.family));
+    familiesBar.append(chip);
+  }
+
+  const combinedQuery = () => {
+    const typed = query.value.trim();
+    const family = state.family || "";
+    if (!family) return typed;
+    if (!typed) return family;
+    return typed.toLowerCase().includes(family.toLowerCase()) ? typed : `${family} ${typed}`;
+  };
 
   const search = async () => {
     const request = ++searchRequest;
     state.query = query.value.trim();
     state.order = order.value;
+    const effectiveQuery = combinedQuery();
     report("Searching Hugging Face…");
     try {
-      const { models } = await handlers.searchModelHub(state.query, state.order);
+      const { models } = await handlers.searchModelHub(effectiveQuery, state.order);
       if (request !== searchRequest) return;
       state.models = models;
       state.repository = null;
       state.opened = null;
-      report(models.length ? "" : `No models match “${state.query}”. Try a shorter name.`);
+      state.selectedDrafter = null;
+      const familyLabel = FAMILIES.find(([value]) => value === state.family)?.[1] || "";
+      const scope = state.family ? `${familyLabel} ` : "";
+      report(
+        models.length
+          ? `${models.length} ${scope}model${models.length === 1 ? "" : "s"} found.`
+          : `No ${scope}models match “${state.query || familyLabel}”. Try a shorter name.`,
+      );
       render();
       if (models.length) await open(models[0].repository);
     } catch (error) {
@@ -234,6 +313,7 @@ export function createModelExplorer(state, handlers, download, { confirm = confi
     state.repository = repository;
     state.opened = null;
     state.openError = "";
+    state.selectedDrafter = null;
     render();
     try {
       const opened = await handlers.getHubRepository(repository);
@@ -246,16 +326,82 @@ export function createModelExplorer(state, handlers, download, { confirm = confi
     render();
   };
 
+  const selectedDrafterForDownload = () => {
+    const drafters = state.opened?.drafters || [];
+    const chosen = drafters.find((item) => item.drafter_id === state.selectedDrafter && !item.installed);
+    return chosen ? chosen.drafter_id : null;
+  };
+
+  const drafterSection = (drafters) => {
+    if (!drafters?.length) return null;
+    const section = element("div", "", "panel-box");
+    section.append(
+      element("h3", "Compatible drafters"),
+      element("p", "Optional helper models that speed up replies. Select one to download it right after the model.", "panel-help"),
+    );
+    const list = element("ul", "", "model-explore-drafters");
+    list.setAttribute("role", "radiogroup");
+    list.setAttribute("aria-label", "Compatible drafter");
+
+    const addChoice = (id, labelText, noteText, trailing) => {
+      const row = element("li");
+      row.setAttribute("role", "none");
+      const label = element("label", "", "drafter-choice");
+      const radio = element("input");
+      radio.type = "radio";
+      radio.name = "explore-drafter";
+      radio.checked = (state.selectedDrafter || "") === id;
+      radio.dataset.focusKey = `model:explore-drafter:${id || "none"}`;
+      radio.addEventListener("change", () => {
+        state.selectedDrafter = id || null;
+        render();
+      });
+      const copy = element("span");
+      copy.append(element("strong", labelText));
+      if (noteText) copy.append(element("span", noteText, "panel-help"));
+      label.append(radio, copy);
+      row.append(label, trailing || element("span"));
+      list.append(row);
+    };
+
+    addChoice("", "Model only", "Download without a drafter", element("span"));
+    for (const drafter of drafters) {
+      const name = `${drafter.method} by ${drafter.repository.split("/")[0]}`;
+      const origin = drafter.source === "base"
+        ? `Made for ${drafter.target.split("/").pop()}, which this model was trained from`
+        : DRAFTER_SOURCE_TEXT[drafter.source] || "";
+      const note = [
+        drafter.recommended ? "Suggested" : "",
+        origin,
+        drafter.size_bytes ? formatSize(drafter.size_bytes) : "",
+      ].filter(Boolean).join(" · ");
+      const trailing = drafter.installed
+        ? element("span", "On this computer", "panel-help")
+        : button("Download only", {
+          variant: "ghost",
+          focusKey: `model:explore-drafter-download:${drafter.drafter_id}`,
+          disabled: download.running(),
+          onClick: () => download.startDrafter(drafter.drafter_id),
+        });
+      addChoice(drafter.drafter_id, name, note, trailing);
+    }
+    section.append(list);
+    return section;
+  };
+
   const versionRow = (model, version) => {
     const row = element("li");
     const name = element("strong", version.quantization);
     const size = element("span", formatSize(version.size_bytes));
-    const fit = element("span", FIT_TEXT[version.fit] || version.fit, "panel-help");
+    const fit = element("span");
+    fit.append(statusBadge(FIT_TEXT[version.fit] || version.fit, FIT_BADGE_STATE[version.fit] || "idle"));
     const note = element("span");
     if (version.recommended) note.append(statusBadge("Suggested", "ready"));
+    const pairedDrafter = selectedDrafterForDownload();
+    const actionLabel = pairedDrafter ? "Download + drafter" : "Download";
     const action = version.installed_model_id
       ? element("span", "On this computer", "panel-help")
-      : button("Download", {
+      : button(actionLabel, {
         variant: version.recommended ? "primary" : "",
         focusKey: `model:download:${version.quantization}`,
         disabled: download.running(),
@@ -264,10 +410,10 @@ export function createModelExplorer(state, handlers, download, { confirm = confi
             `${shortName(model.repository)} ${version.quantization} needs more memory than this computer has, so it may not start. It takes ${formatSize(version.size_bytes)} on disk.`,
             { title: "Download a model that is too big?", confirmLabel: "Download" },
           )) return;
-          download.start(model.repository, version.quantization);
+          download.start(model.repository, version.quantization, pairedDrafter);
         },
       });
-    if (action.tagName === "BUTTON") action.setAttribute("aria-label", `Download ${version.quantization}, ${formatSize(version.size_bytes)}`);
+    if (action.tagName === "BUTTON") action.setAttribute("aria-label", `${actionLabel} ${version.quantization}, ${formatSize(version.size_bytes)}`);
     row.append(name, size, fit, note, action);
     return row;
   };
@@ -285,7 +431,7 @@ export function createModelExplorer(state, handlers, download, { confirm = confi
     }));
     if (state.openError) return [heading, element("p", state.openError, "panel-error")];
     if (!state.opened) return [heading, element("p", "Loading versions…", "panel-help")];
-    const { model: about, license, base_models: bases, size_label: sizeLabel, expert_count: experts, versions } = state.opened;
+    const { model: about, license, base_models: bases, size_label: sizeLabel, expert_count: experts, versions, drafters = [] } = state.opened;
     const entries = [
       ["Type", [about.architecture, about.parameters ? `${compact.format(about.parameters)} parameters` : sizeLabel, experts && `${experts} experts`].filter(Boolean).join(", ")],
       ["Longest context", about.context_length && `${about.context_length.toLocaleString()} tokens`],
@@ -302,6 +448,8 @@ export function createModelExplorer(state, handlers, download, { confirm = confi
       heading,
       about.gated && element("p", "This model asks you to accept its terms on Hugging Face first. Open its page, accept them, then save your token below.", "panel-notice"),
       facts(entries.filter(([, value]) => value)),
+      experts > 0 && element("p", `Mixture of experts (${experts} experts): if a version is larger than your GPU, JARVIS can keep experts in RAM with a GPU cache so context and a compatible drafter still run on the GPU.`, "panel-help"),
+      drafterSection(drafters),
       element("h3", "Versions"),
       versions.length
         ? element("p", "Smaller versions are faster and need less memory. Larger ones are more accurate.", "panel-help")
@@ -320,6 +468,7 @@ export function createModelExplorer(state, handlers, download, { confirm = confi
     list.append(...models.map((model) => listRow(shortName(model.repository), {
       meta: [
         owner(model.repository),
+        model.is_moe ? "MoE" : null,
         model.parameters && `${compact.format(model.parameters)} parameters`,
         `${compact.format(model.downloads)} downloads`,
       ].filter(Boolean).join(", "),
@@ -344,7 +493,7 @@ export function createModelExplorer(state, handlers, download, { confirm = confi
     search();
   });
   order.addEventListener("change", search);
-  root.append(form, status, results, token.node);
+  root.append(form, familiesBar, status, results, token.node);
   render();
 
   return {

@@ -36,17 +36,6 @@ def test_installed_packages_are_proven_and_a_missing_one_is_named(monkeypatch) -
     assert list(result.probe_errors) == ["onnx_asr"]
 
 
-@pytest.mark.parametrize(("library", "token"), [(None, "dll:cudnn:MISSING"), ("cudnn64_9.dll", "dll:cudnn")])
-def test_windows_cuda_speech_needs_the_cudnn_library(monkeypatch, library, token) -> None:
-    # ONNX Runtime offers CUDA without cuDNN, then fails to load the speech models.
-    monkeypatch.setattr(onnxruntime, "get_available_providers", lambda: ["CUDAExecutionProvider"])
-    monkeypatch.setattr(preflight.ctypes.util, "find_library", lambda _name: library)
-
-    result = run_preflight(HardwareProfile(os_name="windows"), X64)
-
-    assert [item for item in result.tokens if "cudnn" in item] == [token]
-
-
 @pytest.fixture
 def qnn(monkeypatch, tmp_path, dll_folders) -> SimpleNamespace:
     """The Qualcomm package as installed on an ARM computer, and what ONNX Runtime does with it."""

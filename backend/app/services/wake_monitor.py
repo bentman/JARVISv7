@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import logging
+import queue
 import threading
 from collections import deque
 from collections.abc import Callable, Iterator
-from contextlib import suppress
 from dataclasses import dataclass, field
 from time import monotonic
 
@@ -13,6 +14,8 @@ from backend.app.services.audio_stream import AudioChunk, ResidentAudioStream
 from backend.app.services.session_service import SessionService
 from backend.app.services.utterance_segmenter import UtteranceSegmenter
 from backend.app.services.wake_status import WAKE_PROVIDER, WakeMonitorStatus
+
+logger = logging.getLogger(__name__)
 
 WakeRuntimeFactory = Callable[[], WakeBase]
 InvocationCallback = Callable[[str, np.ndarray | None, int | None, dict[str, object] | None], object]
@@ -90,7 +93,7 @@ class WakeMonitorService:
                     self._runtime = self._runtime_factory()
                     self._runtime.warmup()
                 except Exception:
-                    pass
+                    logger.warning("Wake runtime warmup failed", exc_info=True)
 
     def start(self) -> WakeMonitorStatus:
         with self._lock:
@@ -111,8 +114,10 @@ class WakeMonitorService:
             if not available:
                 return self._session_service.record_wake_unavailable()
             if hasattr(runtime, "reset"):
-                with suppress(Exception):
+                try:
                     runtime.reset()
+                except Exception:
+                    logger.debug("Wake runtime reset failed during start", exc_info=True)
             self._stop_event.clear()
             self._runtime = runtime
             self._discard_runtime_on_exit = False
@@ -258,10 +263,10 @@ def _prepend_chunk(first: AudioChunk, source: Iterator[AudioChunk]) -> Iterator[
     yield from source
 
 
-def _resident_wake_chunks(subscriber, stop_event: threading.Event) -> Iterator[AudioChunk]:
+def _resident_wake_chunks(subscriber: queue.Queue[AudioChunk], stop_event: threading.Event) -> Iterator[AudioChunk]:
     while not stop_event.is_set():
         try:
             chunk = subscriber.get(timeout=0.1)
-        except Exception:
+        except queue.Empty:
             continue
         yield chunk

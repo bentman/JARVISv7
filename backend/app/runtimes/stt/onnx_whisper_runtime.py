@@ -31,8 +31,6 @@ STT_SILENCE_PEAK_THRESHOLD = 1e-4
 def providers_for_device(device: str) -> list[str]:
     if device == "cpu":
         return ["CPUExecutionProvider"]
-    if device == "cuda":
-        return ["CUDAExecutionProvider", "CPUExecutionProvider"]
     if device == "directml":
         return ["DmlExecutionProvider", "CPUExecutionProvider"]
     if device == "qnn":

@@ -19,11 +19,9 @@ from backend.app.runtimes.tts.kokoro_onnx_runtime import KOKORO_SAMPLE_RATE, Kok
 from backend.app.runtimes.tts.tts_runtime import NullTTSRuntime
 from backend.tests.conftest import (
     SKIP_UNLESS_ARM64,
-    SKIP_UNLESS_CUDA,
     SKIP_UNLESS_DIRECTML,
     SKIP_UNLESS_LIVE,
     SKIP_UNLESS_QNN,
-    SKIP_UNLESS_X64,
 )
 
 ALLOWED_STATE_PREFIXES = ("PASS", "SKIP-", "NOT-WIRED", "N/A")
@@ -56,14 +54,6 @@ def _cpu_import_state(preflight: PreflightResult, import_token: str) -> str:
     return f"SKIP-prereq-missing:{import_token}"
 
 
-def _cuda_state(preflight: PreflightResult) -> str:
-    if _has_token(preflight, "dll:cudnn:MISSING"):
-        return "SKIP-no-cudnn"
-    if _has_token(preflight, "ep:CUDAExecutionProvider"):
-        return "PASS"
-    return "SKIP-no-cuda-ep"
-
-
 def _directml_state(preflight: PreflightResult) -> str:
     if _has_token(preflight, "ep:DmlExecutionProvider"):
         return "PASS"
@@ -85,12 +75,12 @@ def _matrix_for_current_host(profile: HardwareProfile, preflight: PreflightResul
     qnn_state = _qnn_state(profile, preflight)
     return [
         MatrixCell("stt", "cpu", _cpu_import_state(preflight, "import:onnxruntime"), "import:onnxruntime"),
-        MatrixCell("stt", "cuda", _cuda_state(preflight), "ep:CUDAExecutionProvider"),
+        MatrixCell("stt", "cuda", "N/A", "NVIDIA GPU reserved for LLM; speech uses CPU"),
         MatrixCell("stt", "directml", _directml_state(preflight), "ep:DmlExecutionProvider"),
         MatrixCell("stt", "qnn:whisper-base-en-qnn-snapdragon-x-elite", qnn_state, "QNN Whisper AI Hub artifact"),
         MatrixCell("stt", "qnn:whisper-qualcomm-qnn", qnn_state, "QNN Whisper side-by-side artifact"),
         MatrixCell("tts", "cpu", _cpu_import_state(preflight, "import:kokoro_onnx"), "import:kokoro_onnx"),
-        MatrixCell("tts", "cuda", _cuda_state(preflight), "ep:CUDAExecutionProvider"),
+        MatrixCell("tts", "cuda", "N/A", "NVIDIA GPU reserved for LLM; speech uses CPU"),
         MatrixCell("tts", "directml", _directml_state(preflight), "ep:DmlExecutionProvider"),
         MatrixCell("tts", "qnn", _qnn_state(profile, preflight), "QNN Kokoro ORT session"),
         MatrixCell("llm", "cuda", "N/A", "LLM device is runtime, not EP"),
@@ -212,11 +202,6 @@ def _assert_successful_voice_turn(
             id="cpu-current-host",
         ),
         pytest.param(
-            VoiceSmokeCase(device="cuda", tts_reason="x64 STT and LLM full-turn proof", expected_device="cuda"),
-            marks=[pytest.mark.stt, pytest.mark.cuda, pytest.mark.x64, pytest.mark.skipif(SKIP_UNLESS_X64, reason="requires x64 host"), pytest.mark.skipif(SKIP_UNLESS_CUDA, reason="requires CUDA execution provider readiness")],
-            id="x64-cuda",
-        ),
-        pytest.param(
             VoiceSmokeCase(
                 device="qnn",
                 tts_reason="arm64 STT and LLM full-turn proof",
@@ -279,11 +264,6 @@ def test_voice_acceleration_matrix_live_smoke(
     [
         pytest.param(SttSmokeCase(runtime_kind="onnx", device="cpu"), id="stt-cpu"),
         pytest.param(
-            SttSmokeCase(runtime_kind="onnx", device="cuda"),
-            marks=[pytest.mark.cuda, pytest.mark.x64, pytest.mark.skipif(SKIP_UNLESS_X64, reason="requires x64 host"), pytest.mark.skipif(SKIP_UNLESS_CUDA, reason="requires CUDA execution provider readiness")],
-            id="stt-cuda",
-        ),
-        pytest.param(
             SttSmokeCase(runtime_kind="qnn", device="qnn", model_name="whisper-base-en-qnn-snapdragon-x-elite"),
             marks=[
                 pytest.mark.qnn,
@@ -330,11 +310,6 @@ def test_stt_acceleration_matrix_live_transcript(case: SttSmokeCase) -> None:
     "case",
     [
         pytest.param(TtsSmokeCase(device="cpu"), id="tts-cpu"),
-        pytest.param(
-            TtsSmokeCase(device="cuda", expected_error=None),
-            marks=[pytest.mark.cuda, pytest.mark.skipif(SKIP_UNLESS_CUDA, reason="requires CUDA execution provider readiness")],
-            id="tts-cuda",
-        ),
         pytest.param(
             TtsSmokeCase(device="directml", expected_error=None),
             marks=[

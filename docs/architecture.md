@@ -10,7 +10,7 @@ Keep this file under 1,500 words. Change it only when a rule changes: edit or de
 - **Readiness needs proof.** Devices are selected from observed evidence, never mere package presence; otherwise fall back and report why.
 - **Configured is not validated.** `validation_status` stays honest until a host and device path has run.
 - **One serving path.** `llama` serves chat models; GenieX serves them on a Qualcomm NPU. No model catalog or other provider exists.
-- **Voice uses proven accelerators with CPU fallback.** Speech runtimes use CUDA, DirectML, or QNN only when proven; otherwise CPU.
+- **Voice uses proven non-CUDA accelerators with CPU fallback.** Speech runtimes run on CPU on x64 NVIDIA hosts so the GPU stays dedicated to the language model; they use DirectML (Windows AMD/Intel) or QNN (Qualcomm NPU) only when proven.
 - **Only stop servers JARVIS owns.** A held endpoint is reported, never used or stopped. JARVIS runs `llama` from a preset file as its own child process and stops only that process tree.
 
 ## Turns and sessions
@@ -25,8 +25,8 @@ Keep this file under 1,500 words. Change it only when a rule changes: edit or de
 
 - **The model file describes itself.** Limits and sampling come from its header; `config/models/llm_serving.yaml` fills gaps, and operator settings win over both.
 - **Shared stores are read, not copied.** JARVIS lists chat models in the Hugging Face cache and GenieX store. Downloads and deletes happen only on operator request, never while in use.
-- **A drafter speeds up one model and never answers.** Order: model repository, reviewed list in `llm_serving.yaml`, then built-in. Publisher-declared drafters wait for operator choice. GenieX-store drafters are used in place and never deleted. Drafters run on the GPU beside the model or not at all.
-- **Context is as long as the GPU allows.** Keep model and drafter on the GPU by shortening context before spilling to system memory. Split models get up to 32K, or 128K for mixture of experts. Operator context wins.
+- **A drafter speeds up one model and never answers.** Order: model repository, reviewed list in `llm_serving.yaml`, then built-in. Publisher-declared drafters wait for operator choice. GenieX-store drafters are used in place and never deleted. Drafters run on the GPU beside the model—or beside a mixture-of-experts model's attention, context, and expert cache when its routed experts sit in system memory—or not at all.
+- **Context is as long as the GPU allows.** Keep model and drafter on the GPU by shortening context before spilling to system memory. Split models get up to 32K, or 128K for mixture of experts. Operator context and split settings win.
 - **A chosen model that is gone gives way to the default**, and readiness says so.
 
 ## Model authority

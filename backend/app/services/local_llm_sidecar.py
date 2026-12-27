@@ -15,8 +15,14 @@ from urllib.parse import urlparse
 
 from backend.app.actions.process import _close_job, _open_job, _stop_process_tree
 from backend.app.core.paths import REPO_ROOT
-from backend.app.hardware.llama_runtime import fitted_context, split_context
+from backend.app.hardware.llama_runtime import (
+    fitted_context,
+    fitted_gpu_bytes,
+    moe_cache_budget_mib,
+    split_context,
+)
 from backend.app.models.drafters import drafter_options
+from backend.app.models.gguf import read_gguf_details
 from backend.app.models.llm_profiles import LLMServeProfileResolution
 from backend.app.services.geniex_server import server_argv
 
@@ -60,6 +66,8 @@ class LocalLLMSidecarStatus:
     # The drafter in use, and the one asked for: they differ when it did not fit.
     drafter_id: str | None = None
     requested_drafter_id: str | None = None
+    moe_split: bool = False
+    moe_cache_mib: int = 0
     last_command: list[str] = field(default_factory=list)
     degraded_reason: str | None = None
     last_error: str | None = None
@@ -90,6 +98,10 @@ _LAUNCH_OPTIONS = {
     "flash_attn": "flash-attn",
     "device": "device",
     "warmup": "warmup",
+    "cpu_moe": "cpu-moe",
+    "n_cpu_moe": "n-cpu-moe",
+    "moe_cache_mib": "moe-cache-mib",
+    "moe_cache_cpu_share": "moe-cache-cpu-share",
     "moe_cache_fit": "moe-cache-fit",
 }
 # One turn never sees another turn's cache or slot, whatever a profile asks for.
@@ -105,6 +117,8 @@ _FIT_KEYS = {
     "main_gpu",
     "flash_attn",
     "device",
+    "cpu_moe",
+    "n_cpu_moe",
 }
 
 # A drafter is not worth a conversation shorter than this.
@@ -255,6 +269,15 @@ class LocalLLMSidecarService:
             base_url=resolution.base_url if resolution else None,
             drafter_id=resolution.drafter.drafter_id if resolution and resolution.drafter else None,
             requested_drafter_id=self._requested_drafter_id,
+            moe_split=bool(
+                resolution
+                and (
+                    resolution.launch.get("cpu_moe")
+                    or resolution.launch.get("n_cpu_moe") is not None
+                    or (resolution.launch.get("moe_cache_fit") and _is_moe_model(resolution.local_model_path))
+                )
+            ),
+            moe_cache_mib=int(resolution.launch.get("moe_cache_mib") or 0) if resolution else 0,
             last_command=list(command.argv) if command else [],
             degraded_reason=self._last_error,
             last_error=self._last_error,
@@ -319,20 +342,50 @@ def _preset_text(resolution: LLMServeProfileResolution, options: dict[str, Any])
     return "\n".join(lines) + "\n"
 
 
+def _is_moe_model(model_path: Path) -> bool:
+    details = read_gguf_details(model_path)
+    return bool(details and details.expert_count)
+
+
 def _fit_installed_launch(resolution: LLMServeProfileResolution) -> LLMServeProfileResolution:
     """Shrink the target context to what the GPU can hold now.
 
-    A model that does not fit is split between GPU and system memory. Options the operator set are kept.
+    A model that does not fit is split between GPU and system memory. For mixture-of-experts models,
+    routed experts stay in system memory with a GPU expert cache so attention, context, and a
+    compatible drafter can stay on the GPU. Options the operator set are kept.
     """
     launch = dict(resolution.launch)
     fixed = resolution.fixed_launch
+    is_moe = _is_moe_model(resolution.local_model_path)
+    explicit_moe = bool(launch.get("cpu_moe") or "n_cpu_moe" in fixed)
+    allow_auto_moe = (
+        is_moe
+        and resolution.accelerator != "cpu"
+        and "gpu_layers" not in fixed
+        and "moe_mode" not in fixed
+    )
     if resolution.drafter is not None:
-        with_drafter = _fitted_with_drafter(resolution, resolution.drafter.memory_bytes)
-        if with_drafter is not None:
-            return with_drafter
+        if explicit_moe:
+            with_moe_drafter = _fitted_moe_with_drafter(
+                resolution, resolution.drafter.memory_bytes, explicit=True
+            )
+            if with_moe_drafter is not None:
+                return with_moe_drafter
+        else:
+            with_drafter = _fitted_with_drafter(resolution, resolution.drafter.memory_bytes)
+            if with_drafter is not None:
+                return with_drafter
+            if allow_auto_moe:
+                with_moe_drafter = _fitted_moe_with_drafter(
+                    resolution, resolution.drafter.memory_bytes, explicit=False
+                )
+                if with_moe_drafter is not None:
+                    return with_moe_drafter
         resolution = replace(resolution, drafter=None)
     if resolution.accelerator == "cpu" or "ctx_size" not in launch or "gpu_layers" in fixed:
         return resolution
+    if explicit_moe:
+        return _fitted_explicit_moe(resolution)
     fitted = fitted_context(
         resolution.binary_path, resolution.local_model_path, fit_flags(launch), int(launch["ctx_size"])
     )
@@ -353,8 +406,72 @@ def _split_launch(launch: dict[str, Any]) -> dict[str, Any]:
     It moves whole layers of a dense model. For a mixture-of-experts model it moves the experts,
     keeps the busiest ones in a GPU cache, and picks batch sizes to match.
     """
+    if launch.get("cpu_moe") or launch.get("n_cpu_moe") is not None or launch.get("moe_cache_mib") is not None:
+        return dict(launch)
     unset = {"gpu_layers", "batch_size", "ubatch_size"}
     return {**{key: value for key, value in launch.items() if key not in unset}, "moe_cache_fit": True}
+
+
+def _with_moe_cache_budget(
+    resolution: LLMServeProfileResolution,
+    launch: dict[str, Any],
+    context: int,
+    *,
+    extra_gpu_bytes: int = 0,
+) -> dict[str, Any]:
+    if "moe_cache_mib" in resolution.fixed_launch or "moe_cache_mib" in launch:
+        return launch
+    if resolution.gpu_total_bytes <= 0:
+        return launch
+    used = fitted_gpu_bytes(resolution.binary_path, resolution.local_model_path, fit_flags(launch), context)
+    if used is None:
+        return launch
+    cache_mib = moe_cache_budget_mib(used[0], resolution.gpu_total_bytes, extra_gpu_bytes=extra_gpu_bytes)
+    return {**launch, "moe_cache_mib": cache_mib} if cache_mib > 0 else launch
+
+
+def _fitted_explicit_moe(resolution: LLMServeProfileResolution) -> LLMServeProfileResolution:
+    launch = dict(resolution.launch)
+    context = int(launch["ctx_size"])
+    if "ctx_size" not in resolution.fixed_launch:
+        fitted = fitted_context(resolution.binary_path, resolution.local_model_path, fit_flags(launch), context)
+        if fitted is not None:
+            launch["ctx_size"] = fitted
+        else:
+            launch["ctx_size"] = split_context(resolution.local_model_path, context)
+    launch = _with_moe_cache_budget(resolution, launch, int(launch["ctx_size"]))
+    return replace(resolution, launch=launch)
+
+
+def _fitted_moe_with_drafter(
+    resolution: LLMServeProfileResolution, drafter_bytes: int, *, explicit: bool
+) -> LLMServeProfileResolution | None:
+    """Keep MoE attention, context, expert cache, and drafter on GPU while experts sit in RAM.
+
+    llama.cpp ignores `--moe-cache-fit` alongside a drafter, so this uses `--cpu-moe` (or the
+    operator's `--n-cpu-moe`) with an explicit `--moe-cache-mib` sized from remaining VRAM.
+    """
+    launch = dict(resolution.launch)
+    if not explicit:
+        launch["cpu_moe"] = True
+    launch.pop("moe_cache_fit", None)
+    longest = int(launch["ctx_size"])
+    target_ctx = longest if "ctx_size" in resolution.fixed_launch else split_context(resolution.local_model_path, longest)
+    fitted = fitted_context(
+        resolution.binary_path,
+        resolution.local_model_path,
+        fit_flags(launch),
+        target_ctx,
+        extra_gpu_bytes=drafter_bytes,
+    )
+    if fitted is None or fitted < min(target_ctx or fitted, DRAFTER_MIN_CONTEXT):
+        return None
+    if resolution.fixed_launch & {"ctx_size", "gpu_layers"} and fitted < longest:
+        return None
+    served_ctx = longest if "ctx_size" in resolution.fixed_launch else fitted
+    launch["ctx_size"] = served_ctx
+    launch = _with_moe_cache_budget(resolution, launch, served_ctx, extra_gpu_bytes=drafter_bytes)
+    return replace(resolution, launch=launch)
 
 
 def _fitted_with_drafter(

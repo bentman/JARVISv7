@@ -44,7 +44,6 @@ def test_a_host_that_cannot_speak_stays_silent_and_says_why() -> None:
     ("device", "loaded_with"),
     [
         ("cpu", None),
-        ("cuda", ["CUDAExecutionProvider", "CPUExecutionProvider"]),
         ("directml", ["DmlExecutionProvider", "CPUExecutionProvider"]),
         ("qnn", "npu, processor allowed for the rest"),
     ],

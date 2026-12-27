@@ -68,7 +68,7 @@ py -3 -m venv backend\.venv
 .\backend\.venv\Scripts\python -m pip install --upgrade pip
 ```
 
-On Windows x64 with an NVIDIA GPU, install the CUDA Toolkit first. Without it, the local model runs on the CPU:
+On Windows x64 with an NVIDIA GPU, install the CUDA Toolkit first. Without it, the local model runs on the CPU (STT and TTS always run on CPU on NVIDIA hosts so VRAM stays reserved for the LLM):
 
 ```powershell
 winget install --exact --id Nvidia.CUDA --source winget

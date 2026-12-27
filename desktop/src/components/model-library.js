@@ -8,10 +8,20 @@ import { disclosure, splitView } from "./ui/panel.js";
 export const FIT_TEXT = {
   npu: "Runs on the NPU",
   gpu: "Fits on the GPU",
+  moe_split: "Experts in RAM + GPU cache",
   split: "Shared by GPU and memory",
   memory: "Runs on the CPU",
   too_large: "Too big for this computer",
 };
+export const FIT_BADGE_STATE = {
+  npu: "ready",
+  gpu: "ready",
+  moe_split: "degraded",
+  split: "degraded",
+  memory: "idle",
+  too_large: "failed",
+};
+export const isMoeModel = (model) => Boolean(model?.expert_count && model.expert_count > 0);
 const STORE_TEXT = {
   huggingface: "Hugging Face cache",
   geniex: "GenieX store",
@@ -33,7 +43,14 @@ const ADVANCED_SETTINGS = [
   { key: "presence_penalty", label: "Presence penalty", step: 0.1 },
   { key: "gpu_layers", label: "Layers on the GPU", step: 1, placeholder: "Automatic", unset: "As many as fit, chosen by JARVIS" },
 ];
-const SETTING_LABELS = { context_size: "Context", ...Object.fromEntries([...MAIN_SETTINGS, ...ADVANCED_SETTINGS].map(({ key, label }) => [key, label])) };
+const SETTING_LABELS = {
+  context_size: "Context",
+  moe_mode: "Model split",
+  moe_cache_mib: "Expert cache on GPU (MiB)",
+  moe_cache_cpu_share: "CPU share of cache misses",
+  n_cpu_moe: "Expert layers in RAM",
+  ...Object.fromEntries([...MAIN_SETTINGS, ...ADVANCED_SETTINGS].map(({ key, label }) => [key, label])),
+};
 const UNSET_TEXT = "Left to the model server";
 // What llama.cpp uses when nothing sets a temperature.
 const SERVER_TEMPERATURE = 0.8;
@@ -65,12 +82,22 @@ function pathButton(model, payload, openFolder) {
 function modelFacts(model, payload, openFolder, memory) {
   const loaded = model.model_id === payload.loaded_model_id;
   const accelerator = String(payload.loaded_accelerator || "").split(".")[0].toUpperCase();
+  const splitNote = payload.loaded_moe_split
+    ? payload.loaded_moe_cache_mib
+      ? `, experts in RAM (${(payload.loaded_moe_cache_mib / 1024).toFixed(1)} GB GPU cache)`
+      : ", experts in RAM"
+    : "";
+  const drafterNote = payload.loaded_with_drafter
+    ? payload.loaded_drafter_id
+      ? `, with drafter ${String(payload.loaded_drafter_id).split("/").pop()}`
+      : ", with its drafter"
+    : "";
   const entries = [
-    ["Running now", loaded && payload.loaded_context && `${accelerator}, ${payload.loaded_context.toLocaleString()}-token context${payload.loaded_with_drafter ? ", with its drafter" : ""}`],
+    ["Running now", loaded && payload.loaded_context && `${accelerator}, ${payload.loaded_context.toLocaleString()}-token context${splitNote}${drafterNote}`],
     ["File", `${model.quantization}, ${formatSize(model.size_bytes)}`],
     ["On this computer", memory],
     ["Longest context", model.context_length && `${model.context_length.toLocaleString()} tokens`],
-    ["Type", [model.architecture, model.size_label, model.expert_count && `${model.expert_count} experts`].filter(Boolean).join(", ")],
+    ["Type", [isMoeModel(model) ? `Mixture of experts (${model.expert_count} experts)` : null, model.size_label, model.architecture].filter(Boolean).join(", ")],
     ["Made from", (model.base_models || []).join(", ")],
     ["License", model.license],
     ["Stored in", STORE_TEXT[model.store]],
@@ -192,11 +219,30 @@ function settingsForm(initial, handlers, callbacks) {
     read: () => (context.value === "" ? "" : Number(context.value)),
   });
 
+  const moe = isMoeModel(model);
+  const moeFields = moe ? (() => {
+    const mode = document.createElement("select");
+    mode.append(
+      option("", "Automatic (recommended)"),
+      option("cpu_experts", "Experts in RAM + GPU cache"),
+      option("gpu", "Whole model on GPU"),
+    );
+    const modeRow = row("Model split", mode, mode, "moe_mode", {
+      unset: "Puts experts in RAM when the model exceeds VRAM",
+      show: (value) => { mode.value = value ?? ""; },
+      read: () => mode.value,
+    });
+    const cacheMib = numberRow({ key: "moe_cache_mib", label: "Expert cache on GPU (MiB)", step: 256, placeholder: "Automatic", unset: "Sized from free GPU memory" });
+    const cpuShare = numberRow({ key: "moe_cache_cpu_share", label: "CPU share of cache misses (0–1)", step: 0.05, placeholder: "0.00", unset: "0.00 (upload misses to GPU)" });
+    const nCpuMoe = numberRow({ key: "n_cpu_moe", label: "Expert layers in RAM", step: 1, placeholder: "All when split", unset: "All layers when experts are in RAM" });
+    return { modeRow, advanced: [cacheMib, cpuShare, nCpuMoe] };
+  })() : null;
+
   const main = element("div", "", "panel-columns");
-  main.append(contextRow, ...MAIN_SETTINGS.map(numberRow));
+  main.append(contextRow, ...MAIN_SETTINGS.map(numberRow), ...(moeFields ? [moeFields.modeRow] : []));
   const advanced = disclosure("Advanced", "model:advanced");
   const advancedFields = element("div", "", "panel-columns");
-  advancedFields.append(...ADVANCED_SETTINGS.map(numberRow), cacheRow);
+  advancedFields.append(...ADVANCED_SETTINGS.map(numberRow), cacheRow, ...(moeFields ? moeFields.advanced : []));
   advanced.appendChild(advancedFields);
 
   reset.addEventListener("click", () => {
@@ -339,7 +385,7 @@ export function createModelLibrary(initial, handlers, callbacks = {}) {
     }
     const list = element("div", "", "panel-list");
     list.append(...models.map((model) => listRow(model.title, {
-      meta: [model.quantization, formatSize(model.size_bytes), FIT_TEXT[model.fit]].filter(Boolean).join(", "),
+      meta: [isMoeModel(model) ? "MoE" : null, model.quantization, formatSize(model.size_bytes), FIT_TEXT[model.fit]].filter(Boolean).join(", "),
       badge: modelBadge(model, payload),
       selected: model === shown,
       focusKey: `model:row:${model.model_id}`,

@@ -18,6 +18,10 @@ const STORE_TEXT = { geniex: "GenieX" };
 const gigabytes = (bytes) => (bytes / GIBIBYTE).toFixed(1);
 
 export function memoryText(memory) {
+  if (memory.moe_split) {
+    const cache = memory.moe_cache_mib ? ` (incl. ${(memory.moe_cache_mib / 1024).toFixed(1)} GB expert cache)` : "";
+    return `About ${gigabytes(memory.gpu_bytes)} of ${gigabytes(memory.gpu_total_bytes)} GB GPU memory${cache} and ${gigabytes(memory.ram_bytes)} GB RAM (experts in RAM), ${memory.context.toLocaleString()}-token context`;
+  }
   return `About ${gigabytes(memory.gpu_bytes)} of ${gigabytes(memory.gpu_total_bytes)} GB GPU memory and ${gigabytes(memory.ram_bytes)} GB RAM, ${memory.context.toLocaleString()}-token context`;
 }
 
@@ -44,11 +48,14 @@ function memoryUse(choice) {
   if (!memory) return node;
   const bar = element("progress");
   bar.max = memory.gpu_total_bytes;
-  bar.value = memory.gpu_bytes;
+  bar.value = Math.min(memory.gpu_bytes, memory.gpu_total_bytes);
+  bar.dataset.mode = !memory.fits ? "overflow" : memory.moe_split ? "moe-split" : "fits";
   bar.setAttribute("aria-hidden", "true");
   const amount = `${gigabytes(memory.gpu_bytes)} of ${gigabytes(memory.gpu_total_bytes)} GB GPU`;
   const rest = memory.fits
-    ? `${gigabytes(memory.ram_bytes)} GB RAM, ${memory.context.toLocaleString()}-token context`
+    ? memory.moe_split
+      ? `Experts in RAM (${gigabytes(memory.ram_bytes)} GB)${memory.moe_cache_mib ? `, ${(memory.moe_cache_mib / 1024).toFixed(1)} GB GPU cache` : ""}, ${memory.context.toLocaleString()}-token context`
+      : `${gigabytes(memory.ram_bytes)} GB RAM, ${memory.context.toLocaleString()}-token context`
     : choice.drafter_id === NO_DRAFTER
       ? `${gigabytes(memory.ram_bytes)} GB RAM shared with the GPU, ${memory.context.toLocaleString()}-token context`
       : "Too big for the GPU, so it is not used";

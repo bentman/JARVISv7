@@ -13,6 +13,7 @@ from backend.app.hardware.llama_runtime import (
     host_servers,
     memory_estimate,
     memory_fit,
+    split_context,
     uses_cuda,
 )
 from backend.app.models.drafters import (
@@ -44,6 +45,10 @@ _LAUNCH_SETTINGS = {
     "gpu_layers": "gpu_layers",
     "cache_type": "cache_type_k",
     "drafter": "drafter",
+    "moe_mode": "moe_mode",
+    "moe_cache_mib": "moe_cache_mib",
+    "moe_cache_cpu_share": "moe_cache_cpu_share",
+    "n_cpu_moe": "n_cpu_moe",
 }
 
 
@@ -177,15 +182,39 @@ class ModelLibrary:
         settings = resolve_settings(model, self.overrides(model.model_id))
         launch = launch_settings(model, settings, launch_options("cuda", profile))
         context = int(launch["ctx_size"])
+        fixed_context = "context_size" in settings.overrides
+        extra_gpu_bytes = drafter.memory_bytes if drafter else 0
+        gpu_total_bytes = int((profile.gpu_vram_gb or 0) * 1024**3)
+        is_moe = bool(model.details and model.details.expert_count)
+        explicit_cpu_moe = bool(launch.get("cpu_moe"))
         estimate = memory_estimate(
             model.files[0],
             [*fit_flags(launch), "--gpu-layers", str(launch["gpu_layers"])],
             context,
-            fixed_context="context_size" in settings.overrides,
-            extra_gpu_bytes=drafter.memory_bytes if drafter else 0,
-            gpu_total_bytes=int((profile.gpu_vram_gb or 0) * 1024**3),
+            fixed_context=fixed_context,
+            extra_gpu_bytes=extra_gpu_bytes,
+            gpu_total_bytes=gpu_total_bytes,
+            cpu_moe=explicit_cpu_moe,
         )
-        if estimate and drafter and estimate.context < min(context, DRAFTER_MIN_CONTEXT):
+        if (
+            is_moe
+            and not explicit_cpu_moe
+            and settings.overrides.get("moe_mode") != "gpu"
+            and (estimate is None or not estimate.fits)
+        ):
+            moe_context = context if fixed_context else split_context(model.files[0], context)
+            moe_estimate = memory_estimate(
+                model.files[0],
+                [*fit_flags(launch), "--gpu-layers", str(launch["gpu_layers"])],
+                moe_context,
+                fixed_context=fixed_context,
+                extra_gpu_bytes=extra_gpu_bytes,
+                gpu_total_bytes=gpu_total_bytes,
+                cpu_moe=True,
+            )
+            if moe_estimate is not None:
+                estimate = moe_estimate
+        if estimate and drafter and estimate.context < min(context or estimate.context, DRAFTER_MIN_CONTEXT):
             return replace(estimate, fits=False)
         return estimate
 
@@ -193,4 +222,4 @@ class ModelLibrary:
     def fit(model: LocalModel, profile: HardwareProfile) -> str:
         if "geniex" in host_servers(profile) and stored_model(model.entry) is not None:
             return "npu"
-        return memory_fit(profile, model.size_bytes)
+        return memory_fit(profile, model.size_bytes, is_moe=bool(model.details and model.details.expert_count))

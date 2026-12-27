@@ -11,7 +11,12 @@ from typing import Any
 from backend.app.models.catalog import load_catalog
 from backend.app.models.geniex_store import geniex_store
 from backend.app.models.gguf import GgufDetails, read_gguf_details
-from backend.app.models.library import LocalModel, hugging_face_cache, is_drafter_name, snapshot_folders
+from backend.app.models.library import (
+    LocalModel,
+    hugging_face_cache,
+    is_drafter_name,
+    snapshot_folders,
+)
 
 BUILT_IN = "built-in"
 NO_DRAFTER = "none"
@@ -124,6 +129,40 @@ def original_model(model: LocalModel) -> tuple[str, bool]:
     return bases[0], name in {bases[0].split("/")[-1].casefold(), bases[0].replace("/", "_").casefold()}
 
 
+def _local_drafter_repo_matches(model_stem: str, repo_name: str) -> bool:
+    stem = re.sub(r"-gguf$", "", model_stem, flags=re.IGNORECASE).casefold()
+    candidate = repo_name.split("/")[-1].casefold()
+    return bool(
+        re.match(rf"^{re.escape(stem)}-(?:dflash\d*|dspark\d*|eagle-?3|lilicorr|mtp|draft)(?=[-_.]|$)", candidate)
+    )
+
+
+def _cached_matching_drafters(model: LocalModel, target: str) -> list[Drafter]:
+    """Drafters already downloaded into the Hugging Face cache named after this model."""
+    target_stem = target.split("/")[-1]
+    model_stem = model.repository.split("/")[-1]
+    found: list[Drafter] = []
+    cache_root = hugging_face_cache()
+    if not cache_root.is_dir():
+        return found
+    for repo_dir in sorted(cache_root.glob("models--*--*")):
+        owner, name = repo_dir.name.removeprefix("models--").split("--", 1)
+        repo = f"{owner}/{name}"
+        if repo.casefold() == model.repository.casefold():
+            continue
+        if not (
+            _local_drafter_repo_matches(target_stem, repo)
+            or _local_drafter_repo_matches(model_stem, repo)
+        ):
+            continue
+        for folder in snapshot_folders(repo_dir):
+            for path in sorted(folder.rglob("*.gguf")):
+                drafter = make_drafter(repo, path.relative_to(folder).as_posix(), path.stat().st_size, "declared", target)
+                if drafter is not None:
+                    found.append(drafter)
+    return found
+
+
 def known_drafters(model: LocalModel) -> list[Drafter]:
     """The drafters this computer knows of without asking Hugging Face, best first."""
     found = [
@@ -135,6 +174,7 @@ def known_drafters(model: LocalModel) -> list[Drafter]:
     for name, entry in load_catalog("llm_serving").get("drafters", {}).items():
         if name.casefold() == target.casefold():
             found.append(_reviewed(name, entry, exact))
+    found.extend(_cached_matching_drafters(model, target))
     if model.details:
         found.append(_built_in(model.details))
     return ranked(drafter for drafter in found if drafter)

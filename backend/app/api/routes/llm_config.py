@@ -9,6 +9,7 @@ from backend.app.api.dependencies import get_api_state, get_optional_capability_
 from backend.app.api.schemas.llm_config import (
     DrafterChoiceResponse,
     DrafterChoicesResponse,
+    HubDrafterResponse,
     HubModelResponse,
     HubRepositoryResponse,
     HubSearchResponse,
@@ -108,6 +109,9 @@ def get_local_models(state: ApiState = Depends(get_api_state)) -> LocalModelsRes
         loaded_context=runtime.context_size if runtime else None,
         loaded_accelerator=runtime.accelerator if runtime else None,
         loaded_with_drafter=bool(loaded and status and status.drafter_id),
+        loaded_drafter_id=status.drafter_id if loaded and status else None,
+        loaded_moe_split=bool(loaded and status and getattr(status, "moe_split", False)),
+        loaded_moe_cache_mib=int(getattr(status, "moe_cache_mib", 0) or 0) if loaded and status else 0,
         note=library.choice().note,
         os_name=state.profile.os_name,
     )
@@ -232,6 +236,20 @@ def get_hub_repository(repository: str, state: ApiState = Depends(get_api_state)
                 installed_model_id=version.installed_model_id,
             )
             for version in found.versions
+        ],
+        drafters=[
+            HubDrafterResponse(
+                drafter_id=drafter.drafter_id,
+                repository=drafter.repository,
+                method=drafter.method,
+                source=drafter.source,
+                target=drafter.target,
+                size_bytes=drafter.size_bytes,
+                installed=drafter.installed,
+                store=drafter.store,
+                recommended=drafter.drafter_id == found.recommended_drafter_id,
+            )
+            for drafter in found.drafters
         ],
     )
 

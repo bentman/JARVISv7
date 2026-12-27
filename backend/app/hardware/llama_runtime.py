@@ -56,6 +56,8 @@ class MemoryEstimate:
     ram_bytes: int
     context: int
     fits: bool
+    moe_split: bool = False
+    moe_cache_mib: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,8 +156,8 @@ def require_installed_geniex(*, device: str) -> InstalledGeniex:
     return _probe_geniex(selected, stat.st_mtime_ns, stat.st_size)
 
 
-def memory_fit(profile: HardwareProfile, model_bytes: int) -> str:
-    """Where a model of this size should sit here: "gpu", "split", "memory", or "too_large".
+def memory_fit(profile: HardwareProfile, model_bytes: int, *, is_moe: bool = False) -> str:
+    """Where a model of this size should sit here: "gpu", "moe_split", "split", "memory", or "too_large".
 
     An estimate from total memory, for display only. The server fits the model to free memory.
     """
@@ -165,7 +167,9 @@ def memory_fit(profile: HardwareProfile, model_bytes: int) -> str:
     if gpu and needed + 1.5 <= gpu:
         return "gpu"
     if needed + 4.0 <= (profile.memory_total_gb or 0.0) + gpu:
-        return "split" if gpu else "memory"
+        if gpu:
+            return "moe_split" if is_moe else "split"
+        return "memory"
     return "too_large"
 
 
@@ -178,6 +182,15 @@ def draft_methods() -> frozenset[str]:
     return _probe_draft_methods(installed, stat.st_mtime_ns, stat.st_size)
 
 
+def moe_cache_budget_mib(gpu_bytes: int, gpu_total_bytes: int, *, extra_gpu_bytes: int = 0) -> int:
+    """GPU expert-cache size in MiB that leaves room for OS, driver, and compute spikes."""
+    usable = max(0, gpu_total_bytes - _FIT_MARGIN_BYTES - _SHARED_GPU_BYTES - extra_gpu_bytes)
+    headroom_mib = max(0, (usable - gpu_bytes) // 1024**2)
+    if headroom_mib >= 512:
+        return max(256, headroom_mib // 2)
+    return headroom_mib // 2
+
+
 def memory_estimate(
     model: Path,
     options: list[str],
@@ -186,33 +199,45 @@ def memory_estimate(
     fixed_context: bool,
     extra_gpu_bytes: int,
     gpu_total_bytes: int,
+    cpu_moe: bool = False,
 ) -> MemoryEstimate | None:
     """What the model needs here, with the context shortened to fit the GPU when it may be.
 
+    When `cpu_moe` is True, routed experts stay in host memory and remaining VRAM budgets an expert cache.
     An estimate from total memory, for display only. The server fits the model to free memory.
     """
     installed = find_installed_llama()
     if installed is None:
         return None
+    probe_options = (*options, "--cpu-moe") if cpu_moe and "--cpu-moe" not in options else tuple(options)
     usable = gpu_total_bytes - _FIT_MARGIN_BYTES - _SHARED_GPU_BYTES - extra_gpu_bytes
     sizes = [context] if fixed_context else context_sizes(context)
-    served, used = sizes[0], _memory_use(installed, model, tuple(options), sizes[0])
+    served, used = sizes[0], _memory_use(installed, model, probe_options, sizes[0])
     if used is None:
         return None
     if used[0] <= usable:
         for size in reversed(sizes[1:]):
-            longer = _memory_use(installed, model, tuple(options), size)
+            longer = _memory_use(installed, model, probe_options, size)
             spare = _LONG_CONTEXT_MARGIN_BYTES if size > _TIGHT_FIT_CONTEXT else 0
             if longer and longer[0] + spare <= usable:
                 served, used = size, longer
                 break
     elif not fixed_context:
         served = split_context(model, context)
-        used = _memory_use(installed, model, tuple(options), served) or used
+        used = _memory_use(installed, model, probe_options, served) or used
     gpu_bytes, ram_bytes = used
     # What the GPU cannot hold stays in system memory.
     spilled = max(0, gpu_bytes - usable)
-    return MemoryEstimate(gpu_bytes + extra_gpu_bytes - spilled, ram_bytes + spilled, served, not spilled)
+    fits = not spilled
+    cache_mib = moe_cache_budget_mib(gpu_bytes, gpu_total_bytes, extra_gpu_bytes=extra_gpu_bytes) if cpu_moe and fits else 0
+    return MemoryEstimate(
+        gpu_bytes + extra_gpu_bytes - spilled + cache_mib * 1024**2,
+        ram_bytes + spilled,
+        served,
+        fits,
+        moe_split=cpu_moe,
+        moe_cache_mib=cache_mib,
+    )
 
 
 def context_sizes(longest: int) -> list[int]:
@@ -225,6 +250,13 @@ def split_context(model: Path, longest: int) -> int:
     details = read_gguf_details(model)
     context = _SPLIT_EXPERTS_CONTEXT if details and details.expert_count else _SPLIT_CONTEXT
     return min(longest or context, context)
+
+
+def fitted_gpu_bytes(
+    binary: Path, model: Path, options: list[str], context: int
+) -> tuple[int, int] | None:
+    """GPU and host bytes required by `model` at `context` with `options`."""
+    return _memory_use(binary, model, tuple(options), context)
 
 
 def fitted_context(

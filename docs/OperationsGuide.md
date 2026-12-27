@@ -143,7 +143,7 @@ Saved tokens and extension secrets are encrypted in `data/operator.sqlite`. The 
 
 The server listens on `127.0.0.1` at `LLM_SERVE_PORT` (`8080` by default), the only server setting in `.env`. JARVIS uses only a server it started: if another program holds that port, the local model is reported unavailable.
 
-- **NVIDIA on Windows:** the llama.app installer picks its CUDA build only when the CUDA Toolkit is present (`winget install Nvidia.CUDA`). When provisioning reports `CPU only`, install the toolkit and rerun the installer: `irm https://llama.app/install.ps1 | iex`.
+- **NVIDIA on Windows:** the llama.app installer picks its CUDA build only when the CUDA Toolkit is present (`winget install Nvidia.CUDA`). When provisioning reports `CPU only`, install the toolkit and rerun the installer: `irm https://llama.app/install.ps1 | iex`. On x64 NVIDIA hosts (Windows and Linux), CUDA is reserved for the LLM server; STT and TTS run on CPU.
 - **Context:** on NVIDIA, JARVIS serves the longest context, up to the model's own limit, that keeps the model and its drafter on the GPU with 1 GB to spare. It uses Q8 context memory and measures free GPU memory at each start, so closing other GPU programs first can give more. A model too big for the GPU shares system memory and gets up to 32K. A mixture-of-experts model gets up to 128K and keeps its busiest experts on the GPU, so it can still reply quickly. Choose a size yourself under **Context** in **Your models**.
 - **Update:** run `llama update`. JARVIS uses whichever version is installed.
 

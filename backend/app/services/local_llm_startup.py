@@ -152,6 +152,10 @@ def prepare_managed_local_llm(
             resolution, selected_reason=f"{resolution.selected_reason}, {context_size}-token context"
         )
 
+    if getattr(status, "moe_split", False):
+        cache_mib = int(getattr(status, "moe_cache_mib", 0) or 0)
+        cache_note = f" ({cache_mib / 1024:.1f} GB GPU cache)" if cache_mib else ""
+        resolution = replace(resolution, selected_reason=f"{resolution.selected_reason}, experts in RAM{cache_note}")
     if resolution.drafter:
         used = f"with drafter {status.drafter_id}" if status.drafter_id else "its drafter does not fit on the GPU"
         resolution = replace(resolution, selected_reason=f"{resolution.selected_reason}, {used}")

@@ -102,3 +102,14 @@ def test_one_drafter_of_each_kind_is_offered_smallest_first_unless_another_is_do
     # A full model and a kind llama.cpp cannot run are not drafters JARVIS can offer.
     assert make_drafter("org/P", "M-MTP-Q4_K_M.gguf", 9, "model") is None
     assert make_drafter("org/P", "m-fastmtp-Q4_0.gguf", 9, "model") is None
+
+
+def test_a_cached_drafter_named_for_the_model_is_offered_as_declared(cache: Path) -> None:
+    model = _model(cache, "packer/MoE-35B-A3B-GGUF", test__expert_count=256)
+    _file(cache, "other/MoE-35B-A3B-DFlash2-GGUF", "moe-35b-a3b-dflash2-Q4_K_M.gguf")
+
+    found = known_drafters(model)
+
+    assert (found[0].source, found[0].method, found[0].installed) == ("declared", "DFlash2", True)
+    assert selected_drafter(model, None) is None
+    assert selected_drafter(model, found[0].drafter_id) == found[0]
