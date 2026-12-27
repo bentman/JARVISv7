@@ -1,6 +1,13 @@
 // DOM building blocks shared by the Advanced Controls panels and the conversation.
 import { formatValue } from "./format.js";
 
+export function element(tagName, text = "", className = "") {
+  const node = document.createElement(tagName);
+  node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
 export function appendText(parent, text, tagName = "span", className = "") {
   const node = document.createElement(tagName);
   node.textContent = text;

@@ -1,7 +1,7 @@
 // The drafter a model answers with: each choice, the memory it takes, and its download.
 import { formatSize } from "./model-library.js";
 import { confirmDestructive } from "./ui/confirm.js";
-import { button } from "./ui/dom.js";
+import { button, element } from "./ui/dom.js";
 import { errorMessage } from "./ui/format.js";
 
 const NO_DRAFTER = "none";
@@ -14,13 +14,6 @@ const SOURCE_TEXT = {
 };
 // JARVIS's own downloads need no explaining; a file another app keeps does.
 const STORE_TEXT = { geniex: "GenieX" };
-
-function element(tagName, text = "", className = "") {
-  const node = document.createElement(tagName);
-  node.textContent = text;
-  if (className) node.className = className;
-  return node;
-}
 
 const gigabytes = (bytes) => (bytes / GIBIBYTE).toFixed(1);
 

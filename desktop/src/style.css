@@ -947,6 +947,12 @@ dd {
   text-overflow: ellipsis;
 }
 
+.session-header-label summary {
+  cursor: pointer;
+  display: inline;
+  margin-right: var(--space-2);
+}
+
 #session-id {
   font-family: var(--font-mono);
 }

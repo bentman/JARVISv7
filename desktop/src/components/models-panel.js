@@ -1,7 +1,7 @@
 import { createModelDownload, createModelExplorer } from "./model-explorer.js";
 import { createModelLibrary } from "./model-library.js";
 import { createRenderStateKeeper } from "./render-state.js";
-import { button } from "./ui/dom.js";
+import { button, element } from "./ui/dom.js";
 import { errorMessage } from "./ui/format.js";
 import { renderPanelHeader } from "./ui/panel.js";
 
@@ -13,13 +13,6 @@ let panelOptions = {};
 let activeView = "library";
 let shownModelId = null;
 const exploreState = {};
-
-function element(tagName, text = "", className = "") {
-  const value = document.createElement(tagName);
-  value.textContent = text;
-  if (className) value.className = className;
-  return value;
-}
 
 function panelHeader() {
   return renderPanelHeader("Models", { purpose: "Choose which model answers you." });

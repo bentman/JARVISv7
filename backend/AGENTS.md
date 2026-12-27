@@ -20,7 +20,7 @@ Behavior belongs to the layer that owns it, never to a script, prompt, route han
 ## Tests
 
 - Test new or changed logic branches. Without new logic, import or structure coverage is enough.
-- Put unit tests in `tests/unit/<app folder>/`, and runtime adapter tests in `tests/unit/runtimes/<family>/`.
+- Put unit tests in `tests/unit/<app folder>/` (plus `tests/unit/scripts/` for top-level `scripts/`), and runtime adapter tests in `tests/unit/runtimes/<family>/`.
 - Put tests that need real hardware or services in `tests/runtime/`. Extend an existing file there before adding one.
 - Put cross-device checks in `tests/runtime/acceleration_matrix/`. Do not repeat per-family assertions there or add per-family device matrices elsewhere.
 - Use only markers declared in `pyproject.toml`; pytest rejects others.

@@ -1,6 +1,6 @@
 // The models on this computer: what each one is, which one answers, and how it is served.
 import { createDrafterChoices, memoryText } from "./model-drafters.js";
-import { button, buttonRow, facts, field, listRow, option, statusBadge } from "./ui/dom.js";
+import { button, buttonRow, element, facts, field, listRow, option, statusBadge } from "./ui/dom.js";
 import { confirmDestructive } from "./ui/confirm.js";
 import { errorMessage } from "./ui/format.js";
 import { disclosure, splitView } from "./ui/panel.js";
@@ -37,13 +37,6 @@ const SETTING_LABELS = { context_size: "Context", ...Object.fromEntries([...MAIN
 const UNSET_TEXT = "Left to the model server";
 // What llama.cpp uses when nothing sets a temperature.
 const SERVER_TEMPERATURE = 0.8;
-
-function element(tagName, text = "", className = "") {
-  const node = document.createElement(tagName);
-  node.textContent = text;
-  if (className) node.className = className;
-  return node;
-}
 
 export function formatSize(bytes) {
   return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;

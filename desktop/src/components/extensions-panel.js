@@ -96,15 +96,17 @@ export function formatPromptMessages(result) {
 // image content - instead of the same raw JSON block a generic result falls back to. Any
 // content entry this file has no rendering for (audio, an unrecognized blob type) returns null
 // so the caller falls back to raw JSON for the whole result instead of silently dropping it.
+const SAFE_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"]);
+
 export function formatResourceContents(result) {
   const contents = result?.content?.contents;
   if (!Array.isArray(contents) || !contents.length) return null;
   const formatted = [];
   for (const item of contents) {
-    const mimeType = String(item?.mimeType || "");
+    const mimeType = String(item?.mimeType || "").split(";", 1)[0].trim().toLowerCase();
     if (typeof item?.text === "string") {
-      formatted.push({ uri: item.uri, mimeType, kind: "text", text: item.text });
-    } else if (typeof item?.blob === "string" && mimeType.startsWith("image/")) {
+      formatted.push({ uri: item.uri, mimeType: String(item?.mimeType || ""), kind: "text", text: item.text });
+    } else if (typeof item?.blob === "string" && SAFE_IMAGE_MIMES.has(mimeType)) {
       formatted.push({ uri: item.uri, mimeType, kind: "image", dataUrl: `data:${mimeType};base64,${item.blob}` });
     } else {
       return null;
@@ -1761,7 +1763,7 @@ function renderDetail(state) {
     const button = document.createElement("button");
     button.type = "button";
     button.dataset.focusKey = `state:${detail.extension_id}:${next}`;
-    button.textContent = next === "retired" ? "Retire" : next === "enabled" ? "Enable" : "Disable";
+    button.textContent = next === "retired" ? "Retire" : next === "enabled" ? VERB.enable : VERB.disable;
     if (next === "retired") button.className = "btn-danger";
     button.disabled = !enabled;
     button.addEventListener("click", () => state.actions.setState(detail.extension_id, next));

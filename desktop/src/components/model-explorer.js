@@ -1,7 +1,7 @@
 // Finding models on Hugging Face: search, the versions of one model, and the download in progress.
 import { FIT_TEXT, formatSize } from "./model-library.js";
 import { confirmDestructive } from "./ui/confirm.js";
-import { button, buttonRow, facts, field, listRow, option, statusBadge } from "./ui/dom.js";
+import { button, buttonRow, element, facts, field, listRow, option, statusBadge } from "./ui/dom.js";
 import { errorMessage } from "./ui/format.js";
 import { disclosure, splitView } from "./ui/panel.js";
 
@@ -18,13 +18,6 @@ const TOKEN_TEXT = {
   none: "No token is set. Public models work without one; a token makes downloads faster and opens models that need a sign-in.",
 };
 const POLL_MS = 1000;
-
-function element(tagName, text = "", className = "") {
-  const node = document.createElement(tagName);
-  node.textContent = text;
-  if (className) node.className = className;
-  return node;
-}
 
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const shortName = (repository) => repository.split("/").pop();

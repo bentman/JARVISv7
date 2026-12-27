@@ -23,9 +23,6 @@ outgoing:
   pool_maxsize: 20
 
 engines:
-  - name: google cse
-    disabled: false
-    weight: 1.5
   - name: bing
     disabled: false
     weight: 1.2
