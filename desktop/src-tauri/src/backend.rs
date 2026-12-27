@@ -541,6 +541,10 @@ pub fn start_resident_voice_stream(client: &Client, base_url: &str) -> Result<St
     post_resident_voice_action(client, base_url, "/status/resident-voice/start")
 }
 
+pub fn stop_resident_voice_stream(client: &Client, base_url: &str) -> Result<String, String> {
+    post_resident_voice_action(client, base_url, "/status/resident-voice/stop")
+}
+
 pub fn set_resident_voice_mode(
     client: &Client,
     base_url: &str,
@@ -623,6 +627,10 @@ fn post_wake_action(client: &Client, base_url: &str, path: &str) -> Result<Strin
 
 pub fn start_wake_monitor(client: &Client, base_url: &str) -> Result<String, String> {
     post_wake_action(client, base_url, "/status/wake/start")
+}
+
+pub fn stop_wake_monitor(client: &Client, base_url: &str) -> Result<String, String> {
+    post_wake_action(client, base_url, "/status/wake/stop")
 }
 
 pub fn toggle_wake_monitor(client: &Client, base_url: &str) -> Result<String, String> {

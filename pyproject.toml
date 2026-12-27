@@ -80,6 +80,9 @@ dependencies = [
   # Search provider client
   "ddgs>=9.10",
 
+  # Web page text extraction
+  "trafilatura>=2.0",
+
   # Test and lint tools
   "pytest>=8.0",
   "pytest-cov>=5.0",

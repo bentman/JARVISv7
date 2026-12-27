@@ -49,8 +49,6 @@ from backend.app.cognition.search_policy import (
     SearchGate,
     SearchPlan,
     ground_search_prompt,
-    grounded_response,
-    offer_search,
     search_speech,
 )
 from backend.app.cognition.tool_policy import (
@@ -799,8 +797,6 @@ class TurnEngine:
             context.advance(ConversationState.RESPONDING)
             self._emit_hook("response_ready", context)
             stored_response = response
-            if context.search_operation and context.search_operation.evidence.queries:
-                stored_response = grounded_response(stored_response, context.search_operation.evidence)
             self._check_search(context)
             if speak_response:
                 voice_text = sanitize_for_tts(search_speech(stored_response) if context.search_operation else stored_response)
@@ -999,12 +995,10 @@ class TurnEngine:
             operation.evidence.retrieval_ms = _elapsed_ms(retrieval_started)
             self._record_search_execution(context, operation, started_at)
         context.advance(ConversationState.REASONING)
-        if not evidence.sources:
-            return grounded_response("", evidence), envelope
         grounded = ground_search_prompt(envelope, evidence, self.llm)
         operation.check()
         if grounded is None:
-            return grounded_response("", evidence), envelope
+            return "The search returned more than I can reason over in one turn.", envelope
         response = self.llm.generate_envelope(grounded)
         operation.check()
         return response, grounded
@@ -1020,7 +1014,7 @@ class TurnEngine:
         if self._memory_offered():
             offered, tools = offer_memory(offered), (MEMORY_TOOL, *tools)
         if self._search_offered(transcript):
-            offered, tools = offer_search(offered), (*SEARCH_TOOLS, *tools)
+            tools = (*SEARCH_TOOLS, *tools)
         if not tools:
             return self.llm.generate_envelope(envelope), envelope
         context.runtime_context["tools_offered"] = [tool.name for tool in tools]

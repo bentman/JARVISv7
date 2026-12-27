@@ -109,7 +109,7 @@ This tab lists the chat models on this computer: GGUF files in the Hugging Face 
 1. Choose a model and select **Use this model**, then **Restart now**.
 2. Change its settings if you want to; they save as you change them. The line under each setting says where its value comes from. Clear a field, or use **Reset to standard**, to bring the model's own value back.
 
-Temperature, reply length, and the sampling settings apply to the next reply. Context, GPU layers, and context memory apply after a restart. Agent and web search answers are held to 384 tokens. Models answer without a thinking step.
+Temperature, reply length, and the sampling settings apply to the next reply. Context, GPU layers, and context memory apply after a restart. Answers written after a tool call are held to 384 tokens. Models answer without a thinking step.
 
 On a Snapdragon NPU host, GenieX serves only models in its own store. A model that is only in the Hugging Face cache runs on the CPU until you select **Get for NPU**.
 

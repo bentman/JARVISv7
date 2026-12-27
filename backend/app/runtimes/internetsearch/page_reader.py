@@ -5,13 +5,18 @@ import re
 import socket
 import threading
 import time
+import warnings
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
-from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
+
+with warnings.catch_warnings():
+    # trafilatura imports its own downloader, which warns about SOCKS support JARVIS does not use.
+    warnings.filterwarnings("ignore", message="SOCKS support")
+    import trafilatura
 
 MAX_PAGE_BYTES = 1024 * 1024
 MAX_PAGE_CHARS = 6000
@@ -64,49 +69,33 @@ def public_web_url(value: str) -> str:
     return urlunsplit((parsed.scheme, authority, parsed.path or "/", parsed.query, ""))
 
 
-class _ReadableHTML(HTMLParser):
-    _EXCLUDED = frozenset({"script", "style", "nav", "header", "footer", "aside", "noscript", "template", "svg", "form"})
-    _VOID = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"})
+# Removed before extraction, because trafilatura's fallback for short pages keeps them. Hidden
+# text is where a page puts instructions meant for a model.
+_STYLE = "translate(@style, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ ', 'abcdefghijklmnopqrstuvwxyz')"
+_DROPPED = " | ".join([
+    "//script", "//style", "//noscript", "//template", "//svg", "//nav", "//footer", "//aside",
+    "//*[@hidden]",
+    "//*[translate(@aria-hidden, 'TRUE', 'true') = 'true']",
+    f"//*[contains({_STYLE}, 'display:none') or contains({_STYLE}, 'visibility:hidden')]",
+])
 
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.stack: list[tuple[str, bool, bool]] = []
-        self.parts: list[str] = []
-        self.main_parts: list[str] = []
 
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        attributes = dict(attrs)
-        style = re.sub(r"\s+", "", attributes.get("style") or "").lower()
-        hidden = (
-            tag in self._EXCLUDED or "hidden" in attributes
-            or (attributes.get("aria-hidden") or "").lower() == "true"
-            or "display:none" in style or "visibility:hidden" in style
-            or bool(self.stack and self.stack[-1][1])
+def readable_text(page: str | bytes) -> str:
+    """Return a page's main content as Markdown, without menus, footers or hidden text."""
+    tree = trafilatura.load_html(page)
+    if tree is None:
+        return ""
+    for element in tree.xpath(_DROPPED):
+        if element.getparent() is not None:
+            element.drop_tree()
+
+    def extract(favor_recall: bool) -> str | None:
+        return trafilatura.extract(
+            tree, output_format="markdown", include_tables=True, include_comments=False,
+            favor_recall=favor_recall,
         )
-        main = tag in {"main", "article"} or bool(self.stack and self.stack[-1][2])
-        if tag not in self._VOID:
-            self.stack.append((tag, hidden, main))
 
-    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        self.handle_starttag(tag, attrs)
-        if tag not in self._VOID:
-            self.handle_endtag(tag)
-
-    def handle_endtag(self, tag: str) -> None:
-        for index in range(len(self.stack) - 1, -1, -1):
-            if self.stack[index][0] == tag:
-                del self.stack[index:]
-                return
-
-    def handle_data(self, data: str) -> None:
-        if self.stack and self.stack[-1][1]:
-            return
-        self.parts.append(data)
-        if self.stack and self.stack[-1][2]:
-            self.main_parts.append(data)
-
-    def text(self) -> str:
-        return " ".join(" ".join(self.main_parts or self.parts).split())
+    return (extract(False) or extract(True) or "").strip()
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,12 +175,13 @@ class PublicPageReader:
                     if media not in {"text/html", "text/plain"}:
                         return PageResult(current, "unsupported", reason="HTML or plain text required")
                     body = self._read_body(response, cancelled)
-                    text = body.decode(response.encoding or "utf-8", errors="replace")
                     if media == "text/html":
-                        parser = _ReadableHTML()
-                        parser.feed(text)
-                        text = parser.text()
-                    text = " ".join(text.split())[:MAX_PAGE_CHARS]
+                        # Without a charset header, the page's own declaration decides.
+                        charset = response.charset_encoding
+                        text = readable_text(body.decode(charset, errors="replace") if charset else body)
+                    else:
+                        text = " ".join(body.decode(response.encoding or "utf-8", errors="replace").split())
+                    text = text[:MAX_PAGE_CHARS]
                     return PageResult(current, "success" if text else "empty", text)
         except SearchCancelledError:
             raise

@@ -1,10 +1,62 @@
 use_default_settings: true
 
+# Wikipedia does not load without one.
+general:
+  contact_url: mailto:admin@localhost
+
 server:
   bind_address: "0.0.0.0"
   port: 8080
 
 search:
+  safe_search: 0
+  default_lang: en
   formats:
     - html
     - json
+
+# Both stay under the 5 seconds JARVIS waits for SearXNG.
+outgoing:
+  request_timeout: 4.0
+  max_request_timeout: 4.5
+  pool_connections: 100
+  pool_maxsize: 20
+
+engines:
+  - name: google cse
+    disabled: false
+    weight: 1.5
+  - name: bing
+    disabled: false
+    weight: 1.2
+  - name: stackoverflow
+    disabled: false
+    weight: 1.2
+  - name: mdn
+    disabled: false
+    weight: 1.0
+  - name: github
+    categories: [general, it, repos]
+    disabled: false
+    weight: 1.0
+  - name: wikipedia
+    disabled: false
+    weight: 0.7
+  - name: google
+    disabled: true
+  - name: duckduckgo
+    disabled: true
+  - name: brave
+    disabled: true
+  - name: qwant
+    disabled: true
+  - name: wikidata
+    disabled: true
+  - name: currency
+    disabled: true
+  - name: lingva
+    disabled: true
+  - name: dictzone
+    disabled: true
+  - name: mymemory translated
+    disabled: true

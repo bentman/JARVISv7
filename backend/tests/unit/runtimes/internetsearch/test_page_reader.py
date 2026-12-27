@@ -50,9 +50,15 @@ def response(body, *, headers=None, code=200):
 
 
 def test_extract_and_pin_origin_identity(monkeypatch):
-    calls = install_http(monkeypatch, lambda r: response(b"<nav>navigation</nav><main>Public <b>facts</b><script>evil()</script><div hidden>hidden</div><span style='display:none'>secret</span></main><footer>footer</footer>"))
+    html = (
+        b"<html><body><nav>navigation</nav><main><h2>Bees</h2><p>Public facts about the hive.<script>evil()</script></p>"
+        b"<ul><li>One queen</li><li>Many workers</li></ul><div hidden><p>hidden</p></div>"
+        b"<p aria-hidden='TRUE'>unread</p><p style='Display: None'>secret</p></main><footer>footer</footer></body></html>"
+    )
+    calls = install_http(monkeypatch, lambda r: response(html))
     page = PublicPageReader().read("https://example.com/path?version=2#part", cancelled=lambda: False)
-    assert page.status == "success" and page.text == "Public facts"
+    assert page.status == "success"
+    assert [line for line in page.text.splitlines() if line] == ["## Bees", "Public facts about the hive.", "- One queen", "- Many workers"]
     assert page.url == "https://example.com/path?version=2"
     assert calls[0].url.host == "93.184.216.34"
     assert calls[0].headers["host"] == "example.com"

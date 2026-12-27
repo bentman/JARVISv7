@@ -91,7 +91,7 @@ Current working areas include:
 * local STT, TTS, wake, and LLM runtime paths selected from readiness evidence
 * resident shared-stream voice with push-to-talk, wake monitoring, bounded follow-up, and interruption handling
 * canonical text and voice turns through the same conversation engine
-* bounded web search and research with cited sources, provider fallback, safe page reads, and cancellation
+* bounded web search and research with listed sources, provider fallback, safe page reads, and cancellation
 * local models only: any chat GGUF on the computer, served by `llama`, or by GenieX on a Snapdragon NPU
 * saved conversations that can be continued, deleted, and searched by the model
 

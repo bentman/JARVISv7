@@ -58,6 +58,8 @@ use backend::{
     set_resident_voice_tts_voice as backend_set_resident_voice_tts_voice,
     start_resident_voice_stream as backend_start_resident_voice_stream,
     start_wake_monitor as backend_start_wake_monitor,
+    stop_resident_voice_stream as backend_stop_resident_voice_stream,
+    stop_wake_monitor as backend_stop_wake_monitor,
     submit_text_turn,
     toggle_wake_monitor as backend_toggle_wake_monitor,
     wait_healthy,
@@ -277,6 +279,12 @@ fn start_resident_voice_stream(state: State<'_, DesktopState>) -> Result<String,
 }
 
 #[tauri::command]
+fn stop_resident_voice_stream(state: State<'_, DesktopState>) -> Result<String, String> {
+    let base_url = backend_base_url(&state)?;
+    backend_stop_resident_voice_stream(&state.http_client, &base_url)
+}
+
+#[tauri::command]
 fn set_resident_voice_mode(mode: String, state: State<'_, DesktopState>) -> Result<String, String> {
     let trimmed = mode.trim();
     if trimmed.is_empty() {
@@ -303,6 +311,12 @@ fn set_resident_voice_tts_voice(
 fn start_wake_monitor(state: State<'_, DesktopState>) -> Result<String, String> {
     let base_url = backend_base_url(&state)?;
     backend_start_wake_monitor(&state.http_client, &base_url)
+}
+
+#[tauri::command]
+fn stop_wake_monitor(state: State<'_, DesktopState>) -> Result<String, String> {
+    let base_url = backend_base_url(&state)?;
+    backend_stop_wake_monitor(&state.http_client, &base_url)
 }
 
 #[tauri::command]
@@ -1013,6 +1027,7 @@ pub fn run() {
             invoke_resident_ptt,
             get_wake_status,
             start_wake_monitor,
+            stop_wake_monitor,
             toggle_wake_monitor,
             get_operator_config,
             write_operator_config,
@@ -1067,6 +1082,7 @@ pub fn run() {
             delete_agent,
             get_resident_voice_status,
             start_resident_voice_stream,
+            stop_resident_voice_stream,
             set_resident_voice_mode,
             set_resident_voice_tts_voice,
             submit_text
