@@ -145,6 +145,7 @@ class ModelDownloads:
         present = stored_file(name, version.files[0]) is not None if geniex else _installed(name, version)
         with self._lock:
             self._process = None
+            folder = self._folder
             status = self._status
             if status is None:
                 return
@@ -156,7 +157,7 @@ class ModelDownloads:
                 self._status = replace(self._measured(status), state="failed", error=_failure(name, lines))
         if not present:
             # A stopped download cannot be resumed, so its unfinished file is only wasted space.
-            for path in _unfinished(self._folder) - partial:
+            for path in _unfinished(folder) - partial:
                 path.unlink(missing_ok=True)
 
     def _measured(self, status: DownloadStatus) -> DownloadStatus:

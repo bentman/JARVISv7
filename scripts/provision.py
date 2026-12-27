@@ -44,10 +44,7 @@ def _current_timestamp() -> str:
 
 
 def _read_base_requirements() -> list[str]:
-    try:
-        import tomllib
-    except ImportError:  # pragma: no cover - Python 3.11 always has tomllib
-        return []
+    import tomllib
 
     pyproject_path = APP_REPO_ROOT / "pyproject.toml"
     data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
@@ -56,10 +53,7 @@ def _read_base_requirements() -> list[str]:
 
 
 def _read_extra_requirements(extra: str) -> list[str]:
-    try:
-        import tomllib
-    except ImportError:  # pragma: no cover - Python 3.11 always has tomllib
-        return []
+    import tomllib
 
     pyproject_path = APP_REPO_ROOT / "pyproject.toml"
     data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
@@ -299,7 +293,7 @@ def _run_verify(profile: HardwareProfile, extras: list[str]) -> int:
         for name, expected_version in expected_versions.items()
         if name in installed_versions and installed_versions[name] != expected_version
     )
-    unexpected = sorted(installed_requirements & expected_requirements)
+    present = sorted(installed_requirements & expected_requirements)
     print(f"expected_requirements={sorted(expected_requirements)}")
     if expected_versions:
         print(f"expected_versions={dict(sorted(expected_versions.items()))}")
@@ -308,8 +302,8 @@ def _run_verify(profile: HardwareProfile, extras: list[str]) -> int:
         print(f"missing={missing}")
     if version_mismatches:
         print(f"version_mismatches={version_mismatches}")
-    if unexpected:
-        print(f"present={unexpected}")
+    if present:
+        print(f"present={present}")
     pip_check_code, pip_check_output = _run_pip_check()
     pip_check_passed = pip_check_code == 0
     print(f"pip_check={'PASS' if pip_check_passed else 'FAIL'}")

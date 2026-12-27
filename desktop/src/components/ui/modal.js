@@ -4,6 +4,8 @@
 
 import { button, buttonRow } from "./dom.js";
 
+let nextConfirmDialogId = 0;
+
 // The question opens next to the control that asked it, so answering takes no travel.
 function placeBeside(dialog, asker) {
   if (!asker || asker === document.body || !asker.isConnected) return;
@@ -26,14 +28,15 @@ export function showConfirmDialog({
   cancelLabel = "Cancel",
 } = {}) {
   return new Promise((resolve) => {
+    const titleId = `confirm-dialog-title-${++nextConfirmDialogId}`;
     const dialog = document.createElement("dialog");
     dialog.className = "confirm-dialog";
-    dialog.setAttribute("aria-labelledby", "confirm-dialog-title");
+    dialog.setAttribute("aria-labelledby", titleId);
 
     const header = document.createElement("div");
     header.className = "confirm-dialog-header";
     const heading = document.createElement("h3");
-    heading.id = "confirm-dialog-title";
+    heading.id = titleId;
     heading.textContent = title;
     header.appendChild(heading);
 

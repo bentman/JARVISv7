@@ -212,7 +212,7 @@ class ExtensionService:
             if descriptor_view.family == "prompt":
                 body = load_prompt_template(descriptor_view.local_id, self._config_dir).body
             else:
-                body = load_skill_body(descriptor_view.local_id, self._data_dir)
+                body = load_skill_body(descriptor_view.local_id, self._data_dir, config_dir=self._config_dir)
         except FileNotFoundError as exc:
             raise ExtensionServiceError(404, "not_found", "extension body is unavailable") from exc
         except ValueError as exc:

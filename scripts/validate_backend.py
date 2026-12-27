@@ -37,16 +37,17 @@ def _load_context():
 def _clean_old_reports() -> None:
     now = datetime.now(UTC)
     cutoff = now - timedelta(days=30)
-    if not VALIDATION_DIR.exists():
-        return
-    for report_file in VALIDATION_DIR.glob("*-*.txt"):
-        try:
-            ts_str = report_file.name[:14]
-            file_time = datetime.strptime(ts_str, "%Y%m%d%H%M%S").replace(tzinfo=UTC)
-            if file_time < cutoff:
-                report_file.unlink()
-        except ValueError:
-            pass
+    for directory in (VALIDATION_DIR, DIAGNOSTICS_DIR):
+        if not directory.exists():
+            continue
+        for report_file in directory.glob("*-*.txt"):
+            try:
+                ts_str = report_file.name[:14]
+                file_time = datetime.strptime(ts_str, "%Y%m%d%H%M%S").replace(tzinfo=UTC)
+                if file_time < cutoff:
+                    report_file.unlink()
+            except ValueError:
+                pass
 
 def _current_timestamp() -> str:
     return datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")

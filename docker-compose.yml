@@ -40,9 +40,6 @@ services:
     volumes:
       - ./config/search/searxng:/etc/searxng:rw
       - ./config/search/searxng/cache:/var/cache/searxng:rw
-    depends_on:
-      redis:
-        condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/healthz"]
       interval: 30s

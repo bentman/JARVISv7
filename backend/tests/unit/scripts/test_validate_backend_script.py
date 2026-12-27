@@ -142,7 +142,7 @@ def test_a_real_run_reports_every_test_and_its_result(
         ):
             assert part in text
         for status, name in (("SKIP", "skipped"), ("PASS", "good"), ("FAIL", "bad")):
-            assert re.search(rf"^\[{status}\] {status}: \w+::test_{name}$", text, re.MULTILINE)
+            assert re.search(rf"^\[{status}\] {status}: [\w.-]+::test_{name}$", text, re.MULTILINE)
 
     # A runtime check in which every test was skipped has proved nothing.
     tests.write_text(skipped, encoding="utf-8")

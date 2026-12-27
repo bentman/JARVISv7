@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.app.core.paths import DATA_DIR, REPO_ROOT
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 SECRET_KEY_NAME = "JARVIS_SECRET_STORE_KEY"
@@ -265,7 +266,7 @@ class SecretStore:
             try:
                 plaintext = AESGCM(key).decrypt(row["nonce"], row["ciphertext"], self._aad(owner_id, secret_name))
                 return plaintext.decode("utf-8")
-            except Exception:
+            except InvalidTag:
                 continue
         raise SecretStoreLockedError("secret store key cannot decrypt stored credentials")
 
@@ -337,7 +338,7 @@ class SecretStore:
                 try:
                     AESGCM(current).decrypt(row["nonce"], row["ciphertext"], aad)
                     continue
-                except Exception:
+                except InvalidTag:
                     plaintext = AESGCM(previous).decrypt(row["nonce"], row["ciphertext"], aad)
                     nonce = secrets.token_bytes(12)
                     ciphertext = AESGCM(current).encrypt(nonce, plaintext, aad)

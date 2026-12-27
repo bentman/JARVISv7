@@ -13,14 +13,14 @@ COMMANDS = (
 
 def _run(command: list[str]) -> tuple[int, str, str]:
     try:
-        # Use shell=True on Windows for npm
+        # Use shell=True on Windows for npm.cmd resolution
         result = subprocess.run(
             command,
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
-            shell=sys.platform == "win32",
+            shell=sys.platform == "win32" and command[0] == "npm",
             cwd=str(validate_backend.APP_REPO_ROOT)
         )
         return result.returncode, result.stdout, result.stderr

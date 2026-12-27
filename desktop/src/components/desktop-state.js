@@ -87,7 +87,7 @@ export function createDesktopState(containerEl, turnStateContainerEl, errorEl = 
     if (!systemStateEl) return;
 
     const rawState = String(status || "BOOTSTRAP");
-    const stateInfo = SYSTEM_STATES[rawState] || { label: rawState, color: "degraded" };
+    const stateInfo = SYSTEM_STATES[rawState] || { label: humanize(rawState.toLowerCase()), color: "degraded" };
 
     const labelEl = systemStateEl.querySelector(".label");
     if (labelEl) labelEl.textContent = "System State";

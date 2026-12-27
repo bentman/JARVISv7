@@ -172,6 +172,7 @@ class CapabilityService:
     ) -> None:
         self._observe = observe
         self._handlers = dict(handlers or {})
+        self._dynamic_handler_keys: set[str] = set()
         self._on_event = on_event
         self._evidence_dir = evidence_dir
         self._lock = threading.RLock()
@@ -232,10 +233,15 @@ class CapabilityService:
             with suppress(Exception):
                 provided.update(provider())
         with self._lock:
+            dynamic_handlers: dict[str, CapabilityHandler] = {}
             for descriptor, handler in bindings:
                 if handler is not None:
-                    self._handlers[descriptor.capability_id] = handler
-            self._handlers.update(provided)
+                    dynamic_handlers[descriptor.capability_id] = handler
+            dynamic_handlers.update(provided)
+            for stale_key in self._dynamic_handler_keys - dynamic_handlers.keys():
+                self._handlers.pop(stale_key, None)
+            self._handlers.update(dynamic_handlers)
+            self._dynamic_handler_keys = set(dynamic_handlers)
             self._registry = registry
             self._problems = problems
             self._evict_expired()

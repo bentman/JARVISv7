@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -42,7 +43,9 @@ _LOW_BITS = re.compile(r"Q[1-3]_")
 _CONTEXT_BYTES = 2 * 1024**3
 # A drafter list is read again each time a setting changes, but publishers rarely change it.
 _DRAFTER_LIST_SECONDS = 600.0
+_DRAFTER_LIST_MAX_ENTRIES = 64
 _DRAFTER_REPOSITORIES = 6
+_drafter_lists_lock = threading.Lock()
 _drafter_lists: dict[str, tuple[float, list[tuple[str, str, int, str, str]]]] = {}
 
 
@@ -165,11 +168,17 @@ class ModelHub:
 
     def drafters(self, model: LocalModel) -> list[Drafter]:
         """Drafters published with this model, or whose publisher declares them made for it."""
-        read_at, found = _drafter_lists.get(model.repository, (0.0, []))
-        if not read_at or time.monotonic() - read_at > _DRAFTER_LIST_SECONDS:
+        now = time.monotonic()
+        with _drafter_lists_lock:
+            read_at, found = _drafter_lists.get(model.repository, (0.0, []))
+        if not read_at or now - read_at > _DRAFTER_LIST_SECONDS:
             with _hub_errors(model.repository):
                 found = self._published_drafters(model)
-            _drafter_lists[model.repository] = (time.monotonic(), found)
+            with _drafter_lists_lock:
+                if len(_drafter_lists) >= _DRAFTER_LIST_MAX_ENTRIES and model.repository not in _drafter_lists:
+                    oldest = min(_drafter_lists, key=lambda key: _drafter_lists[key][0])
+                    _drafter_lists.pop(oldest, None)
+                _drafter_lists[model.repository] = (time.monotonic(), found)
         return [drafter for item in found if (drafter := make_drafter(*item))]
 
     def drafter(self, drafter_id: str) -> Drafter:
