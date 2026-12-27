@@ -93,28 +93,24 @@ class DaemonRegistry:
     def acquire(self, host: str, port: int, *, pid: int | None = None, token: str | None = None) -> DaemonMetadata:
         pid = os.getpid() if pid is None else pid
         self.metadata_path.parent.mkdir(parents=True, exist_ok=True)
-        existing = self.read_metadata()
-        if self._is_live_same_repo_owner(existing, host, port, pid):
-            assert existing is not None
+        lock_fd = -1
+        for _ in range(2):
+            try:
+                lock_fd = os.open(self.lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                break
+            except FileExistsError as exc:
+                existing = self.read_metadata()
+                if self._is_live_same_repo_owner(existing, host, port, pid):
+                    assert existing is not None
+                    raise DaemonOwnershipError(
+                        f"live same-repo daemon already owns {host}:{port} "
+                        f"pid={existing.get('pid')} metadata={self.metadata_path}"
+                    ) from exc
+                self._remove_stale_files()
+        if lock_fd < 0:
             raise DaemonOwnershipError(
-                f"live same-repo daemon already owns {host}:{port} "
-                f"pid={existing.get('pid')} metadata={self.metadata_path}"
+                f"could not acquire daemon lock {self.lock_path} for {host}:{port}"
             )
-        if existing is not None and self._same_repo_endpoint(existing, host, port):
-            self._remove_stale_files()
-
-        try:
-            lock_fd = os.open(self.lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        except FileExistsError as exc:
-            existing = self.read_metadata()
-            if self._is_live_same_repo_owner(existing, host, port, pid):
-                assert existing is not None
-                raise DaemonOwnershipError(
-                    f"live same-repo daemon already owns {host}:{port} "
-                    f"pid={existing.get('pid')} metadata={self.metadata_path}"
-                ) from exc
-            self._remove_stale_files()
-            lock_fd = os.open(self.lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
 
         try:
             os.write(lock_fd, f"{pid}\n".encode())
@@ -177,16 +173,34 @@ class DaemonRegistry:
 def _process_is_alive(pid: int) -> bool:
     if pid <= 0:
         return False
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        process_query_limited_information = 0x1000
+        still_active = 259
+        error_access_denied = 5
+        error_invalid_parameter = 87
+        handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
+        if not handle:
+            err = ctypes.get_last_error()
+            if err == error_access_denied:
+                return True
+            if err == error_invalid_parameter:
+                return False
+            return False
+        try:
+            exit_code = wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                return False
+            return exit_code.value == still_active
+        finally:
+            kernel32.CloseHandle(handle)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
         return True
-    except OSError as exc:
-        # Windows has no signal-0 no-op: os.kill() on a nonexistent PID raises
-        # OSError WinError 87 rather than the POSIX ProcessLookupError.
-        if os.name == "nt" and getattr(exc, "winerror", None) == 87:
-            return False
-        raise
     return True

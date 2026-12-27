@@ -398,7 +398,6 @@ class OwnedProcess(subprocess.Popen[bytes]):
 
     def terminate(self) -> None:
         _stop_process_tree(self.pid)
-        self.release()
 
     def release(self) -> None:
         job, self._job = self._job, None

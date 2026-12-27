@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 
 from backend.app.agents.registry import AgentRegistry
 from backend.app.conversation.engine import TurnEngine
@@ -103,6 +103,8 @@ def build_engine(state: ApiState, session_manager: SessionManager | None = None)
         extension_runtime=getattr(state, "extension_runtime", None),
         agent_registry=getattr(state, "agent_registry", None),
         notes=_memory_notes(),
+        hardware_profile_id=state.profile.profile_id,
+        capability_flags_snapshot=asdict(state.report.flags),
     )
 
 
@@ -170,6 +172,7 @@ def build_startup_state() -> ApiState:
             env_file=ENV_FILE,
             model_downloads=model_downloads,
             loaded_model_provider=lambda: loaded_model_id(state),
+            profile=profile,
         ),
         evidence_dir=DATA_DIR / "actions",
     )
@@ -198,6 +201,8 @@ def build_startup_state() -> ApiState:
         extension_runtime=extension_runtime,
         agent_registry=agent_registry,
         notes=_memory_notes(),
+        hardware_profile_id=profile.profile_id,
+        capability_flags_snapshot=asdict(report.flags),
     )
     session_service: SessionService
     session_service = SessionService(

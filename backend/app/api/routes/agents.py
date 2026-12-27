@@ -6,6 +6,8 @@ from backend.app.actions import catalog
 from backend.app.agents.registry import AgentProfileError, AgentRegistry, profile_fingerprint
 from backend.app.api.dependencies import get_capability_service
 from backend.app.api.schemas.agents import (
+    AgentCancelResponse,
+    AgentDeleteResponse,
     AgentInvokeRequest,
     AgentInvokeResponse,
     AgentListResponse,
@@ -122,20 +124,21 @@ def update_agent(
     return AgentProfileWriteResponse(**result)
 
 
-@router.delete("/{profile_id}")
+@router.delete("/{profile_id}", response_model=AgentDeleteResponse)
 def delete_agent(
     profile_id: str = Path(min_length=1, max_length=64),
     expected_fingerprint: str | None = Query(default=None, min_length=1),
     registry: AgentRegistry = Depends(_get_agent_registry),
     service: CapabilityService = Depends(get_capability_service),
-) -> dict[str, Any]:
+) -> AgentDeleteResponse:
     arguments: dict[str, Any] = {"profile_id": profile_id}
     if expected_fingerprint is not None:
         arguments["expected_fingerprint"] = expected_fingerprint
-    return _manage(
+    result = _manage(
         service, catalog.AGENT_PROFILE_DELETE, arguments,
         lambda: registry.delete_profile(profile_id, expected_fingerprint=expected_fingerprint),
     )
+    return AgentDeleteResponse(**result)
 
 
 @router.get("/tools", response_model=AgentToolListResponse)
@@ -222,13 +225,13 @@ def invoke_agent(
     )
 
 
-@router.post("/{profile_id}/cancel")
+@router.post("/{profile_id}/cancel", response_model=AgentCancelResponse)
 def cancel_agent(
     profile_id: str = Path(min_length=1, max_length=64),
     service: CapabilityService = Depends(get_capability_service),
-) -> dict[str, Any]:
+) -> AgentCancelResponse:
     try:
         cancelled = service.cancel_capability(f"agent-invoke-{profile_id}")
     except CapabilityServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail()) from exc
-    return {"profile_id": profile_id, "cancelled": cancelled}
+    return AgentCancelResponse(profile_id=profile_id, cancelled=cancelled)

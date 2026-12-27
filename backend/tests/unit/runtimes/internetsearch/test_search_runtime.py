@@ -62,9 +62,22 @@ def test_provider_payloads_and_bounds(monkeypatch):
         assert kwargs["timeout"] == 8
         return httpx.Response(200, json={"results": [{"title": "T", "url": "https://example.com", "content": "snippet"}]}, request=httpx.Request("POST", url))
 
+    class FakeClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        def get(self, url, **kwargs):
+            return get(url, **kwargs)
+
+        def post(self, url, **kwargs):
+            return post(url, **kwargs)
+
+        def close(self):
+            pass
+
     monkeypatch.setattr("backend.app.runtimes.internetsearch.ddgs_runtime.DDGS", DDGSClient)
-    monkeypatch.setattr("backend.app.runtimes.internetsearch.searxng_runtime.httpx.get", get)
-    monkeypatch.setattr("backend.app.runtimes.internetsearch.tavily_runtime.httpx.post", post)
+    monkeypatch.setattr("backend.app.runtimes.internetsearch.searxng_runtime.httpx.Client", FakeClient)
+    monkeypatch.setattr("backend.app.runtimes.internetsearch.tavily_runtime.httpx.Client", FakeClient)
     for runtime in (DDGSRuntime(settings), SearXNGRuntime(settings), TavilyRuntime(settings)):
         result = runtime.search("topic", max_results=50)
         assert result.status == "success"

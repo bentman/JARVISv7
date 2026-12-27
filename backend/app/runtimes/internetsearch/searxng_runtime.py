@@ -15,6 +15,10 @@ class SearXNGRuntime(SearchBase):
         self._base_url = settings.searxng_base_url.rstrip("/")
         self._enabled = bool(settings.use_searxng)
         self._timeout_s = timeout_s
+        self._client = httpx.Client(timeout=timeout_s)
+
+    def close(self) -> None:
+        self._client.close()
 
     def runtime_name(self) -> str:
         return "searxng"
@@ -30,7 +34,7 @@ class SearXNGRuntime(SearchBase):
         if not query.strip() or max_results <= 0:
             return SearchResponse("empty")
         try:
-            response = httpx.get(
+            response = self._client.get(
                 f"{self._base_url}/search", params={"q": query, "format": "json"}, timeout=self._timeout_s,
             )
             response.raise_for_status()

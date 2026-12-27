@@ -1083,6 +1083,7 @@ def build_capability_handlers(
     env_file: Any = None,
     model_downloads: Any = None,
     loaded_model_provider: Callable[[], str | None] = lambda: None,
+    profile: Any = None,
 ) -> dict[str, CapabilityHandler]:
     from backend.app.actions import catalog
 
@@ -1143,12 +1144,13 @@ def build_capability_handlers(
             hub = ModelHub(store_factory())
             if drafter_id := arguments.get("drafter_id"):
                 return asdict(model_downloads.start_drafter(hub, drafter_id))
+            resolved_profile = profile if profile is not None else run_profiler().profile
             return asdict(
                 model_downloads.start(
                     hub,
                     arguments["repository"],
                     arguments["quantization"],
-                    run_profiler().profile,
+                    resolved_profile,
                 )
             )
 
@@ -1159,10 +1161,11 @@ def build_capability_handlers(
             from backend.app.services.model_downloads import delete_local_model
             from backend.app.services.model_library import ModelLibrary
 
+            resolved_profile = profile if profile is not None else run_profiler().profile
             delete_local_model(
                 ModelLibrary(store_factory()),
                 arguments["model_id"],
-                run_profiler().profile,
+                resolved_profile,
                 loaded_model_provider(),
             )
             return {"model_id": arguments["model_id"], "deleted": True}

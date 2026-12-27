@@ -22,6 +22,15 @@ from backend.app.services.capability_service import CapabilityService, Capabilit
 from backend.app.services.extension_runtime_service import ExtensionRuntimeService
 from fastapi import HTTPException
 
+_CREATED_RUNTIMES: list[ExtensionRuntimeService] = []
+
+
+@pytest.fixture(autouse=True)
+def _close_created_runtimes():
+    yield
+    while _CREATED_RUNTIMES:
+        _CREATED_RUNTIMES.pop().close()
+
 
 def _runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ExtensionRuntimeService:
     repo = tmp_path / "repo"
@@ -32,9 +41,11 @@ def _runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ExtensionRuntim
     config = tmp_path / "config"
     data = repo / "data"
     actions = CapabilityService(observe=lambda: CapabilityObservation(extension_catalog_present=True))
-    return ExtensionRuntimeService(
+    runtime = ExtensionRuntimeService(
         actions, config_dir=config, data_dir=data, db_path=data / "operator.sqlite"
     )
+    _CREATED_RUNTIMES.append(runtime)
+    return runtime
 
 
 def _write_tool_definition(root: Path, tool_id: str = "writer") -> None:
@@ -460,11 +471,14 @@ def test_discovered_mcp_operations_survive_a_restart(
         data_dir=runtime.data_dir,
         db_path=runtime.data_dir / "operator.sqlite",
     )
-    restarted.actions.refresh()
-    detail = restarted.detail("mcp:fixture")
-    assert {item["name"] for item in detail["operations"]} == before
-    # The connection has not been contacted since restart, so health is not asserted.
-    assert detail["snapshot"]["health"] == "unknown"
+    try:
+        restarted.actions.refresh()
+        detail = restarted.detail("mcp:fixture")
+        assert {item["name"] for item in detail["operations"]} == before
+        # The connection has not been contacted since restart, so health is not asserted.
+        assert detail["snapshot"]["health"] == "unknown"
+    finally:
+        restarted.close()
 
 
 def _mutating_mcp_server_script(tmp_path: Path) -> Path:

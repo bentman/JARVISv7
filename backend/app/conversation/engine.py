@@ -192,6 +192,8 @@ class TurnEngine:
         extension_runtime: Any | None = None,
         agent_registry: Any | None = None,
         notes: MemoryNotes | None = None,
+        hardware_profile_id: str = "unknown",
+        capability_flags_snapshot: dict[str, Any] | None = None,
     ) -> None:
         self.stt = stt
         self.tts = tts
@@ -202,6 +204,8 @@ class TurnEngine:
         self.interruption_audio_chunks = interruption_audio_chunks
         self.playback_api = playback_api or playback
         self.llm_coordinator = llm_coordinator
+        self.hardware_profile_id = hardware_profile_id
+        self.capability_flags_snapshot = dict(capability_flags_snapshot or {})
         self.phase_observer: PhaseObserver | None = None
         self.search_service = search_service
         self.capability_service = capability_service
@@ -2072,6 +2076,8 @@ class TurnEngine:
             turn_id=result.turn_id,
             session_id=result.session_id,
             input_modality=context.modality,
+            hardware_profile_id=self.hardware_profile_id,
+            capability_flags_snapshot=dict(self.capability_flags_snapshot),
             origin=context.origin,
             agent=self._answering_agent(context),
             transcript=result.transcript,

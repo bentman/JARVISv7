@@ -15,6 +15,10 @@ class TavilyRuntime(SearchBase):
         self._enabled = bool(settings.use_tavily)
         self._api_key = settings.tavily_api_key
         self._timeout_s = timeout_s
+        self._client = httpx.Client(timeout=timeout_s)
+
+    def close(self) -> None:
+        self._client.close()
 
     def runtime_name(self) -> str:
         return "tavily"
@@ -30,7 +34,7 @@ class TavilyRuntime(SearchBase):
         if not query.strip() or max_results <= 0:
             return SearchResponse("empty")
         try:
-            response = httpx.post(
+            response = self._client.post(
                 "https://api.tavily.com/search",
                 headers={"Authorization": f"Bearer {self._api_key}"},
                 json={

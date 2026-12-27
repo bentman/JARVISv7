@@ -27,7 +27,8 @@ router = APIRouter()
 
 __all__ = ["ENV_FILE", "OPERATOR_FIELD_SPECS", "OperatorFieldSpec", "router"]
 
-_service = OperatorConfigService()
+def get_operator_config_service() -> OperatorConfigService:
+    return OperatorConfigService()
 
 
 def _execute(operation):
@@ -38,8 +39,10 @@ def _execute(operation):
 
 
 @router.get("/config/operator", response_model=OperatorConfigResponse)
-def get_operator_config() -> OperatorConfigResponse:
-    view = _execute(lambda: _service.read(env_file=ENV_FILE))
+def get_operator_config(
+    service: OperatorConfigService = Depends(get_operator_config_service),
+) -> OperatorConfigResponse:
+    view = _execute(lambda: service.read(env_file=ENV_FILE))
     return OperatorConfigResponse.model_validate(asdict(view))
 
 
@@ -47,13 +50,14 @@ def get_operator_config() -> OperatorConfigResponse:
 def write_operator_config(
     request: OperatorConfigWriteRequest,
     actions: CapabilityService | None = Depends(get_optional_capability_service),
+    service: OperatorConfigService = Depends(get_operator_config_service),
 ) -> OperatorConfigWriteResponse:
     view = _execute(
         lambda: execute_operator_action(
             actions,
             catalog.OPERATOR_CONFIG_WRITE,
             {"fields": request.fields},
-            lambda: _service.write(request.fields, env_file=ENV_FILE),
+            lambda: service.write(request.fields, env_file=ENV_FILE),
         )
     )
     return OperatorConfigWriteResponse.model_validate(asdict(view))

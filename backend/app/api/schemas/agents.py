@@ -76,3 +76,13 @@ class AgentToolListResponse(StrictAgentModel):
 
 class AgentRunResponse(StrictAgentModel):
     records: list[dict[str, Any]]
+
+
+class AgentDeleteResponse(StrictAgentModel):
+    profile_id: str
+    removed: bool
+
+
+class AgentCancelResponse(StrictAgentModel):
+    profile_id: str
+    cancelled: bool

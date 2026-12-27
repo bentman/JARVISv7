@@ -196,18 +196,35 @@ class PublicPageReader:
         encoding = response.headers.get("content-encoding", "identity").lower()
         if encoding not in {"identity", "gzip", "deflate"}:
             raise ValueError("unsupported content encoding")
-        decoder = zlib.decompressobj(31 if encoding == "gzip" else 15) if encoding != "identity" else None
-        body = bytearray()
-        wire_bytes = 0
+        if encoding == "identity":
+            body = bytearray()
+            for chunk in response.iter_raw(chunk_size=16384):
+                check_cancelled(cancelled)
+                body.extend(chunk)
+                if len(body) > MAX_PAGE_BYTES:
+                    raise ValueError("page exceeds size limit")
+            return bytes(body)
+        raw_chunks = bytearray()
         for chunk in response.iter_raw(chunk_size=16384):
             check_cancelled(cancelled)
-            wire_bytes += len(chunk)
-            if wire_bytes > MAX_PAGE_BYTES:
+            raw_chunks.extend(chunk)
+            if len(raw_chunks) > MAX_PAGE_BYTES:
                 raise ValueError("page exceeds size limit")
-            decoded = decoder.decompress(chunk, MAX_PAGE_BYTES - len(body) + 1) if decoder else chunk
-            body.extend(decoded)
-            if len(body) > MAX_PAGE_BYTES or (decoder and decoder.unconsumed_tail):
-                raise ValueError("decoded page exceeds size limit")
-        if decoder and (not decoder.eof or decoder.unused_data):
-            raise ValueError("invalid compressed page")
-        return bytes(body)
+        raw = bytes(raw_chunks)
+        wbits_candidates = (31,) if encoding == "gzip" else (15, -15)
+        for index, wbits in enumerate(wbits_candidates):
+            decoder = zlib.decompressobj(wbits)
+            try:
+                decoded = decoder.decompress(raw, MAX_PAGE_BYTES + 1)
+                if len(decoded) > MAX_PAGE_BYTES or decoder.unconsumed_tail:
+                    raise ValueError("decoded page exceeds size limit")
+                decoded += decoder.flush()
+                if len(decoded) > MAX_PAGE_BYTES:
+                    raise ValueError("decoded page exceeds size limit")
+                if not decoder.eof or decoder.unused_data:
+                    raise ValueError("invalid compressed page")
+                return decoded
+            except zlib.error as exc:
+                if index + 1 == len(wbits_candidates):
+                    raise ValueError("invalid compressed page") from exc
+        raise ValueError("invalid compressed page")
