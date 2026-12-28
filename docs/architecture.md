@@ -56,7 +56,7 @@ Keep this file under 1,500 words. Change it only when a rule changes: edit or de
 ## Extensions and connections
 
 - **Definitions never grant authority.** Settings, prompts, skills, tools, MCP, ACP, hooks, and plugins stay distinct, and any effect goes through the governed path.
-- **Shipped definitions win.** Operator definitions live in `data/extensions/` and `data/agents/` and cannot overwrite those under `config/`. Edits carry a fingerprint so stale writes are refused.
+- **Shipped definitions win.** Operator definitions live in `data/extensions/` and `data/agents/` and cannot overwrite those under `config/`. Edits and deletes carry a fingerprint so stale changes are refused.
 - **One connection lifecycle.** `backend/app/actions/sessions.py` owns reuse, serialization, and teardown for MCP and ACP; adapters own protocol details. Its `SessionManager` is unrelated to the conversation `SessionManager`.
 - **Teardown is confirmed or reported as unconfirmed.** An unconfirmed connection stays tracked and blocks new work.
 - **MCP servers cannot lower their own risk.** All MCP tools need approval when the model proposes them. A missing or malformed hint keeps the stricter transport default, and a destructive hint beats a read-only one.

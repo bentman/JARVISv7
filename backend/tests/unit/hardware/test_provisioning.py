@@ -20,11 +20,11 @@ QUALCOMM = {"npu_available": True, "npu_vendor": "qualcomm"}
         ({"arch": "amd64"}, ["hw-x64-base", "hw-x64-ort-cpu"]),
         ({"arch": "arm64"}, ["hw-arm64-base", "hw-arm64-ort-cpu"]),
         # NVIDIA GPUs are reserved for llama.cpp; STT/TTS use CPU onnxruntime on Windows and Linux.
-        ({"arch": "amd64", "os_name": "windows", **NVIDIA}, ["hw-x64-base", "hw-x64-ort-cpu", "hw-gpu-nvidia-cuda"]),
-        ({"arch": "amd64", "os_name": "linux", **NVIDIA}, ["hw-x64-base", "hw-x64-ort-cpu", "hw-gpu-nvidia-cuda"]),
+        ({"arch": "amd64", "os_name": "windows", **NVIDIA}, ["hw-x64-base", "hw-x64-ort-cpu"]),
+        ({"arch": "amd64", "os_name": "linux", **NVIDIA}, ["hw-x64-base", "hw-x64-ort-cpu"]),
         (
             {"arch": "amd64", "os_name": "linux", "cuda_available": True},
-            ["hw-x64-base", "hw-x64-ort-cpu", "hw-gpu-nvidia-cuda"],
+            ["hw-x64-base", "hw-x64-ort-cpu"],
         ),
         ({"arch": "amd64", **NVIDIA, "cuda_available": False}, ["hw-x64-base", "hw-x64-ort-cpu"]),
         ({"arch": "amd64", "gpu_available": True, "gpu_vendor": "amd"}, ["hw-x64-base", "hw-gpu-amd"]),

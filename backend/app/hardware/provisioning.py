@@ -13,7 +13,6 @@ _EXTRA_REQUIREMENT_SPECS: dict[str, tuple[str, ...]] = {
     "hw-x64-ort-cpu": ("onnxruntime",),
     "hw-arm64-base": ("onnx-asr", "kokoro-onnx"),
     "hw-arm64-ort-cpu": ("onnxruntime",),
-    "hw-gpu-nvidia-cuda": (),
     "hw-gpu-amd": ("onnxruntime-directml",),
     "hw-gpu-intel": ("onnxruntime-directml",),
     "hw-npu-qualcomm-qnn": (
@@ -45,8 +44,6 @@ def _extra_reason(profile: HardwareProfile, extra: str) -> str:
         return f"arch={profile.arch}"
     if extra == "hw-arm64-ort-cpu":
         return "arm64 cpu onnxruntime baseline"
-    if extra == "hw-gpu-nvidia-cuda":
-        return "nvidia gpu with cuda available (reserved for llama.cpp; speech uses cpu)"
     if extra == "hw-gpu-amd":
         return "amd gpu present"
     if extra == "hw-gpu-intel":
@@ -54,17 +51,6 @@ def _extra_reason(profile: HardwareProfile, extra: str) -> str:
     if extra == "hw-npu-qualcomm-qnn":
         return "qualcomm npu present"
     return "selected by resolver"
-
-
-def _has_nvidia_cuda(profile: HardwareProfile) -> bool:
-    return bool(
-        profile.arch == "amd64"
-        and profile.cuda_available
-        and (
-            (profile.gpu_available and profile.gpu_vendor == "nvidia")
-            or profile.os_name == "linux"
-        )
-    )
 
 
 def resolve_required_extras(profile: HardwareProfile) -> list[str]:
@@ -84,8 +70,6 @@ def resolve_required_extras(profile: HardwareProfile) -> list[str]:
         if not has_accel_ort:
             extras.append("hw-x64-ort-cpu")
 
-    if _has_nvidia_cuda(profile):
-        extras.append("hw-gpu-nvidia-cuda")
     if profile.gpu_available and profile.gpu_vendor == "amd":
         extras.append("hw-gpu-amd")
     if profile.gpu_available and profile.gpu_vendor == "intel":

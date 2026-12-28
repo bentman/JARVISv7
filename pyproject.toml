@@ -130,10 +130,6 @@ hw-arm64-ort-cpu = [
   "onnxruntime>=1.17; platform_machine=='ARM64' or platform_machine=='aarch64'",
 ]
 
-# NVIDIA + CUDA. The GPU is reserved for llama.cpp (+ drafter + MoE cache);
-# STT and TTS use CPU onnxruntime via hw-x64-ort-cpu on Windows and Linux.
-hw-gpu-nvidia-cuda = []
-
 # AMD GPU (DirectML on Windows; ROCm on Linux skipped intentionally).
 # Resolver applies on AMD hosts.
 hw-gpu-amd = [
@@ -177,7 +173,7 @@ markers = [
   "x64: requires x86_64 / AMD64 host",
   "arm64: requires ARM64 / aarch64 host",
   # Device readiness
-  "cuda: requires readiness-proven CUDA execution provider",
+  "cuda: requires a CUDA-capable host for llama.cpp tests",
   "directml: requires readiness-proven DirectML execution provider",
   "qnn: requires readiness-proven QNN execution provider",
   # Surface

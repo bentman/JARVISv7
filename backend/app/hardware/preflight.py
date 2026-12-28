@@ -27,7 +27,6 @@ _EXTRA_IMPORTS: dict[str, tuple[str, ...]] = {
     "hw-cpu-base": (),
     "hw-x64-base": ("onnxruntime", "onnx_asr", "kokoro_onnx"),
     "hw-arm64-base": ("onnxruntime", "onnx_asr", "kokoro_onnx"),
-    "hw-gpu-nvidia-cuda": ("onnxruntime",),
     "hw-gpu-amd": ("onnxruntime",),
     "hw-gpu-intel": ("onnxruntime",),
     "hw-npu-qualcomm-qnn": ("onnxruntime", "transformers"),
