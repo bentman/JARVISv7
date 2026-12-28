@@ -7,7 +7,7 @@
 
 * * *
 
-## 📚 **J**udiciously **A**daptive **R**untime **V**oice **I**nterface **S**ystem — Mark7
+## 📚 **J**arvis **A**ctually **R**uns, **V**ery **I**ndependantly **S**sometimes — Mark7
 
 * Still not sentient.
 * Still not flying the suit.
