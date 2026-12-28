@@ -343,7 +343,7 @@ export function createModelExplorer(state, handlers, download, { confirm = confi
     list.setAttribute("role", "radiogroup");
     list.setAttribute("aria-label", "Compatible drafter");
 
-    const addChoice = (id, labelText, noteText, trailing) => {
+    const addChoice = (id, labelText, noteText, trailing, badge) => {
       const row = element("li");
       row.setAttribute("role", "none");
       const label = element("label", "", "drafter-choice");
@@ -357,7 +357,10 @@ export function createModelExplorer(state, handlers, download, { confirm = confi
         render();
       });
       const copy = element("span");
-      copy.append(element("strong", labelText));
+      const heading = element("span", "", "drafter-heading");
+      heading.append(element("strong", labelText));
+      if (badge) heading.append(badge);
+      copy.append(heading);
       if (noteText) copy.append(element("span", noteText, "panel-help"));
       label.append(radio, copy);
       row.append(label, trailing || element("span"));
@@ -371,19 +374,18 @@ export function createModelExplorer(state, handlers, download, { confirm = confi
         ? `Made for ${drafter.target.split("/").pop()}, which this model was trained from`
         : DRAFTER_SOURCE_TEXT[drafter.source] || "";
       const note = [
-        drafter.recommended ? "Suggested" : "",
         origin,
         drafter.size_bytes ? formatSize(drafter.size_bytes) : "",
       ].filter(Boolean).join(" · ");
       const trailing = drafter.installed
-        ? element("span", "On this computer", "panel-help")
+        ? statusBadge("Downloaded", "ready")
         : button("Download only", {
           variant: "ghost",
           focusKey: `model:explore-drafter-download:${drafter.drafter_id}`,
           disabled: download.running(),
           onClick: () => download.startDrafter(drafter.drafter_id),
         });
-      addChoice(drafter.drafter_id, name, note, trailing);
+      addChoice(drafter.drafter_id, name, note, trailing, drafter.recommended ? statusBadge("Recommended", "ready") : null);
     }
     section.append(list);
     return section;
