@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field, replace
+from urllib.parse import urlsplit
 
 from backend.app.agents.registry import AgentRegistry
 from backend.app.conversation.engine import TurnEngine
@@ -14,6 +15,7 @@ from backend.app.hardware.preflight import PreflightResult
 from backend.app.memory.index import ConversationIndex
 from backend.app.memory.notes import MemoryNotes
 from backend.app.routing.runtime_selector import SelectionTrace
+from backend.app.runtimes.internetsearch.tavily_runtime import read_tavily_api_key
 from backend.app.runtimes.llm.base import LLMBase
 from backend.app.runtimes.stt.barge_in import BargeInDetector
 from backend.app.runtimes.stt.base import STTBase
@@ -113,7 +115,12 @@ def _memory_notes() -> MemoryNotes:
 
 
 def _search_secrets(settings: Settings) -> tuple[str, ...]:
-    return tuple(str(getattr(settings, key.lower(), "")) for key, classification in SETTING_ENV_CLASSIFICATION.items() if classification == "secret")
+    env_secrets = (
+        str(getattr(settings, key.lower(), ""))
+        for key, classification in SETTING_ENV_CLASSIFICATION.items()
+        if classification == "secret"
+    )
+    return tuple(value for value in (*env_secrets, read_tavily_api_key()) if value)
 
 
 def bind_session(state: ApiState, session_manager: SessionManager) -> TurnEngine:
@@ -337,9 +344,54 @@ def install_capability_error_handler(app: FastAPI) -> None:
         return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail()})
 
 
+_ALLOWED_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "testserver"})
+_ALLOWED_TAURI_ORIGINS = frozenset({"http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"})
+_STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def _extract_host(raw_host: str) -> str:
+    host = raw_host.strip().lower()
+    if host.startswith("["):
+        end = host.find("]")
+        return host[1:end] if end != -1 else host
+    return host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+
+
+def _allowed_origin(origin: str) -> bool:
+    normalized = origin.strip().lower().rstrip("/")
+    if normalized in _ALLOWED_TAURI_ORIGINS:
+        return True
+    parsed = urlsplit(normalized)
+    return parsed.scheme in {"http", "https"} and (parsed.hostname or "").lower() in {"127.0.0.1", "localhost", "::1"}
+
+
+def install_localhost_security_middleware(app: FastAPI) -> None:
+    @app.middleware("http")
+    async def localhost_guard(request: Request, call_next):
+        host = request.headers.get("host")
+        if host and _extract_host(host) not in _ALLOWED_HOSTS:
+            return JSONResponse(
+                status_code=400,
+                content={"detail": {"error": "invalid_host", "message": "request host is not allowed"}},
+            )
+        if request.method in _STATE_CHANGING_METHODS:
+            fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+            if fetch_site and fetch_site not in {"same-origin", "same-site", "none"}:
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": {"error": "cross_site_request", "message": "cross-site request rejected"}},
+                )
+            origin = request.headers.get("origin")
+            if origin and not _allowed_origin(origin):
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": {"error": "invalid_origin", "message": "request origin is not allowed"}},
+                )
+        return await call_next(request)
+
+
 def create_app(startup_state: ApiState | None = None) -> FastAPI:
     from backend.app.api.routes import (
-        acp_server,
         actions,
         agents,
         config,
@@ -357,10 +409,10 @@ def create_app(startup_state: ApiState | None = None) -> FastAPI:
     install_state(app, startup_state or build_startup_state())
     app.state.daemon_registry = DaemonRegistry()
     install_capability_error_handler(app)
+    install_localhost_security_middleware(app)
 
     app.include_router(health.router)
     app.include_router(actions.router)
-    app.include_router(acp_server.router)
     app.include_router(extensions.router)
     app.include_router(daemon.router)
     app.include_router(readiness.router)

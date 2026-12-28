@@ -288,6 +288,7 @@ export function createExtensionsPanelController(handlers, render = () => undefin
     state.detailLoading = true;
     state.detailError = "";
     state.body = "";
+    state.bodyFingerprint = "";
     state.definition = null;
     state.editConnectionError = "";
     state.editToolError = "";
@@ -471,12 +472,43 @@ export function createExtensionsPanelController(handlers, render = () => undefin
     }
   }
 
+  async function resolveDefinitionFingerprint(extensionId) {
+    if (state.definition?.extension_id === extensionId && state.definition.fingerprint) {
+      return state.definition.fingerprint;
+    }
+    if (!handlers.getExtensionDefinition) return "";
+    const payload = await handlers.getExtensionDefinition(extensionId);
+    return payload?.fingerprint || "";
+  }
+
+  async function resolveBodyFingerprint(extensionId) {
+    if (state.selectedExtensionId === extensionId && state.bodyFingerprint) {
+      return state.bodyFingerprint;
+    }
+    if (!handlers.getExtensionBody) return "";
+    const payload = await handlers.getExtensionBody(extensionId);
+    if (state.selectedExtensionId === extensionId) {
+      state.bodyFingerprint = payload?.fingerprint || "";
+    }
+    return payload?.fingerprint || "";
+  }
+
   async function saveSkill(localId, body) {
     if (!handlers.proposeAction) return;
+    let actionArguments;
+    try {
+      const expectedFingerprint = await resolveBodyFingerprint(`skill:${localId}`);
+      actionArguments = { local_id: localId, body };
+      if (expectedFingerprint) actionArguments.expected_fingerprint = expectedFingerprint;
+    } catch (error) {
+      state.detailError = errorMessage(error, "The skill could not be read before saving.");
+      emit();
+      return;
+    }
     try {
       const result = await handlers.proposeAction({
         capabilityId: "extension-skill-write",
-        actionArguments: { local_id: localId, body },
+        actionArguments,
         reason: `Save operator skill ${localId}`,
         proposedBy: "operator",
       });
@@ -484,6 +516,12 @@ export function createExtensionsPanelController(handlers, render = () => undefin
         state.detailError = result?.execution?.error || "The skill was not saved.";
         emit();
         return;
+      }
+      if (
+        state.selectedExtensionId === `skill:${localId}`
+        && result?.execution?.result?.fingerprint
+      ) {
+        state.bodyFingerprint = result.execution.result.fingerprint;
       }
     } catch (error) {
       state.detailError = errorMessage(error, "The skill was not saved.");
@@ -499,9 +537,15 @@ export function createExtensionsPanelController(handlers, render = () => undefin
     if (!handlers.proposeAction) return;
     let result;
     try {
+      const expectedFingerprint = await resolveBodyFingerprint(`skill:${localId}`);
+      if (!expectedFingerprint) {
+        state.detailError = "Reload the skill before removing it.";
+        emit();
+        return;
+      }
       result = await handlers.proposeAction({
         capabilityId: "extension-skill-delete",
-        actionArguments: { local_id: localId },
+        actionArguments: { local_id: localId, expected_fingerprint: expectedFingerprint },
         reason: `Remove operator skill ${localId}`,
         proposedBy: "operator",
       });
@@ -517,6 +561,8 @@ export function createExtensionsPanelController(handlers, render = () => undefin
     }
     state.notice = "Skill removed.";
     state.detail = null;
+    state.body = "";
+    state.bodyFingerprint = "";
     state.selectedExtensionId = "";
     await refreshCatalog();
     emit();
@@ -719,9 +765,19 @@ export function createExtensionsPanelController(handlers, render = () => undefin
     if (!handlers.proposeAction) return;
     let result;
     try {
+      const expectedFingerprint = await resolveDefinitionFingerprint(`mcp:${localId}`);
+      if (!expectedFingerprint) {
+        state.detailError = "Reload the connection before removing it.";
+        emit();
+        return;
+      }
       result = await handlers.proposeAction({
         capabilityId: "extension-definition-delete",
-        actionArguments: { family: "mcp", local_id: localId },
+        actionArguments: {
+          family: "mcp",
+          local_id: localId,
+          expected_fingerprint: expectedFingerprint,
+        },
         reason: `Remove MCP connection ${localId}`,
         proposedBy: "operator",
       });
@@ -851,9 +907,19 @@ export function createExtensionsPanelController(handlers, render = () => undefin
     const labels = COMMAND_FAMILIES[family];
     let result;
     try {
+      const expectedFingerprint = await resolveDefinitionFingerprint(`${family}:${localId}`);
+      if (!expectedFingerprint) {
+        state.detailError = `Reload the ${labels.noun} before removing it.`;
+        emit();
+        return;
+      }
       result = await handlers.proposeAction({
         capabilityId: "extension-definition-delete",
-        actionArguments: { family, local_id: localId },
+        actionArguments: {
+          family,
+          local_id: localId,
+          expected_fingerprint: expectedFingerprint,
+        },
         reason: `Remove ${labels.title} ${localId}`,
         proposedBy: "operator",
       });
@@ -919,6 +985,7 @@ export function createExtensionsPanelController(handlers, render = () => undefin
       const payload = await handlers.getExtensionBody(extensionId);
       if (request !== detailSequence) return null;
       state.body = payload?.body || "";
+      state.bodyFingerprint = payload?.fingerprint || "";
       return payload;
     } catch (error) {
       if (request !== detailSequence) return null;

@@ -19,6 +19,7 @@ class PreflightResult:
 
 
 _CACHE: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[tuple[str, str], ...]]] = {}
+_DLL_DIRECTORY_HANDLES: list[object] = []
 _Snapshot = tuple[tuple[str, ...], tuple[str, ...], tuple[tuple[str, str], ...]]
 
 
@@ -92,11 +93,9 @@ def _candidate_dll_roots(profile: HardwareProfile) -> list[tuple[str, Path]]:
 
     candidates: list[tuple[str, Path]] = []
     if profile.gpu_vendor == "nvidia" and profile.cuda_available:
-        for env_name in ("CUDA_PATH", "CUDA_PATH_V12_0", "CUDA_PATH_V11_8"):
-            env_value = os.getenv(env_name)
-            if env_value:
-                candidates.append(("cuda", Path(env_value)))
-                break
+        env_value = os.getenv("CUDA_PATH")
+        if env_value:
+            candidates.append(("cuda", Path(env_value)))
     if profile.npu_vendor == "qualcomm":
         env_value = os.getenv("QAIRT_SDK_PATH")
         if env_value:
@@ -130,7 +129,9 @@ def _bootstrap_dll_root(
             continue
         try:
             if dll_api is not None:
-                dll_api(str(path))
+                handle = dll_api(str(path))
+                if handle is not None:
+                    _DLL_DIRECTORY_HANDLES.append(handle)
             added = True
             dll_discovery_log.append(f"{label}:added:{path}")
         except Exception as exc:

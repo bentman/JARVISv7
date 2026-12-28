@@ -60,10 +60,9 @@ LLM_SERVE_PORT=8080
 USE_SEARXNG=false
 USE_DDGS=false
 USE_TAVILY=false
-TAVILY_API_KEY=
 ```
 
-The model that answers is chosen in the app, not in `.env`; see [Models](#models).
+The model that answers is chosen in the app, not in `.env`; see [Models](#models). If using Tavily, save its API key under Settings (stored encrypted in `data/operator.sqlite`, not `.env`).
 
 ## Bootstrap Checkpoints
 
@@ -205,8 +204,9 @@ The configured search provider order is DDGS, SearXNG, then Tavily. Defaults:
 USE_DDGS=false
 USE_SEARXNG=false
 USE_TAVILY=false
-TAVILY_API_KEY=
 ```
+
+Tavily's API key is saved under Settings and stored encrypted in `data/operator.sqlite`.
 
 `docker-compose.yml` exposes:
 

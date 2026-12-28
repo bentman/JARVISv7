@@ -127,13 +127,14 @@ def update_agent(
 @router.delete("/{profile_id}", response_model=AgentDeleteResponse)
 def delete_agent(
     profile_id: str = Path(min_length=1, max_length=64),
-    expected_fingerprint: str | None = Query(default=None, min_length=1),
+    expected_fingerprint: str = Query(min_length=1),
     registry: AgentRegistry = Depends(_get_agent_registry),
     service: CapabilityService = Depends(get_capability_service),
 ) -> AgentDeleteResponse:
-    arguments: dict[str, Any] = {"profile_id": profile_id}
-    if expected_fingerprint is not None:
-        arguments["expected_fingerprint"] = expected_fingerprint
+    arguments: dict[str, Any] = {
+        "profile_id": profile_id,
+        "expected_fingerprint": expected_fingerprint,
+    }
     result = _manage(
         service, catalog.AGENT_PROFILE_DELETE, arguments,
         lambda: registry.delete_profile(profile_id, expected_fingerprint=expected_fingerprint),

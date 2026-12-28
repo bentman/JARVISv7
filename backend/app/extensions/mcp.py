@@ -106,7 +106,7 @@ class McpConnectionDefinition:
             if parsed.scheme != "https" or not parsed.netloc:
                 raise ValueError("oauth.issuer must be a valid HTTPS URL")
         unknown = set(oauth) - {
-            "authorization_url", "token_url", "client_id", "client_secret",
+            "authorization_url", "token_url", "client_id",
             "scopes", "redirect_port", "resource", "issuer",
         }
         if unknown:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -18,7 +19,7 @@ from backend.app.extensions.discovery import (
     manifest_metadata,
 )
 from backend.app.extensions.prompts import list_prompt_templates_with_errors, load_prompt_template
-from backend.app.extensions.skills import list_skills_with_errors, load_skill_body
+from backend.app.extensions.skills import list_skills_with_errors, load_skill_source
 from backend.app.extensions.store import ExtensionOverlayConflictError, ExtensionOverlayStore
 
 
@@ -80,6 +81,7 @@ class ExtensionErrorListView:
 class ExtensionBodyView:
     extension_id: str
     body: str
+    fingerprint: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,13 +213,16 @@ class ExtensionService:
         try:
             if descriptor_view.family == "prompt":
                 body = load_prompt_template(descriptor_view.local_id, self._config_dir).body
+                fingerprint = hashlib.sha256(body.encode("utf-8")).hexdigest()
             else:
-                body = load_skill_body(descriptor_view.local_id, self._data_dir, config_dir=self._config_dir)
+                body, fingerprint = load_skill_source(
+                    descriptor_view.local_id, self._data_dir, config_dir=self._config_dir
+                )
         except FileNotFoundError as exc:
             raise ExtensionServiceError(404, "not_found", "extension body is unavailable") from exc
         except ValueError as exc:
             raise ExtensionServiceError(422, "invalid", str(exc)) from exc
-        return ExtensionBodyView(extension_id=extension_id, body=body)
+        return ExtensionBodyView(extension_id=extension_id, body=body, fingerprint=fingerprint)
 
     def definition(self, extension_id: str) -> ExtensionDefinitionView:
         descriptor_view = self.read(extension_id)

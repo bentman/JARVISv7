@@ -90,7 +90,7 @@ fn backend_base_url(state: &DesktopState) -> Result<String, String> {
     Ok(manager.base_url())
 }
 
-fn adopt_session(state: &State<'_, DesktopState>, session_id: &str) -> Result<(), String> {
+fn adopt_session(state: &DesktopState, session_id: &str) -> Result<(), String> {
     *state.session_id.lock().map_err(|_| "session lock poisoned".to_string())? = Some(session_id.to_string());
     Ok(())
 }
@@ -139,8 +139,7 @@ fn delete_conversation(session_id: String, state: State<'_, DesktopState>) -> Re
     Ok(body)
 }
 
-#[tauri::command]
-fn start_backend(state: State<'_, DesktopState>) -> Result<String, String> {
+fn start_backend_inner(state: &DesktopState) -> Result<String, String> {
     let (base_url, diagnostics) = {
         let mut manager = state
             .backend
@@ -179,7 +178,7 @@ fn start_backend(state: State<'_, DesktopState>) -> Result<String, String> {
         Some(session) => session,
         None => create_session(&state.http_client, &base_url)?,
     };
-    adopt_session(&state, &session.session_id)?;
+    adopt_session(state, &session.session_id)?;
 
     serde_json::to_string(&json!({
         "status": "ok",
@@ -192,8 +191,19 @@ fn start_backend(state: State<'_, DesktopState>) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn stop_backend(state: State<'_, DesktopState>) -> Result<(), String> {
-    let base_url = backend_base_url(&state)?;
+async fn start_backend(state: State<'_, DesktopState>) -> Result<String, String> {
+    let state_clone = DesktopState {
+        backend: Arc::clone(&state.backend),
+        http_client: state.http_client.clone(),
+        session_id: Arc::clone(&state.session_id),
+    };
+    tauri::async_runtime::spawn_blocking(move || start_backend_inner(&state_clone))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn stop_backend_inner(state: &DesktopState) -> Result<(), String> {
+    let base_url = backend_base_url(state)?;
     let session = {
         let active_session = state
             .session_id
@@ -219,6 +229,18 @@ fn stop_backend(state: State<'_, DesktopState>) -> Result<(), String> {
     )?;
     *state.session_id.lock().map_err(|_| "session lock poisoned".to_string())? = None;
     Ok(())
+}
+
+#[tauri::command]
+async fn stop_backend(state: State<'_, DesktopState>) -> Result<(), String> {
+    let state_clone = DesktopState {
+        backend: Arc::clone(&state.backend),
+        http_client: state.http_client.clone(),
+        session_id: Arc::clone(&state.session_id),
+    };
+    tauri::async_runtime::spawn_blocking(move || stop_backend_inner(&state_clone))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 fn run_shutdown_sequence<C, K>(close: C, kill: K) -> Result<(), String>
@@ -255,9 +277,12 @@ fn get_desktop_status(state: State<'_, DesktopState>) -> Result<String, String> 
 }
 
 #[tauri::command]
-fn invoke_resident_ptt(state: State<'_, DesktopState>) -> Result<String, String> {
+async fn invoke_resident_ptt(state: State<'_, DesktopState>) -> Result<String, String> {
     let base_url = backend_base_url(&state)?;
-    backend_invoke_resident_ptt(&state.http_client, &base_url)
+    let client = state.http_client.clone();
+    tauri::async_runtime::spawn_blocking(move || backend_invoke_resident_ptt(&client, &base_url))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -605,7 +630,7 @@ fn get_action_audit(limit: Option<u32>, state: State<'_, DesktopState>) -> Resul
 }
 
 #[tauri::command]
-fn propose_action(
+async fn propose_action(
     capability_id: String,
     arguments: Option<Value>,
     reason: String,
@@ -616,14 +641,20 @@ fn propose_action(
     let capability_id = required_proposal_id(capability_id)?;
     let reason = required_action_reason(reason)?;
     let proposed_by = optional_trimmed(proposed_by).unwrap_or_else(|| "operator".to_string());
-    backend_propose_action(
-        &state.http_client,
-        &base_url,
-        &capability_id,
-        arguments.unwrap_or_else(|| json!({})),
-        &reason,
-        &proposed_by,
-    )
+    let arguments = arguments.unwrap_or_else(|| json!({}));
+    let client = state.http_client.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        backend_propose_action(
+            &client,
+            &base_url,
+            &capability_id,
+            arguments,
+            &reason,
+            &proposed_by,
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -775,26 +806,56 @@ fn get_extension_oauth(extension_id: String, state: State<'_, DesktopState>) -> 
 }
 
 #[tauri::command]
-fn start_extension_oauth(extension_id: String, state: State<'_, DesktopState>) -> Result<String, String> {
-    backend_start_extension_oauth(&state.http_client, &backend_base_url(&state)?, &required_extension_id(extension_id)?)
+async fn start_extension_oauth(extension_id: String, state: State<'_, DesktopState>) -> Result<String, String> {
+    let base_url = backend_base_url(&state)?;
+    let extension_id = required_extension_id(extension_id)?;
+    let client = state.http_client.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        backend_start_extension_oauth(&client, &base_url, &extension_id)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-fn complete_extension_oauth(extension_id: String, code: String, oauth_state: String, state: State<'_, DesktopState>) -> Result<String, String> {
+async fn complete_extension_oauth(extension_id: String, code: String, oauth_state: String, state: State<'_, DesktopState>) -> Result<String, String> {
     if code.trim().is_empty() || oauth_state.trim().is_empty() {
         return Err("authorization code and state are required".to_string());
     }
-    backend_complete_extension_oauth(&state.http_client, &backend_base_url(&state)?, &required_extension_id(extension_id)?, code.trim(), oauth_state.trim())
+    let base_url = backend_base_url(&state)?;
+    let extension_id = required_extension_id(extension_id)?;
+    let code = code.trim().to_string();
+    let oauth_state = oauth_state.trim().to_string();
+    let client = state.http_client.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        backend_complete_extension_oauth(&client, &base_url, &extension_id, &code, &oauth_state)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-fn forget_extension_oauth(extension_id: String, state: State<'_, DesktopState>) -> Result<String, String> {
-    backend_forget_extension_oauth(&state.http_client, &backend_base_url(&state)?, &required_extension_id(extension_id)?)
+async fn forget_extension_oauth(extension_id: String, state: State<'_, DesktopState>) -> Result<String, String> {
+    let base_url = backend_base_url(&state)?;
+    let extension_id = required_extension_id(extension_id)?;
+    let client = state.http_client.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        backend_forget_extension_oauth(&client, &base_url, &extension_id)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-fn disconnect_extension(extension_id: String, state: State<'_, DesktopState>) -> Result<String, String> {
-    backend_disconnect_extension(&state.http_client, &backend_base_url(&state)?, &required_extension_id(extension_id)?)
+async fn disconnect_extension(extension_id: String, state: State<'_, DesktopState>) -> Result<String, String> {
+    let base_url = backend_base_url(&state)?;
+    let extension_id = required_extension_id(extension_id)?;
+    let client = state.http_client.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        backend_disconnect_extension(&client, &base_url, &extension_id)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -827,9 +888,14 @@ fn list_agent_runs(state: State<'_, DesktopState>) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn cancel_agent(profile_id: String, state: State<'_, DesktopState>) -> Result<String, String> {
+async fn cancel_agent(profile_id: String, state: State<'_, DesktopState>) -> Result<String, String> {
     let base_url = backend_base_url(&state)?;
-    backend_cancel_agent(&state.http_client, &base_url, &profile_id)
+    let client = state.http_client.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        backend_cancel_agent(&client, &base_url, &profile_id)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -860,13 +926,15 @@ fn delete_agent(
 }
 
 #[tauri::command]
-fn cancel_action(proposal_id: String, state: State<'_, DesktopState>) -> Result<String, String> {
+async fn cancel_action(proposal_id: String, state: State<'_, DesktopState>) -> Result<String, String> {
     let base_url = backend_base_url(&state)?;
-    backend_cancel_action(
-        &state.http_client,
-        &base_url,
-        &required_proposal_id(proposal_id)?,
-    )
+    let proposal_id = required_proposal_id(proposal_id)?;
+    let client = state.http_client.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        backend_cancel_action(&client, &base_url, &proposal_id)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -888,9 +956,14 @@ async fn submit_text(text: String, state: State<'_, DesktopState>) -> Result<Str
 }
 
 #[tauri::command]
-fn end_handoff(session_id: String, state: State<'_, DesktopState>) -> Result<String, String> {
+async fn end_handoff(session_id: String, state: State<'_, DesktopState>) -> Result<String, String> {
     let base_url = backend_base_url(&state)?;
-    backend::end_handoff(&state.http_client, &base_url, &session_id)
+    let client = state.http_client.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        backend::end_handoff(&client, &base_url, &session_id)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -968,11 +1041,25 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "start_backend" => {
                 let state = app.state::<DesktopState>();
-                let _ = start_backend(state);
+                let state_clone = DesktopState {
+                    backend: Arc::clone(&state.backend),
+                    http_client: state.http_client.clone(),
+                    session_id: Arc::clone(&state.session_id),
+                };
+                tauri::async_runtime::spawn_blocking(move || {
+                    let _ = start_backend_inner(&state_clone);
+                });
             }
             "stop_backend" => {
                 let state = app.state::<DesktopState>();
-                let _ = stop_backend(state);
+                let state_clone = DesktopState {
+                    backend: Arc::clone(&state.backend),
+                    http_client: state.http_client.clone(),
+                    session_id: Arc::clone(&state.session_id),
+                };
+                tauri::async_runtime::spawn_blocking(move || {
+                    let _ = stop_backend_inner(&state_clone);
+                });
             }
             "show_window" => {
                 if let Some(window) = app.get_webview_window("main") {
@@ -983,10 +1070,17 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
             }
             "quit" => {
                 save_window(app);
+                let app_handle = app.clone();
                 let state = app.state::<DesktopState>();
-                if stop_backend(state).is_ok() {
-                    app.exit(0);
-                }
+                let state_clone = DesktopState {
+                    backend: Arc::clone(&state.backend),
+                    http_client: state.http_client.clone(),
+                    session_id: Arc::clone(&state.session_id),
+                };
+                tauri::async_runtime::spawn_blocking(move || {
+                    let _ = stop_backend_inner(&state_clone);
+                    app_handle.exit(0);
+                });
             }
             _ => {}
         })
@@ -1096,11 +1190,24 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
                 save_window(window.app_handle());
-                if let Some(state) = window.try_state::<DesktopState>() {
-                    let _ = stop_backend(state);
-                }
+                let _ = window.hide();
+                let app_handle = window.app_handle().clone();
+                let Some(state) = window.try_state::<DesktopState>() else {
+                    app_handle.exit(0);
+                    return;
+                };
+                let state_clone = DesktopState {
+                    backend: Arc::clone(&state.backend),
+                    http_client: state.http_client.clone(),
+                    session_id: Arc::clone(&state.session_id),
+                };
+                tauri::async_runtime::spawn_blocking(move || {
+                    let _ = stop_backend_inner(&state_clone);
+                    app_handle.exit(0);
+                });
             }
         })
         .run(tauri::generate_context!())

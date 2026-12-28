@@ -675,6 +675,10 @@ class ExtensionRuntimeService:
             current = hashlib.sha256(manifest_path.read_text(encoding="utf-8").encode("utf-8")).hexdigest()
             if current != expected_fingerprint:
                 raise ValueError("the skill changed since it was read; reload before saving")
+        elif manifest_path.is_file():
+            raise ValueError(
+                f"an operator skill with id '{local_id}' already exists; edit it instead of creating a new one"
+            )
         directory.mkdir(parents=True, exist_ok=True)
         write_text_atomic(manifest_path, body)
         self.actions.refresh()

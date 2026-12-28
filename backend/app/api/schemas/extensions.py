@@ -54,6 +54,7 @@ class ExtensionStateRequest(StrictExtensionModel):
 class ExtensionBodyResponse(StrictExtensionModel):
     extension_id: str
     body: str
+    fingerprint: str = ""
 
 
 class ExtensionDefinitionResponse(StrictExtensionModel):

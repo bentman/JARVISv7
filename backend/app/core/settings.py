@@ -29,7 +29,6 @@ SETTING_ENV_CLASSIFICATION: dict[str, str] = {
     "SEARXNG_BASE_URL": "derived",
     "USE_DDGS": "primary",
     "USE_TAVILY": "primary",
-    "TAVILY_API_KEY": "secret",
 }
 
 
@@ -103,7 +102,6 @@ class Settings:
     searxng_base_url: str = "http://127.0.0.1:8910"
     use_ddgs: bool = False
     use_tavily: bool = False
-    tavily_api_key: str = ""
 
 
 def load_settings() -> Settings:
@@ -134,5 +132,4 @@ def load_settings() -> Settings:
         searxng_base_url=searxng_base_url,
         use_ddgs=_env_bool("USE_DDGS", False),
         use_tavily=_env_bool("USE_TAVILY", False),
-        tavily_api_key=_env_str("TAVILY_API_KEY", "") or "",
     )

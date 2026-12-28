@@ -431,8 +431,12 @@ def _extension_definitions(
             "local_write",
             input_schema={
                 "type": "object",
-                "properties": {"family": _DEFINITION_FAMILY, "local_id": _DEFINITION_ID},
-                "required": ["family", "local_id"],
+                "properties": {
+                    "family": _DEFINITION_FAMILY,
+                    "local_id": _DEFINITION_ID,
+                    "expected_fingerprint": {"type": "string", "minLength": 1},
+                },
+                "required": ["family", "local_id", "expected_fingerprint"],
                 "additionalProperties": False,
             },
             **common,
@@ -445,6 +449,7 @@ def _extension_definitions(
                 "properties": {
                     "local_id": _DEFINITION_ID,
                     "body": {"type": "string", "minLength": 1, "maxLength": 60000},
+                    "expected_fingerprint": {"type": "string", "minLength": 1},
                 },
                 "required": ["local_id", "body"],
                 "additionalProperties": False,
@@ -456,8 +461,11 @@ def _extension_definitions(
             "local_write",
             input_schema={
                 "type": "object",
-                "properties": {"local_id": _DEFINITION_ID},
-                "required": ["local_id"],
+                "properties": {
+                    "local_id": _DEFINITION_ID,
+                    "expected_fingerprint": {"type": "string", "minLength": 1},
+                },
+                "required": ["local_id", "expected_fingerprint"],
                 "additionalProperties": False,
             },
             **common,
@@ -555,7 +563,7 @@ def _agent_profiles(observation: CapabilityObservation) -> tuple[CapabilityDescr
                     "profile_id": {"type": "string", "minLength": 1, "maxLength": 64},
                     "expected_fingerprint": fingerprint,
                 },
-                "required": ["profile_id"],
+                "required": ["profile_id", "expected_fingerprint"],
                 "additionalProperties": False,
             },
             **common,

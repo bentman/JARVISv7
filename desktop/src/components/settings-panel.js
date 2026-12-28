@@ -331,14 +331,14 @@ async function loadSettings(containerEl) {
     payload = await getConfigHandler();
   } catch (error) {
     if (settingsStale(request, containerEl)) return;
+    if (error?.status === 409 && error?.detail?.error === "env_file_missing") {
+      renderMissingEnv(containerEl);
+      return;
+    }
     renderMessage(containerEl, errorMessage(error, "Settings unavailable."), "panel-error");
     return;
   }
   if (settingsStale(request, containerEl)) return;
-  if (payload.detail?.error === "env_file_missing") {
-    renderMissingEnv(containerEl);
-    return;
-  }
   renderPanel(containerEl, payload.fields || []);
 }
 

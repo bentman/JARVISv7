@@ -1322,13 +1322,24 @@ def build_extension_handlers(
         )
 
     def delete_definition(arguments: dict[str, Any], _operation: ActionOperation) -> dict[str, Any]:
-        return _runtime().delete_definition(arguments["family"], arguments["local_id"])
+        return _runtime().delete_definition(
+            arguments["family"],
+            arguments["local_id"],
+            expected_fingerprint=arguments["expected_fingerprint"],
+        )
 
     def write_skill(arguments: dict[str, Any], _operation: ActionOperation) -> dict[str, Any]:
-        return _runtime().write_skill(arguments["local_id"], arguments["body"])
+        return _runtime().write_skill(
+            arguments["local_id"],
+            arguments["body"],
+            expected_fingerprint=arguments.get("expected_fingerprint"),
+        )
 
     def delete_skill(arguments: dict[str, Any], _operation: ActionOperation) -> dict[str, Any]:
-        return _runtime().delete_skill(arguments["local_id"])
+        return _runtime().delete_skill(
+            arguments["local_id"],
+            expected_fingerprint=arguments["expected_fingerprint"],
+        )
 
     def disconnect(arguments: dict[str, Any], _operation: ActionOperation) -> dict[str, Any]:
         return _runtime().disconnect(arguments["extension_id"])

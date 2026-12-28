@@ -985,9 +985,10 @@ test("Operator skills are editable through the governed capability, not a direct
   const proposals = [];
   const controller = createExtensionsPanelController({
     getExtensions: async () => ({ extensions: [], families: {} }),
+    getExtensionBody: async () => ({ extension_id: "skill:notes", body: "body", fingerprint: "skill-fp-1" }),
     proposeAction: async (request) => {
       proposals.push(request);
-      return { status: "success" };
+      return { status: "success", execution: { result: { fingerprint: "skill-fp-2" } } };
     },
   });
   await controller.saveSkill("notes", "---\nname: notes\n---\nbody");
@@ -995,11 +996,16 @@ test("Operator skills are editable through the governed capability, not a direct
   assert.deepEqual(proposals[0].actionArguments, {
     local_id: "notes",
     body: "---\nname: notes\n---\nbody",
+    expected_fingerprint: "skill-fp-1",
   });
   assert.equal(controller.snapshot().notice, "Skill saved.");
 
   await controller.removeSkill("notes");
   assert.equal(proposals[1].capabilityId, "extension-skill-delete");
+  assert.deepEqual(proposals[1].actionArguments, {
+    local_id: "notes",
+    expected_fingerprint: "skill-fp-1",
+  });
   assert.equal(controller.snapshot().selectedExtensionId, "");
 });
 
@@ -1015,6 +1021,8 @@ test("a refused extension change must surface the backend's reason, not claim su
   for (const [operation, args, errorField, reason, successNotice] of cases) {
     const controller = createExtensionsPanelController({
       getExtensions: async () => ({ extensions: [], families: {} }),
+      getExtensionBody: async () => ({ extension_id: "skill:notes", body: "body", fingerprint: "fp-skill" }),
+      getExtensionDefinition: async (id) => ({ extension_id: id, fingerprint: "fp-def" }),
       proposeAction: async () => ({ status: "failure", execution: { error: reason } }),
     });
     await controller[operation](...args);
@@ -1081,6 +1089,7 @@ test("An operator can add an MCP connection without hand-editing YAML: the same 
   const proposals = [];
   const controller = createExtensionsPanelController({
     getExtensions: async () => ({ extensions: [], families: {} }),
+    getExtensionDefinition: async () => ({ extension_id: "mcp:weather", fingerprint: "mcp-fp-1" }),
     proposeAction: async (request) => {
       proposals.push(request);
       return { status: "success" };
@@ -1099,7 +1108,11 @@ test("An operator can add an MCP connection without hand-editing YAML: the same 
 
   await controller.removeMcpConnection("weather");
   assert.equal(proposals[1].capabilityId, "extension-definition-delete");
-  assert.deepEqual(proposals[1].actionArguments, { family: "mcp", local_id: "weather" });
+  assert.deepEqual(proposals[1].actionArguments, {
+    family: "mcp",
+    local_id: "weather",
+    expected_fingerprint: "mcp-fp-1",
+  });
   assert.equal(controller.snapshot().selectedExtensionId, "");
 });
 
@@ -1148,6 +1161,7 @@ test("An operator can add a governed local tool without hand-editing YAML, the s
   const proposals = [];
   const controller = createExtensionsPanelController({
     getExtensions: async () => ({ extensions: [], families: {} }),
+    getExtensionDefinition: async () => ({ extension_id: "tool:changelog-writer", fingerprint: "tool-fp-1" }),
     proposeAction: async (request) => { proposals.push(request); return { status: "success" }; },
   });
   await controller.addLocalTool({
@@ -1173,7 +1187,11 @@ test("An operator can add a governed local tool without hand-editing YAML, the s
 
   await controller.removeLocalTool("changelog-writer");
   assert.equal(proposals[1].capabilityId, "extension-definition-delete");
-  assert.deepEqual(proposals[1].actionArguments, { family: "tool", local_id: "changelog-writer" });
+  assert.deepEqual(proposals[1].actionArguments, {
+    family: "tool",
+    local_id: "changelog-writer",
+    expected_fingerprint: "tool-fp-1",
+  });
   assert.equal(controller.snapshot().selectedExtensionId, "");
 
   // An external (ACP) agent is declared the same way - a fixed argv plus a process boundary -
@@ -1204,7 +1222,11 @@ test("An operator can add a governed local tool without hand-editing YAML, the s
   await controller.addLocalTool({ family: "acp", localId: "Bad Id", name: "Bad", command: "npx", argvAllowlist: "npx", workingRoot: "data" });
   assert.match(controller.snapshot().addToolError, /^Agent ID must start/);
   await controller.removeLocalTool("coding-agent", "acp");
-  assert.deepEqual(proposals[3].actionArguments, { family: "acp", local_id: "coding-agent" });
+  assert.deepEqual(proposals[3].actionArguments, {
+    family: "acp",
+    local_id: "coding-agent",
+    expected_fingerprint: "tool-fp-1",
+  });
   assert.equal(controller.snapshot().notice, "External agent removed.");
 });
 

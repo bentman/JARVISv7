@@ -22,6 +22,7 @@ import { createConversation } from "./components/conversation.js";
 import { createConversationList } from "./components/conversation-list.js";
 
 const healthEl = document.querySelector("#backend-health");
+const endpointEl = document.querySelector("#backend-endpoint");
 const sessionEl = document.querySelector("#session-id");
 const turnCountEl = document.querySelector("#session-turn-count");
 const wakeIndicatorEl = document.querySelector("#wake-indicator");
@@ -621,6 +622,9 @@ const { startAllPolling, stopAllPolling } = polling;
 
 async function completeBackendStart(startPayload) {
   renderBackendDiagnostics(startPayload.diagnostics, backendDiagnosticsEl);
+  if (endpointEl && startPayload.diagnostics?.host && startPayload.diagnostics?.port) {
+    endpointEl.textContent = `${startPayload.diagnostics.host}:${startPayload.diagnostics.port}`;
+  }
   sessionEl.textContent = startPayload.session_id || "created";
   if (turnCountEl) turnCountEl.textContent = String(startPayload.turn_count ?? 0);
   healthEl.textContent = "ok";

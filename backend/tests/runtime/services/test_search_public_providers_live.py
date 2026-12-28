@@ -77,10 +77,12 @@ def governed_search_engine(search_model, tmp_path):
     if not any((settings.use_ddgs, settings.use_searxng, settings.use_tavily)):
         pytest.skip("all search providers disabled")
     manager = SessionManager(turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions")
+    from backend.app.runtimes.internetsearch.tavily_runtime import read_tavily_api_key
+
     engine = TurnEngine(
         stt=None, tts=None, llm=search_model,
         search_service=SearchService.configured(settings),
-        search_secret_values=(settings.tavily_api_key,),
+        search_secret_values=(read_tavily_api_key(),),
         session_manager=manager,
         capability_service=CapabilityService(
             observe=lambda: observe_capabilities(settings_provider=load_settings)

@@ -2,14 +2,13 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import io
-import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
+import httpx
 import pytest
 from backend.app.extensions.mcp import McpConnectionDefinition
 from backend.app.extensions.mcp_oauth import (
@@ -55,10 +54,22 @@ class _TokenServer:
         self.reply = reply
         self.forms: list[dict[str, str]] = []
 
-    def __call__(self, request: Any, timeout: float) -> io.BytesIO:
-        assert (request.full_url, request.get_method()) == (OAUTH["token_url"], "POST")
-        self.forms.append({key: values[0] for key, values in parse_qs(request.data.decode()).items()})
-        return io.BytesIO(json.dumps(self.reply).encode())
+    def __call__(self, *, follow_redirects: bool, timeout: float) -> _TokenServer:
+        assert follow_redirects is False
+        assert timeout > 0
+        return self
+
+    def __enter__(self) -> _TokenServer:
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        return None
+
+    def post(self, url: str, *, data: dict[str, str], headers: dict[str, str]) -> httpx.Response:
+        assert url == OAUTH["token_url"]
+        assert headers["Content-Type"] == "application/x-www-form-urlencoded"
+        self.forms.append(dict(data))
+        return httpx.Response(200, json=self.reply, request=httpx.Request("POST", url))
 
 
 def _token(hours_left: float | None = 1.0, refresh_token: str | None = "refresh-1") -> McpOAuthToken:
@@ -76,7 +87,7 @@ def test_signing_in_binds_the_token_to_this_app_and_this_server() -> None:
     assert (asked["response_type"], asked["state"], asked["code_challenge_method"]) == ("code", state, "S256")
 
     server = _TokenServer(access_token="access-1", refresh_token="refresh-1", expires_in=3600)
-    with patch("urllib.request.urlopen", server):
+    with patch("backend.app.extensions.mcp_oauth.httpx.Client", server):
         token = flow.exchange_code("code-1", state)
         with pytest.raises(ValueError, match="unknown or already used"):
             flow.exchange_code("code-1", state)
@@ -97,6 +108,21 @@ def test_a_sign_in_answered_by_another_issuer_is_refused() -> None:
     with pytest.raises(ValueError, match="issuer does not match"):
         flow.exchange_code("code-1", state, "https://evil.example.test")
 
+    _, state2 = flow.start_authorization()
+    with pytest.raises(ValueError, match="issuer does not match"):
+        flow.exchange_code("code-1", state2, None)
+
+
+def test_oauth_hardening_rejects_bad_expiry_and_missing_access_token() -> None:
+    assert McpOAuthToken(access_token="a", expires_at="not-a-date").is_expired() is True
+    flow = McpOAuthFlow(config_from_definition(OAUTH, resource_url=RESOURCE))
+    _, state = flow.start_authorization()
+    with (
+        patch("backend.app.extensions.mcp_oauth.httpx.Client", _TokenServer(token_type="Bearer")),
+        pytest.raises(ValueError, match="missing access_token"),
+    ):
+        flow.exchange_code("code-1", state)
+
 
 @pytest.mark.parametrize("hours_left", [1.0, None])
 def test_a_current_token_is_used_as_it_is_and_only_by_its_own_connection(hours_left: float | None) -> None:
@@ -113,7 +139,7 @@ def test_an_expired_token_is_refreshed_once_and_kept() -> None:
     save_oauth_token(store, "conn", _token(-1.0))
     server = _TokenServer(access_token="access-2", refresh_token="refresh-2", expires_in=3600)
 
-    with patch("urllib.request.urlopen", server):
+    with patch("backend.app.extensions.mcp_oauth.httpx.Client", server):
         for _ in range(2):
             assert resolve_oauth_bearer(store, "conn", OAUTH, resource_url=RESOURCE) == "access-2"
 

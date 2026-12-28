@@ -540,7 +540,16 @@ def test_operator_settings_are_shown_without_secrets_or_unknown_keys(
     assert (missing.status_code, missing.json()["detail"]) == (409, {"error": "env_file_missing"})
     assert not env_file.exists()
 
-    env_file.write_text("TAVILY_API_KEY=secret-token\nREDIS_HOST=box\nUNRELATED=value\n", encoding="utf-8")
+    from backend.app.services.secret_store import SecretStore
+    store_env = tmp_path / "store.env"
+    store_env.write_text("", encoding="utf-8")
+    store = SecretStore(tmp_path / "operator.sqlite", store_env)
+    store.write_secret("service:tavily", "api_key", "secret-token")
+    monkeypatch.setattr(
+        "backend.app.services.operator_config_service.SecretStore",
+        lambda: store,
+    )
+    env_file.write_text("REDIS_HOST=box\nUNRELATED=value\n", encoding="utf-8")
     response = client.get("/config/operator")
 
     fields = {field["key"]: field for field in response.json()["fields"]}
@@ -554,8 +563,16 @@ def test_operator_settings_are_shown_without_secrets_or_unknown_keys(
 def test_saving_settings_changes_only_allowed_lines_of_the_env_file(
     client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from backend.app.services.secret_store import SecretStore
+    store_env = tmp_path / "store.env"
+    store_env.write_text("", encoding="utf-8")
+    store = SecretStore(tmp_path / "operator.sqlite", store_env)
+    monkeypatch.setattr(
+        "backend.app.services.operator_config_service.SecretStore",
+        lambda: store,
+    )
     env_file = tmp_path / ".env"
-    env_file.write_text("# mine\nUNRELATED=value\nTAVILY_API_KEY=old\nREDIS_PORT=6379\n", encoding="utf-8")
+    env_file.write_text("# mine\nUNRELATED=value\nREDIS_PORT=6379\n", encoding="utf-8")
     monkeypatch.setattr(config_route, "ENV_FILE", env_file)
 
     def save(**fields: str) -> dict:
@@ -569,9 +586,21 @@ def test_saving_settings_changes_only_allowed_lines_of_the_env_file(
             {"key": "REDIS_HOST", "reason": "value_contains_line_break"},
         ],
     }
+    assert store.read_secret("service:tavily", "api_key") == "new"
     assert env_file.read_text(encoding="utf-8") == (
-        "# mine\nUNRELATED=value\nTAVILY_API_KEY=new\nREDIS_PORT=6380\nUSE_DDGS=false\n"
+        "# mine\nUNRELATED=value\nREDIS_PORT=6380\nUSE_DDGS=false\n"
     )
+    assert "TAVILY_API_KEY" not in env_file.read_text(encoding="utf-8")
+
+
+def test_localhost_security_middleware_blocks_untrusted_host_and_origin(
+    client: TestClient,
+) -> None:
+    assert client.get("/health", headers={"host": "evil.example"}).status_code == 400
+    assert client.get("/health", headers={"host": "127.0.0.1:8765"}).status_code == 200
+    assert client.get("/health", headers={"host": "[::1]:8765"}).status_code == 200
+    assert client.post("/actions/propose", json={}, headers={"origin": "https://evil.example"}).status_code == 403
+    assert client.post("/actions/propose", json={}, headers={"sec-fetch-site": "cross-site"}).status_code == 403
 
 
 @pytest.mark.parametrize(

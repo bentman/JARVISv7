@@ -1,12 +1,18 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from backend.app.artifacts.storage import write_text_atomic
 from backend.app.core.paths import REPO_ROOT
+from backend.app.runtimes.internetsearch.tavily_runtime import (
+    TAVILY_SECRET_NAME,
+    TAVILY_SECRET_OWNER,
+)
+from backend.app.services.secret_store import SecretStore, SecretStoreError, SecretStoreLockedError
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,8 +87,17 @@ class OperatorConfigWriteView:
 
 
 class OperatorConfigService:
-    def __init__(self, specs: tuple[OperatorFieldSpec, ...] = OPERATOR_FIELD_SPECS) -> None:
+    def __init__(
+        self,
+        specs: tuple[OperatorFieldSpec, ...] = OPERATOR_FIELD_SPECS,
+        *,
+        store_factory: Callable[[], SecretStore] | None = None,
+    ) -> None:
         self.specs = specs
+        self._store_factory = store_factory
+
+    def _store(self) -> SecretStore:
+        return self._store_factory() if self._store_factory is not None else SecretStore()
 
     @property
     def keys(self) -> tuple[str, ...]:
@@ -97,6 +112,7 @@ class OperatorConfigService:
         written: list[str] = []
         rejected: list[OperatorConfigRejectedFieldView] = []
         accepted: dict[str, str] = {}
+        secret_updates: dict[str, str] = {}
         for key, value in fields.items():
             spec = index.get(key)
             if spec is None:
@@ -109,11 +125,26 @@ class OperatorConfigService:
                 continue
             if spec.secret and value == SECRET_SENTINEL:
                 continue
+            if spec.secret and key == "TAVILY_API_KEY":
+                secret_updates[key] = value
+                continue
             validation_error = _validate_operator_value(key, value)
             if validation_error is not None:
                 rejected.append(OperatorConfigRejectedFieldView(key=key, reason=validation_error))
                 continue
             accepted[key] = value
+
+        for key, value in secret_updates.items():
+            try:
+                store = self._store()
+                if value.strip():
+                    store.write_secret(TAVILY_SECRET_OWNER, TAVILY_SECRET_NAME, value.strip())
+                else:
+                    store.delete_secret(TAVILY_SECRET_OWNER, TAVILY_SECRET_NAME)
+            except (SecretStoreError, SecretStoreLockedError):
+                rejected.append(OperatorConfigRejectedFieldView(key=key, reason="secret_store_unavailable"))
+            else:
+                written.append(key)
 
         lines = self._lines(env_file)
         remaining = dict(accepted)
@@ -136,7 +167,7 @@ class OperatorConfigService:
                 rewritten.append(f"{key}={value}\n")
                 written.append(key)
 
-        if written:
+        if any(key in accepted for key in written):
             write_text_atomic(env_file, "".join(rewritten))
         return OperatorConfigWriteView(written=written, rejected=rejected)
 
@@ -156,8 +187,15 @@ class OperatorConfigService:
         return values
 
     def _render(self, spec: OperatorFieldSpec, values: dict[str, str]) -> OperatorConfigFieldView:
-        raw_value = values.get(spec.key, "")
-        has_value = raw_value != ""
+        if spec.key == "TAVILY_API_KEY":
+            try:
+                has_value = self._store().has_secret(TAVILY_SECRET_OWNER, TAVILY_SECRET_NAME)
+            except (SecretStoreError, SecretStoreLockedError):
+                has_value = False
+            raw_value = ""
+        else:
+            raw_value = values.get(spec.key, "")
+            has_value = raw_value != ""
         value = SECRET_SENTINEL if spec.secret and has_value else "" if spec.secret else raw_value
         return OperatorConfigFieldView(
             key=spec.key,

@@ -8,12 +8,23 @@ from backend.app.runtimes.internetsearch.base import (
     map_results,
     search_failure,
 )
+from backend.app.services.secret_store import SecretStore, SecretStoreError, SecretStoreLockedError
+
+TAVILY_SECRET_OWNER = "service:tavily"
+TAVILY_SECRET_NAME = "api_key"
+
+
+def read_tavily_api_key() -> str:
+    try:
+        return SecretStore().read_secret(TAVILY_SECRET_OWNER, TAVILY_SECRET_NAME) or ""
+    except (SecretStoreError, SecretStoreLockedError):
+        return ""
 
 
 class TavilyRuntime(SearchBase):
-    def __init__(self, settings: Settings, timeout_s: float = 8.0) -> None:
+    def __init__(self, settings: Settings, timeout_s: float = 8.0, *, api_key: str | None = None) -> None:
         self._enabled = bool(settings.use_tavily)
-        self._api_key = settings.tavily_api_key
+        self._api_key = read_tavily_api_key() if api_key is None else api_key
         self._timeout_s = timeout_s
         self._client = httpx.Client(timeout=timeout_s)
 

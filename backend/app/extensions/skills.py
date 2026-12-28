@@ -295,10 +295,12 @@ def load_skill_manifest(
     return _with_scripts_directory(manifest, skill_root)
 
 
-def load_skill_body(
+def load_skill_source(
     skill_id: str, base_dir: Path | None = None, *, config_dir: Path | None = None
-) -> str:
-    """Second disclosure step: the body is read only when explicitly requested."""
+) -> tuple[str, str]:
+    """Read a skill's body and the SHA-256 fingerprint of its full SKILL.md file."""
+    import hashlib
+
     effective_config = CONFIG_DIR if base_dir is None and config_dir is None else config_dir
     skill_root, _ = _select_skill_path(skill_id, base_dir, effective_config)
     manifest_path = skill_root / SKILL_MANIFEST
@@ -306,10 +308,20 @@ def load_skill_body(
         raise FileNotFoundError(f"skill not found: {skill_id}")
     if manifest_path.is_symlink():
         raise ValueError("SKILL.md must not be a symlink")
-    match = _FRONTMATTER.match(manifest_path.read_text(encoding="utf-8"))
+    raw = manifest_path.read_text(encoding="utf-8")
+    match = _FRONTMATTER.match(raw)
     if match is None:
         raise ValueError("SKILL.md must begin with a YAML frontmatter block")
-    return match.group(2)[:MAX_BODY_CHARS]
+    fingerprint = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    return match.group(2)[:MAX_BODY_CHARS], fingerprint
+
+
+def load_skill_body(
+    skill_id: str, base_dir: Path | None = None, *, config_dir: Path | None = None
+) -> str:
+    """Second disclosure step: the body is read only when explicitly requested."""
+    body, _ = load_skill_source(skill_id, base_dir, config_dir=config_dir)
+    return body
 
 
 def resolve_skill_script(

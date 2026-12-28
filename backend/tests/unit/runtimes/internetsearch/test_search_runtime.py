@@ -35,7 +35,6 @@ def test_malformed_results_are_not_success():
 def test_provider_payloads_and_bounds(monkeypatch):
     settings = Settings()
     settings.use_ddgs = settings.use_searxng = settings.use_tavily = True
-    settings.tavily_api_key = "test-key"
     settings.searxng_base_url = "http://127.0.0.1:8888"
     calls = []
 
@@ -78,12 +77,11 @@ def test_provider_payloads_and_bounds(monkeypatch):
     monkeypatch.setattr("backend.app.runtimes.internetsearch.ddgs_runtime.DDGS", DDGSClient)
     monkeypatch.setattr("backend.app.runtimes.internetsearch.searxng_runtime.httpx.Client", FakeClient)
     monkeypatch.setattr("backend.app.runtimes.internetsearch.tavily_runtime.httpx.Client", FakeClient)
-    for runtime in (DDGSRuntime(settings), SearXNGRuntime(settings), TavilyRuntime(settings)):
+    for runtime in (DDGSRuntime(settings), SearXNGRuntime(settings), TavilyRuntime(settings, api_key="test-key")):
         result = runtime.search("topic", max_results=50)
         assert result.status == "success"
         assert result.results[0].source == runtime.runtime_name()
     assert calls == [("ddgs", "topic", 5)]
-    settings.tavily_api_key = ""
     settings.searxng_base_url = ""
-    assert TavilyRuntime(settings).search("topic").status == "misconfigured"
+    assert TavilyRuntime(settings, api_key="").search("topic").status == "misconfigured"
     assert SearXNGRuntime(settings).search("topic").status == "misconfigured"

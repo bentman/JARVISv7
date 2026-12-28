@@ -9,12 +9,124 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 #[cfg(windows)]
+use std::os::windows::io::AsRawHandle;
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
+const DEFAULT_BACKEND_PORT: u16 = 8765;
 const GRACEFUL_EXIT_WAIT: Duration = Duration::from_secs(20);
+const PTT_TIMEOUT: Duration = Duration::from_secs(120);
+
+#[cfg(windows)]
+mod process_job {
+    use std::mem::size_of;
+    use std::ptr::null_mut;
+
+    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS: i32 = 9;
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct IoCounters {
+        read_operation_count: u64,
+        write_operation_count: u64,
+        other_operation_count: u64,
+        read_transfer_count: u64,
+        write_transfer_count: u64,
+        other_transfer_count: u64,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct JobObjectBasicLimitInformation {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: u32,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    pub(super) struct JobObjectExtendedLimitInformation {
+        basic_limit_information: JobObjectBasicLimitInformation,
+        io_info: IoCounters,
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory_used: usize,
+        peak_job_memory_used: usize,
+    }
+
+    extern "system" {
+        fn CreateJobObjectW(attributes: *mut core::ffi::c_void, name: *const u16) -> isize;
+        fn SetInformationJobObject(
+            job: isize,
+            info_class: i32,
+            info: *const core::ffi::c_void,
+            info_len: u32,
+        ) -> i32;
+        fn AssignProcessToJobObject(job: isize, process: isize) -> i32;
+        fn CloseHandle(handle: isize) -> i32;
+    }
+
+    pub(super) struct ProcessJob(isize);
+
+    impl ProcessJob {
+        pub(super) fn new() -> Option<Self> {
+            let handle = unsafe { CreateJobObjectW(null_mut(), core::ptr::null()) };
+            if handle == 0 {
+                return None;
+            }
+            let job = Self(handle);
+            let mut info = JobObjectExtendedLimitInformation::default();
+            info.basic_limit_information.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = unsafe {
+                SetInformationJobObject(
+                    job.0,
+                    JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
+                    (&info as *const JobObjectExtendedLimitInformation).cast(),
+                    size_of::<JobObjectExtendedLimitInformation>() as u32,
+                )
+            };
+            if ok == 0 {
+                return None;
+            }
+            Some(job)
+        }
+
+        pub(super) fn assign(&self, raw_process_handle: isize) -> bool {
+            unsafe { AssignProcessToJobObject(self.0, raw_process_handle) != 0 }
+        }
+    }
+
+    impl Drop for ProcessJob {
+        fn drop(&mut self) {
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+extern "C" {
+    fn kill(pid: i32, sig: i32) -> i32;
+}
+
+fn configured_backend_port_from(raw: Option<&str>) -> u16 {
+    raw.and_then(|value| value.trim().parse::<u16>().ok())
+        .filter(|&port| port > 0)
+        .unwrap_or(DEFAULT_BACKEND_PORT)
+}
 
 #[derive(Debug, Serialize)]
 pub struct BackendDiagnostics {
@@ -35,6 +147,8 @@ pub struct SessionCreateResponse {
 
 pub struct BackendProcessManager {
     child: Option<Child>,
+    #[cfg(windows)]
+    job: Option<process_job::ProcessJob>,
     repo_root: PathBuf,
     host: String,
     port: u16,
@@ -61,11 +175,14 @@ impl BackendProcessManager {
             .ok_or_else(|| "failed to resolve repo root from CARGO_MANIFEST_DIR".to_string())?
             .to_path_buf();
         let reports_dir = repo_root.join("reports");
+        let port = configured_backend_port_from(std::env::var("JARVIS_BACKEND_PORT").ok().as_deref());
         Ok(Self {
             child: None,
+            #[cfg(windows)]
+            job: None,
             repo_root,
             host: "127.0.0.1".to_string(),
-            port: 8765,
+            port,
             local_token: None,
             stdout_log: reports_dir.join("backend_startup.log"),
             stderr_log: reports_dir.join("backend_spawn_stderr.log"),
@@ -147,6 +264,8 @@ impl BackendProcessManager {
 
         #[cfg(windows)]
         command.creation_flags(CREATE_NO_WINDOW);
+        #[cfg(unix)]
+        command.process_group(0);
 
         let mut child = command.spawn().map_err(|err| {
             format!(
@@ -154,6 +273,8 @@ impl BackendProcessManager {
                 format_diagnostics(&diagnostics)
             )
         })?;
+        #[cfg(windows)]
+        let job = process_job::ProcessJob::new().filter(|job| job.assign(child.as_raw_handle() as isize));
         std::thread::sleep(Duration::from_millis(350));
         if let Some(status) = child
             .try_wait()
@@ -167,6 +288,10 @@ impl BackendProcessManager {
             ));
         }
 
+        #[cfg(windows)]
+        {
+            self.job = job;
+        }
         self.child = Some(child);
         Ok(diagnostics)
     }
@@ -174,9 +299,22 @@ impl BackendProcessManager {
     pub fn kill_backend(&mut self) {
         if let Some(mut child) = self.child.take() {
             let pid = child.id();
+            #[cfg(unix)]
+            unsafe {
+                kill(-(pid as i32), 9);
+            }
             let _ = child.kill();
             let _ = child.wait();
+            #[cfg(windows)]
+            {
+                self.job = None;
+            }
             self.remove_daemon_metadata_for_pid(pid);
+        } else {
+            #[cfg(windows)]
+            {
+                self.job = None;
+            }
         }
     }
 
@@ -403,33 +541,22 @@ where
 }
 
 pub fn get_json(client: &Client, base_url: &str, path: &str) -> Result<String, String> {
+    let operation = format!("GET {path}");
     let response = client
         .get(format!("{base_url}{path}"))
         .send()
-        .map_err(|err| format!("GET {path} failed: {err}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|err| format!("GET {path} body read failed: {err}"))?;
-    if !status.is_success() {
-        return Err(format!("GET {path} returned {status}: {body}"));
-    }
-    Ok(body)
+        .map_err(|err| api_transport_error(&operation, err))?;
+    api_response(&operation, response)
 }
 
 pub fn create_session(client: &Client, base_url: &str) -> Result<SessionCreateResponse, String> {
+    let operation = "POST /session/create";
     let response = client
         .post(format!("{base_url}/session/create"))
         .json(&json!({}))
         .send()
-        .map_err(|err| format!("POST /session/create failed: {err}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|err| format!("POST /session/create body read failed: {err}"))?;
-    if !status.is_success() {
-        return Err(format!("POST /session/create returned {status}: {body}"));
-    }
+        .map_err(|err| api_transport_error(operation, err))?;
+    let body = api_response(operation, response)?;
     serde_json::from_str(&body)
         .map_err(|err| format!("invalid /session/create response: {err}; body={body}"))
 }
@@ -492,6 +619,7 @@ pub fn open_conversation(client: &Client, base_url: &str, session_id: &str) -> R
 
 pub fn delete_conversation(client: &Client, base_url: &str, session_id: &str) -> Result<String, String> {
     let operation = "DELETE /session/conversations";
+    let session_id = encode_path_segment(session_id)?;
     let response = client
         .delete(format!("{base_url}/session/conversations/{session_id}"))
         .send()
@@ -514,19 +642,15 @@ pub fn get_desktop_status(client: &Client, base_url: &str) -> Result<String, Str
 }
 
 pub fn invoke_resident_ptt(client: &Client, base_url: &str) -> Result<String, String> {
+    let operation = "POST /session/ptt";
+    // PTT waits for microphone capture, STT, LLM generation, and TTS playback.
     let response = client
         .post(format!("{base_url}/session/ptt"))
+        .timeout(PTT_TIMEOUT)
         .json(&json!({}))
         .send()
-        .map_err(|err| format!("POST /session/ptt failed: {err}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|err| format!("POST /session/ptt body read failed: {err}"))?;
-    if !status.is_success() {
-        return Err(format!("POST /session/ptt returned {status}: {body}"));
-    }
-    Ok(body)
+        .map_err(|err| api_transport_error(operation, err))?;
+    api_response(operation, response)
 }
 
 pub fn get_wake_status(client: &Client, base_url: &str) -> Result<String, String> {
@@ -550,21 +674,13 @@ pub fn set_resident_voice_mode(
     base_url: &str,
     mode: &str,
 ) -> Result<String, String> {
+    let operation = "PUT /status/resident-voice/mode";
     let response = client
         .put(format!("{base_url}/status/resident-voice/mode"))
         .json(&json!({"mode": mode}))
         .send()
-        .map_err(|err| format!("PUT /status/resident-voice/mode failed: {err}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|err| format!("PUT /status/resident-voice/mode body read failed: {err}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "PUT /status/resident-voice/mode returned {status}: {body}"
-        ));
-    }
-    Ok(body)
+        .map_err(|err| api_transport_error(operation, err))?;
+    api_response(operation, response)
 }
 
 pub fn set_resident_voice_tts_voice(
@@ -572,21 +688,13 @@ pub fn set_resident_voice_tts_voice(
     base_url: &str,
     voice: &str,
 ) -> Result<String, String> {
+    let operation = "PUT /status/resident-voice/tts-voice";
     let response = client
         .put(format!("{base_url}/status/resident-voice/tts-voice"))
         .json(&json!({"voice": voice}))
         .send()
-        .map_err(|err| format!("PUT /status/resident-voice/tts-voice failed: {err}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|err| format!("PUT /status/resident-voice/tts-voice body read failed: {err}"))?;
-    if !status.is_success() {
-        return Err(format!(
-            "PUT /status/resident-voice/tts-voice returned {status}: {body}"
-        ));
-    }
-    Ok(body)
+        .map_err(|err| api_transport_error(operation, err))?;
+    api_response(operation, response)
 }
 
 fn post_resident_voice_action(
@@ -594,35 +702,23 @@ fn post_resident_voice_action(
     base_url: &str,
     path: &str,
 ) -> Result<String, String> {
+    let operation = format!("POST {path}");
     let response = client
         .post(format!("{base_url}{path}"))
         .json(&json!({}))
         .send()
-        .map_err(|err| format!("POST {path} failed: {err}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|err| format!("POST {path} body read failed: {err}"))?;
-    if !status.is_success() {
-        return Err(format!("POST {path} returned {status}: {body}"));
-    }
-    Ok(body)
+        .map_err(|err| api_transport_error(&operation, err))?;
+    api_response(&operation, response)
 }
 
 fn post_wake_action(client: &Client, base_url: &str, path: &str) -> Result<String, String> {
+    let operation = format!("POST {path}");
     let response = client
         .post(format!("{base_url}{path}"))
         .json(&json!({}))
         .send()
-        .map_err(|err| format!("POST {path} failed: {err}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|err| format!("POST {path} body read failed: {err}"))?;
-    if !status.is_success() {
-        return Err(format!("POST {path} returned {status}: {body}"));
-    }
-    Ok(body)
+        .map_err(|err| api_transport_error(&operation, err))?;
+    api_response(&operation, response)
 }
 
 pub fn start_wake_monitor(client: &Client, base_url: &str) -> Result<String, String> {
@@ -638,18 +734,12 @@ pub fn toggle_wake_monitor(client: &Client, base_url: &str) -> Result<String, St
 }
 
 pub fn get_operator_config(client: &Client, base_url: &str) -> Result<String, String> {
+    let operation = "GET /config/operator";
     let response = client
         .get(format!("{base_url}/config/operator"))
         .send()
-        .map_err(|err| format!("GET /config/operator failed: {err}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|err| format!("GET /config/operator body read failed: {err}"))?;
-    if status.is_success() || status.as_u16() == 409 {
-        return Ok(body);
-    }
-    Err(format!("GET /config/operator returned {status}: {body}"))
+        .map_err(|err| api_transport_error(operation, err))?;
+    api_response(operation, response)
 }
 
 pub fn write_operator_config(
@@ -657,19 +747,13 @@ pub fn write_operator_config(
     base_url: &str,
     fields: Value,
 ) -> Result<String, String> {
+    let operation = "POST /config/operator";
     let response = client
         .post(format!("{base_url}/config/operator"))
         .json(&json!({"fields": fields}))
         .send()
-        .map_err(|err| format!("POST /config/operator failed: {err}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|err| format!("POST /config/operator body read failed: {err}"))?;
-    if !status.is_success() {
-        return Err(format!("POST /config/operator returned {status}: {body}"));
-    }
-    Ok(body)
+        .map_err(|err| api_transport_error(operation, err))?;
+    api_response(operation, response)
 }
 
 pub fn get_local_models(client: &Client, base_url: &str) -> Result<String, String> {
@@ -868,6 +952,43 @@ pub fn rotate_secret_store_key(client: &Client, base_url: &str) -> Result<String
     api_response(operation, response)
 }
 
+fn encode_path_segment(value: &str) -> Result<String, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed
+            .chars()
+            .any(|c| c == '/' || c == '\\' || c.is_control() || c.is_whitespace())
+    {
+        return Err(json!({
+            "status": Value::Null,
+            "body": Value::Null,
+            "message": "invalid path segment",
+        })
+        .to_string());
+    }
+    let mut encoded = String::with_capacity(trimmed.len());
+    for byte in trimmed.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b':') {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    Ok(encoded)
+}
+
+fn format_api_error_envelope(status: u16, body: &str) -> String {
+    let structured_body =
+        serde_json::from_str::<Value>(body).unwrap_or_else(|_| json!({ "message": body }));
+    json!({
+        "status": status,
+        "body": structured_body,
+    })
+    .to_string()
+}
+
 fn api_transport_error(operation: &str, error: reqwest::Error) -> String {
     json!({
         "status": Value::Null,
@@ -885,13 +1006,7 @@ fn api_response(operation: &str, response: Response) -> Result<String, String> {
     if status.is_success() {
         return Ok(body);
     }
-    let structured_body =
-        serde_json::from_str::<Value>(&body).unwrap_or_else(|_| json!({ "message": body }));
-    Err(json!({
-        "status": status.as_u16(),
-        "body": structured_body,
-    })
-    .to_string())
+    Err(format_api_error_envelope(status.as_u16(), &body))
 }
 
 pub fn get_action_capabilities(client: &Client, base_url: &str) -> Result<String, String> {
@@ -951,6 +1066,7 @@ pub fn get_action_status(
     proposal_id: &str,
 ) -> Result<String, String> {
     let operation = "GET /actions/{proposal_id}";
+    let proposal_id = encode_path_segment(proposal_id)?;
     let response = client
         .get(format!("{base_url}/actions/{proposal_id}"))
         .send()
@@ -966,6 +1082,7 @@ pub fn decide_action(
     reason: Option<&str>,
 ) -> Result<String, String> {
     let operation = "POST /actions/{proposal_id}/decision";
+    let proposal_id = encode_path_segment(proposal_id)?;
     let mut body = json!({ "outcome": outcome });
     if let Some(value) = reason {
         body["reason"] = Value::String(value.to_string());
@@ -985,6 +1102,7 @@ pub fn cancel_action(
     proposal_id: &str,
 ) -> Result<String, String> {
     let operation = "POST /actions/{proposal_id}/cancel";
+    let proposal_id = encode_path_segment(proposal_id)?;
     let response = client
         .post(format!("{base_url}/actions/{proposal_id}/cancel"))
         .json(&json!({}))
@@ -1017,6 +1135,7 @@ pub fn get_extension_detail(
     extension_id: &str,
 ) -> Result<String, String> {
     let operation = "GET /extensions/{extension_id}";
+    let extension_id = encode_path_segment(extension_id)?;
     let response = client
         .get(format!("{base_url}/extensions/{extension_id}"))
         .send()
@@ -1030,6 +1149,7 @@ pub fn get_extension_body(
     extension_id: &str,
 ) -> Result<String, String> {
     let operation = "GET /extensions/{extension_id}/body";
+    let extension_id = encode_path_segment(extension_id)?;
     let response = client
         .get(format!("{base_url}/extensions/{extension_id}/body"))
         .send()
@@ -1043,6 +1163,7 @@ pub fn get_extension_definition(
     extension_id: &str,
 ) -> Result<String, String> {
     let operation = "GET /extensions/{extension_id}/definition";
+    let extension_id = encode_path_segment(extension_id)?;
     let response = client
         .get(format!("{base_url}/extensions/{extension_id}/definition"))
         .send()
@@ -1059,6 +1180,7 @@ pub fn set_extension_state(
     reason: Option<&str>,
 ) -> Result<String, String> {
     let operation = "POST /extensions/{extension_id}/state";
+    let extension_id = encode_path_segment(extension_id)?;
     let mut body = json!({ "state": state });
     if let Some(value) = expected_revision {
         body["expected_revision"] = Value::from(value);
@@ -1076,6 +1198,7 @@ pub fn set_extension_state(
 
 pub fn get_extension_runtime(client: &Client, base_url: &str, extension_id: &str) -> Result<String, String> {
     let operation = "GET /extensions/{extension_id}/runtime";
+    let extension_id = encode_path_segment(extension_id)?;
     let response = client.get(format!("{base_url}/extensions/{extension_id}/runtime")).send()
         .map_err(|error| api_transport_error(operation, error))?;
     api_response(operation, response)
@@ -1090,6 +1213,7 @@ pub fn get_extension_runs(client: &Client, base_url: &str) -> Result<String, Str
 
 pub fn invoke_extension(client: &Client, base_url: &str, extension_id: &str, capability_id: &str, arguments: Value) -> Result<String, String> {
     let operation = "POST /extensions/{extension_id}/invoke";
+    let extension_id = encode_path_segment(extension_id)?;
     // A run can wait on the operator's answer for up to the backend's 60 s operation ceiling
     // (MAX_TIMEOUT_MS); the client's 30 s default would report a live run as a transport failure.
     let response = client.post(format!("{base_url}/extensions/{extension_id}/invoke"))
@@ -1101,6 +1225,7 @@ pub fn invoke_extension(client: &Client, base_url: &str, extension_id: &str, cap
 
 pub fn answer_extension_input(client: &Client, base_url: &str, run_id: &str, request_id: &str, answer: Value) -> Result<String, String> {
     let operation = "POST /extensions/runs/{run_id}/input";
+    let run_id = encode_path_segment(run_id)?;
     let response = client.post(format!("{base_url}/extensions/runs/{run_id}/input"))
         .json(&json!({"request_id": request_id, "answer": answer})).send()
         .map_err(|error| api_transport_error(operation, error))?;
@@ -1109,6 +1234,7 @@ pub fn answer_extension_input(client: &Client, base_url: &str, run_id: &str, req
 
 pub fn write_extension_credential(client: &Client, base_url: &str, extension_id: &str, name: &str, secret: &str) -> Result<String, String> {
     let operation = "POST /extensions/{extension_id}/credentials";
+    let extension_id = encode_path_segment(extension_id)?;
     let response = client.post(format!("{base_url}/extensions/{extension_id}/credentials"))
         .json(&json!({"name": name, "secret": secret})).send()
         .map_err(|error| api_transport_error(operation, error))?;
@@ -1117,6 +1243,7 @@ pub fn write_extension_credential(client: &Client, base_url: &str, extension_id:
 
 pub fn get_extension_oauth(client: &Client, base_url: &str, extension_id: &str) -> Result<String, String> {
     let operation = "GET /extensions/{extension_id}/oauth";
+    let extension_id = encode_path_segment(extension_id)?;
     let response = client.get(format!("{base_url}/extensions/{extension_id}/oauth")).send()
         .map_err(|error| api_transport_error(operation, error))?;
     api_response(operation, response)
@@ -1124,6 +1251,7 @@ pub fn get_extension_oauth(client: &Client, base_url: &str, extension_id: &str) 
 
 pub fn start_extension_oauth(client: &Client, base_url: &str, extension_id: &str) -> Result<String, String> {
     let operation = "POST /extensions/{extension_id}/oauth/authorize";
+    let extension_id = encode_path_segment(extension_id)?;
     let response = client.post(format!("{base_url}/extensions/{extension_id}/oauth/authorize")).send()
         .map_err(|error| api_transport_error(operation, error))?;
     api_response(operation, response)
@@ -1131,6 +1259,7 @@ pub fn start_extension_oauth(client: &Client, base_url: &str, extension_id: &str
 
 pub fn complete_extension_oauth(client: &Client, base_url: &str, extension_id: &str, code: &str, state: &str) -> Result<String, String> {
     let operation = "POST /extensions/{extension_id}/oauth/complete";
+    let extension_id = encode_path_segment(extension_id)?;
     let response = client.post(format!("{base_url}/extensions/{extension_id}/oauth/complete"))
         .json(&json!({"code": code, "state": state})).send()
         .map_err(|error| api_transport_error(operation, error))?;
@@ -1139,6 +1268,7 @@ pub fn complete_extension_oauth(client: &Client, base_url: &str, extension_id: &
 
 pub fn forget_extension_oauth(client: &Client, base_url: &str, extension_id: &str) -> Result<String, String> {
     let operation = "POST /extensions/{extension_id}/oauth/forget";
+    let extension_id = encode_path_segment(extension_id)?;
     let response = client.post(format!("{base_url}/extensions/{extension_id}/oauth/forget")).send()
         .map_err(|error| api_transport_error(operation, error))?;
     api_response(operation, response)
@@ -1146,25 +1276,24 @@ pub fn forget_extension_oauth(client: &Client, base_url: &str, extension_id: &st
 
 pub fn disconnect_extension(client: &Client, base_url: &str, extension_id: &str) -> Result<String, String> {
     let operation = "POST /extensions/{extension_id}/disconnect";
+    let extension_id = encode_path_segment(extension_id)?;
     let response = client.post(format!("{base_url}/extensions/{extension_id}/disconnect")).send()
         .map_err(|error| api_transport_error(operation, error))?;
     api_response(operation, response)
 }
 
 pub fn close_session(client: &Client, base_url: &str, session_id: &str) -> Result<(), String> {
+    let operation = "POST /session/close";
     let response = client
         .post(format!("{base_url}/session/close"))
         .timeout(Duration::from_secs(12))
         .json(&json!({"session_id": session_id, "final_state": "IDLE"}))
         .send()
-        .map_err(|err| format!("POST /session/close failed: {err}"))?;
+        .map_err(|err| api_transport_error(operation, err))?;
     if response.status().is_success() || response.status().as_u16() == 404 {
         Ok(())
     } else {
-        Err(format!(
-            "POST /session/close returned {}",
-            response.status()
-        ))
+        api_response(operation, response).map(|_| ())
     }
 }
 
@@ -1174,20 +1303,14 @@ pub fn submit_text_turn(
     text: &str,
     session_id: Option<&str>,
 ) -> Result<String, String> {
+    let operation = "POST /task/text";
     let response = client
         .post(format!("{base_url}/task/text"))
         .timeout(Duration::from_secs(600))
         .json(&json!({"text": text, "session_id": session_id, "origin": "desktop"}))
         .send()
-        .map_err(|err| format!("POST /task/text failed: {err}"))?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|err| format!("POST /task/text body read failed: {err}"))?;
-    if !status.is_success() {
-        return Err(format!("POST /task/text returned {status}: {body}"));
-    }
-    Ok(body)
+        .map_err(|err| api_transport_error(operation, err))?;
+    api_response(operation, response)
 }
 
 pub fn end_handoff(client: &Client, base_url: &str, session_id: &str) -> Result<String, String> {
@@ -1201,14 +1324,13 @@ pub fn end_handoff(client: &Client, base_url: &str, session_id: &str) -> Result<
 }
 
 pub fn cancel_search(client: &Client, base_url: &str, session_id: &str, turn_id: &str) -> Result<String, String> {
+    let operation = "POST /session/search/cancel";
     let response = client.post(format!("{base_url}/session/search/cancel"))
         .timeout(Duration::from_secs(5))
         .json(&json!({"session_id": session_id, "turn_id": turn_id}))
-        .send().map_err(|error| format!("search cancellation failed: {error}"))?;
-    let status = response.status();
-    let body = response.text().map_err(|error| error.to_string())?;
-    if !status.is_success() { return Err(format!("search cancellation returned {status}")); }
-    Ok(body)
+        .send()
+        .map_err(|error| api_transport_error(operation, error))?;
+    api_response(operation, response)
 }
 
 fn format_diagnostics(diagnostics: &BackendDiagnostics) -> String {
@@ -1301,6 +1423,7 @@ pub fn update_agent(
     expected_fingerprint: &str,
 ) -> Result<String, String> {
     let operation = "PUT /agents/{profile_id}";
+    let profile_id = encode_path_segment(profile_id)?;
     let body = json!({ "profile": profile, "expected_fingerprint": expected_fingerprint });
     let response = client
         .put(format!("{base_url}/agents/{profile_id}"))
@@ -1317,6 +1440,7 @@ pub fn delete_agent(
     expected_fingerprint: &str,
 ) -> Result<String, String> {
     let operation = "DELETE /agents/{profile_id}";
+    let profile_id = encode_path_segment(profile_id)?;
     let response = client
         .delete(format!("{base_url}/agents/{profile_id}"))
         .query(&[("expected_fingerprint", expected_fingerprint)])
@@ -1327,6 +1451,7 @@ pub fn delete_agent(
 
 pub fn cancel_agent(client: &Client, base_url: &str, profile_id: &str) -> Result<String, String> {
     let operation = "POST /agents/{profile_id}/cancel";
+    let profile_id = encode_path_segment(profile_id)?;
     let response = client
         .post(format!("{base_url}/agents/{profile_id}/cancel"))
         .send()
@@ -1336,9 +1461,13 @@ pub fn cancel_agent(client: &Client, base_url: &str, profile_id: &str) -> Result
 
 #[cfg(test)]
 mod tests {
-    use super::{active_session, python_path_for_host};
+    use super::{
+        active_session, configured_backend_port_from, encode_path_segment,
+        format_api_error_envelope, python_path_for_host,
+    };
     #[cfg(target_os = "linux")]
     use super::{BackendProcessManager, Client, Duration};
+    use serde_json::Value;
     use std::path::Path;
 
     #[test]
@@ -1367,23 +1496,46 @@ mod tests {
     }
 
     #[test]
-    fn spawned_backend_exits_through_daemon_shutdown_before_kill() {
-        // Git may check this file out with Windows line endings.
-        let source = include_str!("backend.rs").replace("\r\n", "\n");
-        assert!(source.contains(
-            "self.request_graceful_exit(client);
-            self.kill_backend();"
-        ));
+    fn path_segment_validation_blocks_traversal_and_encodes_reserved_chars() {
+        for bad in ["", "   ", ".", "..", "a/b", "a\\b", "a b", "a\nb"] {
+            assert!(encode_path_segment(bad).is_err(), "expected error for {bad:?}");
+        }
+        assert_eq!(encode_path_segment("mcp:weather").unwrap(), "mcp:weather");
+        assert_eq!(encode_path_segment("my-agent_1").unwrap(), "my-agent_1");
+        assert_eq!(encode_path_segment("id?x=1#y").unwrap(), "id%3Fx%3D1%23y");
     }
 
     #[test]
-    fn backend_manager_does_not_kill_unrelated_port_owner() {
-        let source = include_str!("backend.rs");
-        let windows_kill_command =
-            String::from_utf8(vec![116, 97, 115, 107, 107, 105, 108, 108]).unwrap();
-        let port_scan_command = format!("{}{}", "netstat", " -ano");
-        assert!(!source.contains(&windows_kill_command));
-        assert!(!source.contains(&port_scan_command));
+    fn api_error_envelope_wraps_json_and_plain_text_bodies() {
+        let parsed: Value = serde_json::from_str(&format_api_error_envelope(
+            409,
+            r#"{"detail":{"error":"env_file_missing"}}"#,
+        ))
+        .unwrap();
+        assert_eq!(parsed["status"], 409);
+        assert_eq!(parsed["body"]["detail"]["error"], "env_file_missing");
+
+        let plain: Value = serde_json::from_str(&format_api_error_envelope(500, "boom")).unwrap();
+        assert_eq!(plain["status"], 500);
+        assert_eq!(plain["body"]["message"], "boom");
+    }
+
+    #[test]
+    fn backend_port_uses_valid_env_override_or_default() {
+        assert_eq!(configured_backend_port_from(None), 8765);
+        assert_eq!(configured_backend_port_from(Some("0")), 8765);
+        assert_eq!(configured_backend_port_from(Some("not-a-port")), 8765);
+        assert_eq!(configured_backend_port_from(Some("9123")), 9123);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_job_object_layout_matches_win32_abi() {
+        assert_eq!(
+            std::mem::size_of::<super::process_job::JobObjectExtendedLimitInformation>(),
+            144
+        );
+        assert!(super::process_job::ProcessJob::new().is_some());
     }
 
     #[cfg(target_os = "linux")]

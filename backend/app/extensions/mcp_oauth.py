@@ -6,15 +6,25 @@ import base64
 import hashlib
 import json
 import secrets
+import time
 import urllib.parse
-import urllib.request
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
+import httpx
+
 # A token endpoint that never answers must not hold the flow open indefinitely.
-_TOKEN_REQUEST_TIMEOUT_S = 30
+_TOKEN_REQUEST_TIMEOUT_S = 30.0
+_PENDING_MAX_ENTRIES = 32
+_PENDING_TTL_SECONDS = 600.0
+
+
+def _require_https_url(url: str, label: str) -> None:
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
+        raise ValueError(f"{label} must be a valid HTTPS URL")
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,10 +45,7 @@ class McpOAuthConfig:
 
     def __post_init__(self) -> None:
         for field_name in ("authorization_url", "token_url"):
-            value = getattr(self, field_name)
-            parsed = urlsplit(value)
-            if parsed.scheme != "https" or not parsed.netloc:
-                raise ValueError(f"{field_name} must be a valid HTTPS URL")
+            _require_https_url(getattr(self, field_name), field_name)
         if not self.client_id:
             raise ValueError("client_id must be non-empty")
         if any(not scope or not isinstance(scope, str) for scope in self.scopes):
@@ -50,9 +57,7 @@ class McpOAuthConfig:
             if parsed.scheme not in {"http", "https"} or not parsed.netloc:
                 raise ValueError("resource must be a valid HTTP(S) URL")
         if self.issuer is not None:
-            parsed = urlsplit(self.issuer)
-            if parsed.scheme != "https" or not parsed.netloc:
-                raise ValueError("issuer must be a valid HTTPS URL")
+            _require_https_url(self.issuer, "issuer")
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,7 +77,7 @@ class McpOAuthToken:
                 exp = exp.replace(tzinfo=UTC)
             return datetime.now(UTC) >= exp
         except (ValueError, TypeError):
-            return False
+            return True
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -84,9 +89,19 @@ class McpOAuthFlow:
         # The PKCE verifier must never leave the host: it is held against the state it
         # was minted with and consumed once, so a replayed or unknown state cannot
         # redeem an authorization code.
-        self._pending: dict[str, str | None] = {}
+        self._pending: dict[str, tuple[str | None, float]] = {}
+
+    def _prune_pending(self, now: float) -> None:
+        expired = [state for state, (_verifier, created_at) in self._pending.items() if now - created_at > _PENDING_TTL_SECONDS]
+        for state in expired:
+            self._pending.pop(state, None)
+        while len(self._pending) >= _PENDING_MAX_ENTRIES:
+            oldest = min(self._pending, key=lambda key: self._pending[key][1])
+            self._pending.pop(oldest, None)
 
     def start_authorization(self) -> tuple[str, str]:
+        now = time.monotonic()
+        self._prune_pending(now)
         state = secrets.token_urlsafe(32)
         params: dict[str, str] = {
             "response_type": "code",
@@ -105,17 +120,20 @@ class McpOAuthFlow:
             code_challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
             params["code_challenge"] = code_challenge
             params["code_challenge_method"] = "S256"
-        self._pending[state] = code_verifier
+        self._pending[state] = (code_verifier, now)
         url = f"{self._config.authorization_url}?{urllib.parse.urlencode(params)}"
         return url, state
 
     def exchange_code(self, code: str, state: str, issuer: str | None = None) -> McpOAuthToken:
-        if state not in self._pending:
+        now = time.monotonic()
+        entry = self._pending.get(state)
+        if entry is None or now - entry[1] > _PENDING_TTL_SECONDS:
+            self._pending.pop(state, None)
             raise ValueError("authorization state is unknown or already used")
-        if issuer is not None and self._config.issuer is not None and issuer.rstrip("/") != self._config.issuer.rstrip("/"):
+        if self._config.issuer is not None and (not issuer or issuer.rstrip("/") != self._config.issuer.rstrip("/")):
             self._pending.pop(state, None)
             raise ValueError("authorization issuer does not match the discovered authorization server")
-        code_verifier = self._pending.pop(state)
+        code_verifier, _created_at = self._pending.pop(state)
         body: dict[str, str] = {
             "grant_type": "authorization_code",
             "code": code,
@@ -147,20 +165,26 @@ class McpOAuthFlow:
         return self._parse_token(data)
 
     def _post_token(self, body: dict[str, str]) -> dict[str, Any]:
-        encoded = urllib.parse.urlencode(body).encode("utf-8")
-        req = urllib.request.Request(
-            self._config.token_url,
-            data=encoded,
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=_TOKEN_REQUEST_TIMEOUT_S) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        _require_https_url(self._config.token_url, "token_url")
+        with httpx.Client(follow_redirects=False, timeout=_TOKEN_REQUEST_TIMEOUT_S) as client:
+            response = client.post(
+                self._config.token_url,
+                data=body,
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            )
+            response.raise_for_status()
+            payload = response.json()
+        if not isinstance(payload, dict):
+            raise ValueError("OAuth token endpoint returned a non-object payload")
+        return payload
 
     @staticmethod
     def _parse_token(data: dict[str, Any]) -> McpOAuthToken:
         from datetime import timedelta
 
+        access_token = data.get("access_token")
+        if not isinstance(access_token, str) or not access_token:
+            raise ValueError("OAuth token response is missing access_token")
         expires_in = data.get("expires_in")
         expires_at: str | None = None
         if isinstance(expires_in, (int, float)):
@@ -168,7 +192,7 @@ class McpOAuthFlow:
                 datetime.now(UTC) + timedelta(seconds=int(expires_in))
             ).isoformat()
         return McpOAuthToken(
-            access_token=data["access_token"],
+            access_token=access_token,
             token_type=data.get("token_type", "Bearer"),
             refresh_token=data.get("refresh_token"),
             expires_at=expires_at,
@@ -177,13 +201,19 @@ class McpOAuthFlow:
 
 
 def _fetch_json(url: str) -> dict[str, Any]:
-    request = urllib.request.Request(url, headers={"Accept": "application/json"}, method="GET")
-    with urllib.request.urlopen(request, timeout=_TOKEN_REQUEST_TIMEOUT_S) as response:
-        return json.loads(response.read().decode("utf-8"))
+    _require_https_url(url, "OAuth discovery URL")
+    with httpx.Client(follow_redirects=False, timeout=_TOKEN_REQUEST_TIMEOUT_S) as client:
+        response = client.get(url, headers={"Accept": "application/json"})
+        response.raise_for_status()
+        payload = response.json()
+    if not isinstance(payload, dict):
+        raise ValueError("OAuth discovery endpoint returned a non-object payload")
+    return payload
 
 
 def protected_resource_metadata_url(resource_url: str) -> str:
     """Build the RFC 9728 well-known URL, preserving the resource path."""
+    _require_https_url(resource_url, "resource_url")
     parsed = urlsplit(resource_url)
     path = parsed.path.rstrip("/")
     return f"{parsed.scheme}://{parsed.netloc}/.well-known/oauth-protected-resource{path}"
@@ -201,6 +231,7 @@ def discover_authorization_server(resource_url: str) -> dict[str, Any]:
     if not issuers:
         raise ValueError("protected-resource metadata declares no authorization server")
     issuer = str(issuers[0]).rstrip("/")
+    _require_https_url(issuer, "issuer")
     server = _discover_authorization_metadata(issuer)
     for required in ("authorization_endpoint", "token_endpoint"):
         if not isinstance(server.get(required), str) or not server[required]:
@@ -240,8 +271,11 @@ def load_oauth_token(store: Any, connection_id: str) -> McpOAuthToken | None:
     if not raw:
         return None
     data = json.loads(raw)
+    access_token = data.get("access_token") if isinstance(data, dict) else None
+    if not isinstance(access_token, str) or not access_token:
+        raise ValueError("stored OAuth token is missing access_token")
     return McpOAuthToken(
-        access_token=data["access_token"],
+        access_token=access_token,
         token_type=data.get("token_type", "Bearer"),
         refresh_token=data.get("refresh_token"),
         expires_at=data.get("expires_at"),
