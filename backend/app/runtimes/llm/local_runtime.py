@@ -244,10 +244,15 @@ class LlamaCppLLM(LLMBase):
         return True
 
     def _post_chat_completion(self, payload: dict[str, Any]) -> Any:
+        timeout = (
+            max(self.timeout, reply_timeout(payload))
+            if payload.get("max_tokens") is not None
+            else self.timeout
+        )
         response = self.client.post(
             f"{self.api_base_url}/chat/completions",
             json=payload,
-            timeout=self.timeout + len(json.dumps(payload)) // _SLOWEST_PROMPT_CHARACTERS_PER_SECOND,
+            timeout=timeout + len(json.dumps(payload)) // _SLOWEST_PROMPT_CHARACTERS_PER_SECOND,
         )
         response.raise_for_status()
         return response.json()

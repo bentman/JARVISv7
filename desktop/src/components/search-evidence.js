@@ -1,8 +1,14 @@
+function sourceOrder(source) {
+  const match = /\d+/.exec(String(source?.id || ""));
+  return match ? Number(match[0]) : Number.MAX_SAFE_INTEGER;
+}
+
 export function renderSearchEvidence(container, evidence, openSource, onError) {
   if (!evidence || !Array.isArray(evidence.sources)) return;
   const sources = document.createElement("div");
   sources.className = "search-sources";
-  for (const source of evidence.sources) {
+  const ordered = [...evidence.sources].sort((a, b) => sourceOrder(a) - sourceOrder(b));
+  for (const source of ordered) {
     let url;
     try {
       url = new URL(source.url);

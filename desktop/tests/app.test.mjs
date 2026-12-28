@@ -152,7 +152,7 @@ test("a text turn must render as text, and a failed turn must not fail System St
     const assistant = [...app.document.querySelectorAll("#conversation-log .message.assistant")].at(-1);
     assert.equal(assistant.querySelector("p").textContent, "<b>Hello</b>", "backend text must render as text, not markup");
     assert.equal(assistant.querySelector("b"), null);
-    assert.deepEqual(presenceWhilePending, ["Understood."], "the reasoning presence line must show while the turn runs");
+    assert.deepEqual(presenceWhilePending, ["Thinking…"], "the reasoning presence line must show while the turn runs");
     assert.equal(wordWhilePending, "Thinking", "the turn status must agree with the pending turn");
     assert.deepEqual(presence(), [], "presence must leave with the turn");
 

@@ -1079,18 +1079,70 @@ dd {
   border-bottom-left-radius: var(--radius-sm);
 }
 
-.message.assistant strong {
+.message.assistant .message-meta strong {
   color: var(--color-accent);
 }
 
-.message.agent strong {
+.message.agent .message-meta strong {
   color: var(--color-thinking);
 }
 
 .message.system strong,
-.message.system p,
-.message.presence p {
+.message.system p {
   color: var(--color-text-muted);
+}
+
+.message.presence {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-card);
+  font-size: var(--text-xs);
+}
+
+.message.presence p {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.presence-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+  flex-shrink: 0;
+  animation: presence-pulse 1.4s ease-in-out infinite;
+}
+
+.presence-elapsed {
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.presence-elapsed:empty {
+  display: none;
+}
+
+@keyframes presence-pulse {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .presence-dot {
+    animation: none;
+    opacity: 0.85;
+  }
 }
 
 .message.approval {
@@ -1173,6 +1225,42 @@ dd {
   margin: var(--space-2) 0;
   border: 0;
   border-top: var(--border-width) solid var(--color-border);
+}
+
+.message-body .md-table-wrap {
+  margin: var(--space-2) 0;
+  overflow-x: auto;
+}
+
+.message-body .md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.message-body .md-table th,
+.message-body .md-table td {
+  padding: var(--space-1) var(--space-2);
+  border: var(--border-width) solid var(--color-border);
+  vertical-align: top;
+  text-align: left;
+}
+
+.message-body .md-table th {
+  background: var(--color-bg-elevated);
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-primary);
+}
+
+.message-body .md-quote {
+  margin: var(--space-2) 0;
+  padding: var(--space-1) var(--space-3);
+  border-left: 2px solid var(--color-border-strong);
+  color: var(--color-text-secondary);
+}
+
+.message-body .md-quote > :last-child {
+  margin-bottom: 0;
 }
 
 .message p.panel-help {

@@ -55,6 +55,36 @@ function appendInline(parent, text, openLink) {
   }
 }
 
+function splitTableRow(line) {
+  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+  const cells = [];
+  let current = "";
+  for (let i = 0; i < trimmed.length; i += 1) {
+    if (trimmed[i] === "\\" && trimmed[i + 1] === "|") {
+      current += "|";
+      i += 1;
+    } else if (trimmed[i] === "|") {
+      cells.push(current.trim());
+      current = "";
+    } else {
+      current += trimmed[i];
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function parseTableSeparator(line) {
+  if (!line || !line.includes("|")) return null;
+  const cells = splitTableRow(line);
+  if (!cells.length || !cells.every((cell) => /^:?-{3,}:?$/.test(cell))) return null;
+  return cells.map((cell) => {
+    if (cell.startsWith(":") && cell.endsWith(":")) return "center";
+    if (cell.endsWith(":")) return "right";
+    return "left";
+  });
+}
+
 export function renderMarkdown(container, source, { openLink = null } = {}) {
   const lines = String(source || "").replace(/\r\n?/g, "\n").split("\n");
   let i = 0;
@@ -106,7 +136,15 @@ export function renderMarkdown(container, source, { openLink = null } = {}) {
 
     if (!line.trim()) {
       flushParagraph();
-      flushList();
+      if (listEl) {
+        let next = i + 1;
+        while (next < lines.length && !lines[next].trim()) next += 1;
+        const nextLine = next < lines.length ? lines[next] : "";
+        const continues =
+          (listTag === "ul" && /^\s*[-*•]\s+/.test(nextLine)) ||
+          (listTag === "ol" && /^\s*\d+[.)]\s+/.test(nextLine));
+        if (!continues) flushList();
+      }
       i += 1;
       continue;
     }
@@ -134,8 +172,65 @@ export function renderMarkdown(container, source, { openLink = null } = {}) {
       continue;
     }
 
+    const aligns = line.includes("|") ? parseTableSeparator(lines[i + 1]) : null;
+    if (aligns) {
+      flushParagraph();
+      flushList();
+      const headerCells = splitTableRow(line);
+      const wrap = document.createElement("div");
+      wrap.className = "md-table-wrap";
+      const table = document.createElement("table");
+      table.className = "md-table";
+      const thead = document.createElement("thead");
+      const headRow = document.createElement("tr");
+      for (let col = 0; col < Math.max(headerCells.length, aligns.length); col += 1) {
+        const th = document.createElement("th");
+        if (aligns[col]) th.style.textAlign = aligns[col];
+        appendInline(th, headerCells[col] || "", openLink);
+        headRow.appendChild(th);
+      }
+      thead.appendChild(headRow);
+      table.appendChild(thead);
+      i += 2;
+      const tbody = document.createElement("tbody");
+      while (i < lines.length && lines[i].trim() && lines[i].includes("|")) {
+        const rowCells = splitTableRow(lines[i]);
+        const tr = document.createElement("tr");
+        for (let col = 0; col < Math.max(headerCells.length, aligns.length); col += 1) {
+          const td = document.createElement("td");
+          if (aligns[col]) td.style.textAlign = aligns[col];
+          appendInline(td, rowCells[col] || "", openLink);
+          tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+        i += 1;
+      }
+      table.appendChild(tbody);
+      wrap.appendChild(table);
+      container.appendChild(wrap);
+      continue;
+    }
+
+    const quote = /^>\s?(.*)$/.exec(line);
+    if (quote) {
+      flushParagraph();
+      flushList();
+      const quoteLines = [];
+      while (i < lines.length) {
+        const nextQuote = /^>\s?(.*)$/.exec(lines[i]);
+        if (!nextQuote) break;
+        quoteLines.push(nextQuote[1]);
+        i += 1;
+      }
+      const bq = document.createElement("blockquote");
+      bq.className = "md-quote";
+      renderMarkdown(bq, quoteLines.join("\n"), { openLink });
+      container.appendChild(bq);
+      continue;
+    }
+
     const ul = /^\s*[-*•]\s+(.+)$/.exec(line);
-    const ol = /^\s*\d+[.)]\s+(.+)$/.exec(line);
+    const ol = /^\s*(\d+)[.)]\s+(.+)$/.exec(line);
     if (ul || ol) {
       flushParagraph();
       const nextTag = ul ? "ul" : "ol";
@@ -143,10 +238,11 @@ export function renderMarkdown(container, source, { openLink = null } = {}) {
         flushList();
         listEl = document.createElement(nextTag);
         listEl.className = "md-list";
+        if (ol && Number(ol[1]) > 1) listEl.start = Number(ol[1]);
         listTag = nextTag;
       }
       const li = document.createElement("li");
-      appendInline(li, (ul || ol)[1], openLink);
+      appendInline(li, ul ? ul[1] : ol[2], openLink);
       listEl.appendChild(li);
       i += 1;
       continue;

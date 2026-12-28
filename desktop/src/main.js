@@ -367,20 +367,51 @@ function setTextEntryEnabled(enabled) {
   inputEl.disabled = !enabled;
 }
 
-const PRESENCE_LINES = { listening: "Listening.", transcribing: "Transcribing.", reasoning: "Understood." };
-const PRESENCE_BY_STATE = { LISTENING: "listening", TRANSCRIBING: "transcribing", REASONING: "reasoning", ACTING: "reasoning" };
+const SEARCH_STAGE_LINES = {
+  planning: "Planning web search…",
+  searching: "Searching the web…",
+  reading: "Reading sources…",
+  synthesizing: "Writing reply from sources…",
+};
+const PRESENCE_LINES = {
+  listening: "Listening…",
+  transcribing: "Transcribing speech…",
+  reasoning: "Thinking…",
+  acting: "Running tool…",
+  responding: "Writing reply…",
+  speaking: "Speaking…",
+};
+const PRESENCE_BY_STATE = {
+  LISTENING: "listening",
+  TRANSCRIBING: "transcribing",
+  REASONING: "reasoning",
+  ACTING: "acting",
+  RESPONDING: "responding",
+  SPEAKING: "speaking",
+};
 
-function renderPresence(state) {
+function presenceLabel(state, activeSearch = null) {
+  if (activeSearch && !["complete", "cancelled"].includes(activeSearch.stage)) {
+    if (activeSearch.cancel_requested) return "Stopping search…";
+    if (activeSearch.stage === "searching" && activeSearch.current_provider) {
+      return `Searching the web (${activeSearch.current_provider})…`;
+    }
+    if (SEARCH_STAGE_LINES[activeSearch.stage]) return SEARCH_STAGE_LINES[activeSearch.stage];
+  }
   const stage = PRESENCE_BY_STATE[state];
-  conversation.setPresence(stage ? PRESENCE_LINES[stage] : "");
+  return stage ? PRESENCE_LINES[stage] : "";
+}
+
+function renderPresence(state, activeSearch = null) {
+  conversation.setPresence(presenceLabel(state, activeSearch));
 }
 
 // A text turn this window is waiting on keeps its status and line until the reply arrives, even if
 // a poll reads the session as idle before the backend picks the turn up or after it finishes.
-function renderTurnProgress(state) {
+function renderTurnProgress(state, activeSearch = null) {
   if (localTurnPending && (!state || state === "IDLE")) return;
   desktopState?.renderTurnStatus(state);
-  if (PRESENCE_BY_STATE[state] || !localTurnPending) renderPresence(state);
+  if (PRESENCE_BY_STATE[state] || activeSearch || !localTurnPending) renderPresence(state, activeSearch);
 }
 
 function setEmptyPrompt(text) {
@@ -525,7 +556,7 @@ function renderSessionStatus(status) {
   }
   renderConversationDebug(status, voiceDetailEl);
   residentVoice.renderResidentVoiceStatus(status);
-  renderTurnProgress(status.state);
+  renderTurnProgress(status.state, status.active_search);
   searchStatus.render(status.active_search);
   handoffStatus.render(status);
   return status;

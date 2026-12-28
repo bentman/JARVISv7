@@ -812,11 +812,10 @@ class TurnEngine:
                 self._capture_llm_meta(context)
                 prompt = render_flat_prompt(prompt_envelope)
             finally:
-                if voice_turn_started_at is not None:
-                    search_ms = context.search_operation.evidence.retrieval_ms if context.search_operation else 0
-                    phase_durations_ms["llm_ms"] = max(0.0, _elapsed_ms(llm_started_at) - search_ms)
-                    if context.search_operation:
-                        phase_durations_ms["search_ms"] = search_ms
+                search_ms = context.search_operation.evidence.retrieval_ms if context.search_operation else 0
+                phase_durations_ms["llm_ms"] = max(0.0, _elapsed_ms(llm_started_at) - search_ms)
+                if context.search_operation:
+                    phase_durations_ms["search_ms"] = search_ms
             if not response.strip():
                 return self._fail(
                     context,
@@ -2245,10 +2244,9 @@ def _elapsed_ms(started_at: float) -> float:
 
 
 def _voice_phase_durations(phase_durations_ms: dict[str, float], voice_turn_started_at: float | None) -> dict[str, float]:
-    if voice_turn_started_at is None:
-        return {}
     durations = dict(phase_durations_ms)
-    durations["total_voice_turn_ms"] = _elapsed_ms(voice_turn_started_at)
+    if voice_turn_started_at is not None:
+        durations["total_voice_turn_ms"] = _elapsed_ms(voice_turn_started_at)
     return durations
 
 

@@ -102,9 +102,28 @@ export function createConversation({
     return article;
   }
 
-  // What the assistant is doing right now: one line that changes in place and leaves with the turn.
+  // What the assistant is doing right now: one line with an activity dot and elapsed timer.
+  let presenceStartedAt = 0;
+  let presenceTimer = null;
+
+  function stopPresenceTimer() {
+    if (presenceTimer) {
+      clearInterval(presenceTimer);
+      presenceTimer = null;
+    }
+    presenceStartedAt = 0;
+  }
+
+  function updatePresenceElapsed() {
+    const elapsedEl = presenceLine?.querySelector(".presence-elapsed");
+    if (!elapsedEl || !presenceStartedAt) return;
+    const secs = Math.floor((Date.now() - presenceStartedAt) / 1000);
+    elapsedEl.textContent = secs >= 2 ? `${secs}s` : "";
+  }
+
   function setPresence(text) {
     if (!text) {
+      stopPresenceTimer();
       presenceLine?.remove();
       presenceLine = null;
       return;
@@ -112,12 +131,27 @@ export function createConversation({
     if (presenceLine) {
       const line = presenceLine.querySelector("p");
       if (line.textContent !== text) line.textContent = text;
+      presenceLine.dataset.stage = text.toLowerCase().replace(/[^a-z]+/g, "-").replace(/^-|-$/g, "");
+      updatePresenceElapsed();
       return;
     }
     const line = document.createElement("div");
     line.className = "message presence";
+    line.setAttribute("role", "status");
+    line.setAttribute("aria-live", "polite");
+    line.dataset.stage = text.toLowerCase().replace(/[^a-z]+/g, "-").replace(/^-|-$/g, "");
+    const dot = document.createElement("span");
+    dot.className = "presence-dot";
+    dot.setAttribute("aria-hidden", "true");
+    line.appendChild(dot);
     appendText(line, text, "p");
+    appendText(line, "", "span", "presence-elapsed");
+    presenceStartedAt = Date.now();
     presenceLine = place(line, { announce: false });
+    if (typeof setInterval === "function") {
+      presenceTimer = setInterval(updatePresenceElapsed, 1000);
+      presenceTimer.unref?.();
+    }
   }
 
   function entry(kind, { speaker = "", stamp = now(), chips = [], text = "" }) {

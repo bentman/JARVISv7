@@ -22,7 +22,7 @@ _QUANT = re.compile(
     re.IGNORECASE,
 )
 
-DEFAULT_MAX_TOKENS = 512
+DEFAULT_MAX_TOKENS = 1024
 SAMPLING_FIELDS = ("temperature", "top_p", "top_k", "min_p", "repeat_penalty", "presence_penalty")
 _NUMBER_BOUNDS: dict[str, tuple[type, float, float]] = {
     "temperature": (float, 0, 2),
