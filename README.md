@@ -90,9 +90,9 @@ Current working areas include:
 * Tauri desktop shell with backend lifecycle, resident voice controls, readiness/status display, diagnostics, and local settings flow
 * local STT, TTS, wake, and LLM runtime paths selected from readiness evidence
 * resident shared-stream voice with push-to-talk, wake monitoring, bounded follow-up, and interruption handling
-* canonical text and voice turns through the same conversation engine
+* canonical text and voice turns through the same conversation engine, with composer **Think** (default off) and **Web Search** toggles for typed turns
 * bounded web search and research with listed sources, provider fallback, safe page reads, and cancellation
-* local models only: any chat GGUF on the computer, served by `llama`, or by GenieX on a Snapdragon NPU
+* local models only: any chat GGUF on the computer, served by `llama`, or by GenieX on a Snapdragon NPU — with optional per-model drafters and MoE expert-cache splitting
 * saved conversations that can be continued, deleted, and searched by the model
 
 That is not victory. It is, however, enough functionality that remaining excuses now have to fill out paperwork.
@@ -283,7 +283,7 @@ Built on the accumulated successes, mistakes, redesigns, overcorrections, and oc
 * [**JARVISv6 (Just Another Restart, Voice Included System)**](https://github.com/bentman/JARVISv6)  
   The version that proved the vision could work and exposed what still needed to be fixed.
 
-* [**JARVISv7 (Just Another Restart, Validated Iteratively System)**](README.md) << this one >>  
+* [**JARVISv7 (Jarvis Actually Runs, Very Independently Sometimes)**](README.md) << this one >>  
   The version proving that "under construction" and "making progress" can, occasionally, be the same thing.
 
 * * *

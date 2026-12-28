@@ -108,7 +108,7 @@ This tab lists the chat models on this computer: GGUF files in the Hugging Face 
 1. Choose a model and select **Use this model**, then **Restart now**.
 2. Change its settings if you want to; they save as you change them. The line under each setting says where its value comes from. Clear a field, or use **Reset to standard**, to bring the model's own value back.
 
-Temperature, reply length, and the sampling settings apply to the next reply. Context, GPU layers, and context memory apply after a restart. Answers written after a tool call are held to 384 tokens. Models answer without a thinking step.
+Temperature, reply length, and the sampling settings apply to the next reply. Context, GPU layers, and context memory apply after a restart. Answers written after a tool call are held to 384 tokens. Voice turns answer without a thinking step; typed turns follow the **Think** (default off) and **Web Search** (default on) toggles in the composer.
 
 On a Snapdragon NPU host, GenieX serves only models in its own store. A model that is only in the Hugging Face cache runs on the CPU until you select **Get for NPU**.
 
@@ -118,9 +118,10 @@ On a Snapdragon NPU host, GenieX serves only models in its own store. A model th
 
 This tab searches Hugging Face for chat models in GGUF form. JARVIS contacts Hugging Face only when you open it.
 
-1. Search by name, then choose a model. Each version shows its size and whether it fits this computer; the suggested one is the best quality that leaves room to talk.
-2. Select **Download**. One download runs at a time, continues while the panel is closed, and stops if the backend stops. **Cancel download** removes the unfinished file.
-3. When it is ready, choose it in **Your models**.
+1. Search by name or filter by model family, then choose a model. Each version shows its size and whether it fits this computer; the suggested one is the best quality that leaves room to talk.
+2. When compatible drafters exist, they are listed with **Recommended** and **Downloaded** badges. Select one to queue it right after the model (**Download + drafter**), or grab it on its own with **Download only**.
+3. Select **Download**. One download runs at a time, continues while the panel is closed, and stops if the backend stops. **Cancel download** removes the unfinished file.
+4. When it is ready, choose it in **Your models**.
 
 Downloads go to the Hugging Face cache, or to the GenieX store on a Snapdragon NPU host with GenieX installed.
 
