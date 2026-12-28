@@ -21,6 +21,8 @@ def text_turn_response(result: TurnResult, *, origin: str = "api", agent: dict[s
         search=result.search,
         origin=origin,
         agent=agent,
+        reasoning=result.reasoning,
+        context_usage=result.context_usage,
     )
 
 

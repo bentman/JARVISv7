@@ -27,7 +27,8 @@ export function renderBackendDiagnostics(payload, detailEl) {
   pushBlock(lines, "stdout_tail", payload?.stdout_tail);
   pushBlock(lines, "stderr_tail", payload?.stderr_tail);
 
-  detailEl.textContent = lines.join("\n");
+  const next = lines.join("\n");
+  if (detailEl.textContent !== next) detailEl.textContent = next;
 }
 
 export function clearBackendDiagnostics(detailEl) {

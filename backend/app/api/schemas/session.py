@@ -65,6 +65,8 @@ class TurnSummary(BaseModel):
     started_at: str | None = None
     search: dict[str, object] | None = None
     actions: list[TurnAction] = []
+    reasoning: str | None = None
+    context_usage: dict[str, int] | None = None
 
 
 class TurnHistoryResponse(BaseModel):

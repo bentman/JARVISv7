@@ -1,59 +1,71 @@
 use_default_settings: true
-
-# Wikipedia does not load without one.
 general:
   contact_url: mailto:admin@localhost
-
-server:
-  bind_address: "0.0.0.0"
-  port: 8080
-
 search:
   safe_search: 0
   default_lang: en
   formats:
-    - html
-    - json
-
-# Both stay under the 5 seconds JARVIS waits for SearXNG.
+  - html
+  - json
 outgoing:
-  request_timeout: 4.0
-  max_request_timeout: 4.5
+  request_timeout: 5.0
+  max_request_timeout: 8.0
   pool_connections: 100
   pool_maxsize: 20
-
 engines:
-  - name: bing
-    disabled: false
-    weight: 1.2
-  - name: stackoverflow
-    disabled: false
-    weight: 1.2
-  - name: mdn
-    disabled: false
-    weight: 1.0
-  - name: github
-    categories: [general, it, repos]
-    disabled: false
-    weight: 1.0
-  - name: wikipedia
-    disabled: false
-    weight: 0.7
-  - name: google
-    disabled: true
-  - name: duckduckgo
-    disabled: true
-  - name: brave
-    disabled: true
-  - name: qwant
-    disabled: true
-  - name: wikidata
-    disabled: true
-  - name: currency
-    disabled: true
-  - name: lingva
-    disabled: true
-  - name: dictzone
-    disabled: true
-  - name: mymemory translated
-    disabled: true
+- name: braveapi
+  engine: braveapi
+  categories:
+  - general
+  - web
+  shortcut: brapi
+  api_key: "${BRAVE_API_KEY}"  # filled in from .env when the container starts
+  results_per_page: 20
+  inactive: false
+  disabled: false
+  weight: 1.5
+- name: google cse
+  disabled: false
+  weight: 1.5
+- name: bing
+  disabled: true
+  weight: 1.2
+- name: stackoverflow
+  categories:
+  - it
+  - q&a
+  disabled: false
+  weight: 1.2
+- name: mdn
+  categories:
+  - it
+  disabled: false
+  weight: 1.0
+- name: github
+  categories:
+  - it
+  - repos
+  disabled: false
+  timeout: 6.0
+  weight: 1.0
+- name: wikipedia
+  disabled: false
+  weight: 0.7
+- name: google
+  disabled: true
+- name: duckduckgo
+  disabled: true
+- name: brave
+  disabled: true
+- name: qwant
+  disabled: true
+- name: wikidata
+  disabled: true
+- name: currency
+  disabled: true
+- name: lingva
+  disabled: true
+- name: dictzone
+  disabled: true
+- name: mymemory translated
+  disabled: true

@@ -366,12 +366,38 @@ textarea:disabled {
 
 .conversation-header {
   display: flex;
-  align-items: baseline;
-  gap: var(--space-3);
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
 }
 
-.conversation-header h2 {
+.conversation-model-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   margin-right: auto;
+  min-width: 0;
+}
+
+.conversation-model-label {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.conversation-model-select {
+  min-width: 0;
+  max-width: 24rem;
+  min-height: 28px;
+  padding: 2px var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--color-text-primary);
+  background: var(--color-bg-elevated);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.conversation-model-select:hover:not(:disabled) {
+  border-color: var(--color-accent);
 }
 
 .stamp {
@@ -505,12 +531,28 @@ textarea:disabled {
 }
 
 .conversation-list .conversation-open {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-align: left;
+  padding-block: var(--space-1);
+}
+
+.conversation-title {
+  width: 100%;
+  overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-meta {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  font-weight: var(--weight-regular);
   white-space: nowrap;
 }
 
@@ -1071,8 +1113,106 @@ dd {
   color: var(--color-text-primary);
 }
 
+.message-body {
+  margin-top: var(--space-1);
+  color: var(--color-text-primary);
+}
+
+.message-body > :first-child {
+  margin-top: 0;
+}
+
+.message-body > :last-child {
+  margin-bottom: 0;
+}
+
+.message-body p {
+  margin: 0 0 var(--space-2);
+  white-space: normal;
+}
+
+.message-body .md-heading {
+  margin: var(--space-2) 0 var(--space-1);
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-primary);
+}
+
+.message-body .md-list {
+  margin: var(--space-1) 0 var(--space-2);
+  padding-left: var(--space-5);
+}
+
+.message-body .md-list li {
+  margin-bottom: var(--space-1);
+}
+
+.message-body code {
+  padding: 1px 4px;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-sunken);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.message-body .md-code {
+  margin: var(--space-2) 0;
+  padding: var(--space-2);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-sunken);
+  overflow-x: auto;
+}
+
+.message-body .md-code code {
+  padding: 0;
+  background: transparent;
+}
+
+.message-body .md-rule {
+  margin: var(--space-2) 0;
+  border: 0;
+  border-top: var(--border-width) solid var(--color-border);
+}
+
 .message p.panel-help {
   color: var(--color-text-secondary);
+}
+
+.turn-reasoning {
+  margin: var(--space-1) 0;
+  border: var(--border-width) solid var(--color-border);
+  border-left: 2px solid var(--color-thinking);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-sunken);
+  font-size: var(--text-xs);
+}
+
+.turn-reasoning > summary {
+  padding: var(--space-1) var(--space-2);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.turn-reasoning > summary:hover {
+  color: var(--color-text-secondary);
+}
+
+.turn-reasoning-body {
+  margin: 0;
+  padding: var(--space-2);
+  border-top: var(--border-width) solid var(--color-border);
+  color: var(--color-text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  line-height: var(--leading-base);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 18rem;
+  overflow-y: auto;
+  user-select: text;
+  cursor: text;
 }
 
 .message-actions {
@@ -1171,8 +1311,26 @@ button.chip:hover:not(:disabled) {
   background: var(--color-accent-soft);
 }
 
-#send-button {
+.composer-right {
   margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.context-usage {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.context-usage[data-state="warn"] {
+  color: var(--color-degraded);
+}
+
+.context-usage[data-state="err"] {
+  color: var(--color-failed);
 }
 
 #voice-status,
@@ -1286,6 +1444,8 @@ button.chip:hover:not(:disabled) {
   border-radius: var(--radius-sm);
   font-size: var(--text-xs);
   box-sizing: border-box;
+  user-select: text;
+  cursor: text;
 }
 
 .degraded-detail .degraded-conditions {

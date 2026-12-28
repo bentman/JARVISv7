@@ -7,7 +7,7 @@
 
 * * *
 
-## 📚 **J**arvis **A**ctually **R**uns, **V**ery **I**ndependantly **S**sometimes — Mark7
+## 📚 **J**arvis **A**ctually **R**uns, **V**ery **I**ndependantly **S**ometimes — Mark7
 
 * Still not sentient.
 * Still not flying the suit.

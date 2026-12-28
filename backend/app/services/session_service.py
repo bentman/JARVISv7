@@ -369,6 +369,16 @@ def turn_summary(artifact) -> dict[str, Any]:
             status = "allowed"
         actions.append({"proposal_id": proposal_id, "capability_id": capability_id, "status": status})
     started = min(artifact.phase_timestamps.values()) if artifact.phase_timestamps else None
+    reasoning = (
+        artifact.reasoning_trace_metadata.get("text")
+        if isinstance(artifact.reasoning_trace_metadata, dict)
+        else None
+    )
+    usage = (
+        artifact.runtime_context.get("context_usage")
+        if isinstance(artifact.runtime_context, dict)
+        else None
+    )
     return {
         "turn_id": artifact.turn_id,
         "origin": artifact.origin,
@@ -381,6 +391,8 @@ def turn_summary(artifact) -> dict[str, Any]:
         "started_at": started,
         "search": artifact.search,
         "actions": actions,
+        "reasoning": reasoning if isinstance(reasoning, str) and reasoning.strip() else None,
+        "context_usage": usage if isinstance(usage, dict) else None,
     }
 
 

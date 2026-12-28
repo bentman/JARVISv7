@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -28,6 +29,7 @@ _SLOWEST_TOKENS_PER_SECOND = 10.0
 # The server reads the whole prompt before it answers.
 _SLOWEST_PROMPT_CHARACTERS_PER_SECOND = 1000
 _REPETITION_BOUNDS = frozenset({"minLength", "maxLength", "minItems", "maxItems"})
+_INLINE_THINK_RE = re.compile(r"^\s*<think>(.*?)</think>\s*", re.DOTALL)
 SidecarRecovery = Callable[[], LocalLLMSidecarStatus]
 
 
@@ -62,6 +64,8 @@ class LlamaCppLLM(LLMBase):
         self.accelerator = accelerator
         self.selected_reason = selected_reason
         self.context_size = context_size
+        self.last_usage: dict[str, int] | None = None
+        self.last_reasoning: str = ""
         self.reason = "not probed"
         self.client = httpx.Client()
 
@@ -103,6 +107,8 @@ class LlamaCppLLM(LLMBase):
         return self._generate_chat_payload(payload)
 
     def _generate_chat_payload(self, payload: dict[str, Any]) -> str:
+        self.last_usage = None
+        self.last_reasoning = ""
         try:
             data = self._post_chat_completion(payload)
         except httpx.TransportError as exc:
@@ -116,10 +122,22 @@ class LlamaCppLLM(LLMBase):
         except Exception as exc:
             raise RuntimeError(f"llama.cpp chat completion failed: {exc}") from exc
 
-        generated = _chat_completion_text(data)
+        self._record_response_meta(data)
+        generated = self._extract_text(data)
         if not generated.strip():
             raise RuntimeError("llama.cpp chat completion returned an empty response")
         return generated
+
+    def _record_response_meta(self, data: Any) -> None:
+        self.last_usage = _chat_completion_usage(data)
+        self.last_reasoning = _chat_completion_reasoning(data)
+
+    def _extract_text(self, data: Any) -> str:
+        raw = _chat_completion_text(data)
+        reasoning, cleaned = _split_inline_think(raw)
+        if reasoning and not self.last_reasoning:
+            self.last_reasoning = reasoning
+        return cleaned
 
     def runtime_name(self) -> str:
         return "llama.cpp"
@@ -153,6 +171,8 @@ class LlamaCppLLM(LLMBase):
             for tool in tools
         ]
         payload["tool_choice"] = "auto"
+        self.last_usage = None
+        self.last_reasoning = ""
         try:
             data = self._post_chat_completion(payload)
         except httpx.TransportError as exc:
@@ -167,6 +187,7 @@ class LlamaCppLLM(LLMBase):
         except Exception as exc:
             raise RuntimeError(f"llama.cpp chat completion failed: {exc}") from exc
 
+        self._record_response_meta(data)
         choices = data.get("choices") if isinstance(data, dict) else None
         message = choices[0].get("message") if isinstance(choices, list) and choices else None
         message = message if isinstance(message, dict) else {}
@@ -178,7 +199,7 @@ class LlamaCppLLM(LLMBase):
                 arguments = raw if isinstance(raw, dict) else json.loads(raw or "{}")
                 return ToolCallResult(call=ToolCall(function["name"], arguments))
             raise RuntimeError("llama.cpp returned an unparsable tool call")
-        generated = _chat_completion_text(data)
+        generated = self._extract_text(data)
         if not generated.strip():
             raise RuntimeError("llama.cpp chat completion returned an empty response")
         return ToolCallResult(text=generated)
@@ -290,6 +311,7 @@ class GenieXLLM(LlamaCppLLM):
         stop = request.pop("stop", None) or []
 
         content: list[str] = []
+        reasoning: list[str] = []
         calls: dict[int, dict[str, str]] = {}
         usage: dict[str, Any] = {}
         finished = False
@@ -312,6 +334,7 @@ class GenieXLLM(LlamaCppLLM):
                     finished = finished or bool(choice.get("finish_reason"))
                     delta = choice.get("delta") or {}
                     content.append(delta.get("content") or "")
+                    reasoning.append(delta.get("reasoning_content") or "")
                     for part in delta.get("tool_calls") or []:
                         call = calls.setdefault(part.get("index", 0), {"name": "", "arguments": ""})
                         function = part.get("function") or {}
@@ -329,6 +352,8 @@ class GenieXLLM(LlamaCppLLM):
         for marker in stop:
             text = text.split(marker, 1)[0]
         message: dict[str, Any] = {"content": text}
+        if any(reasoning):
+            message["reasoning_content"] = "".join(reasoning)
         if calls:
             message["tool_calls"] = [{"function": call} for _, call in sorted(calls.items())]
         return {"choices": [{"message": message}], "usage": usage}
@@ -374,6 +399,48 @@ def _chat_completion_text(data: Any) -> str:
     if isinstance(text, str):
         return text
     raise RuntimeError("llama.cpp chat completion returned no text")
+
+
+def _chat_completion_usage(data: Any) -> dict[str, int] | None:
+    if not isinstance(data, dict):
+        return None
+    usage = data.get("usage")
+    if not isinstance(usage, dict):
+        return None
+    try:
+        prompt_tokens = int(usage.get("prompt_tokens") or 0)
+        completion_tokens = int(usage.get("completion_tokens") or 0)
+        total_tokens = int(usage.get("total_tokens") or (prompt_tokens + completion_tokens))
+    except (TypeError, ValueError):
+        return None
+    if prompt_tokens <= 0:
+        return None
+    return {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": total_tokens,
+    }
+
+
+def _chat_completion_reasoning(data: Any) -> str:
+    if not isinstance(data, dict):
+        return ""
+    choices = data.get("choices")
+    if not isinstance(choices, list) or not choices:
+        return ""
+    first_choice = choices[0]
+    message = first_choice.get("message") if isinstance(first_choice, dict) else None
+    if not isinstance(message, dict):
+        return ""
+    reasoning = message.get("reasoning_content")
+    return reasoning.strip() if isinstance(reasoning, str) and reasoning.strip() else ""
+
+
+def _split_inline_think(text: str) -> tuple[str, str]:
+    match = _INLINE_THINK_RE.match(text)
+    if not match:
+        return "", text
+    return match.group(1).strip(), text[match.end():]
 
 
 

@@ -29,6 +29,9 @@ const wakeIndicatorEl = document.querySelector("#wake-indicator");
 const wakeToggleEl = document.querySelector("#wake-toggle");
 const thinkToggleEl = document.querySelector("#think-toggle");
 const searchToggleEl = document.querySelector("#search-toggle");
+const modelSelectEl = document.querySelector("#conversation-model-select");
+const modelRestartButton = document.querySelector("#conversation-model-restart");
+const contextUsageEl = document.querySelector("#context-usage");
 const residentModeEl = document.querySelector("#resident-mode");
 const residentTtsVoiceEl = document.querySelector("#resident-tts-voice");
 const residentStatusEl = document.querySelector("#resident-voice-status");
@@ -327,6 +330,10 @@ const conversation = createConversation({
 let localTurnPending = false;
 let lastSeenTurnCount = null;
 let shownSessionId = null;
+let loadedContextWindow = null;
+let latestContextUsage = null;
+let modelSelectPendingRestart = false;
+let backendRestarting = false;
 const conversationList = createConversationList({
   listEl: document.querySelector("#conversation-list"),
   newEl: document.querySelector("#new-conversation"),
@@ -407,14 +414,108 @@ function renderReadiness(readiness) {
   desktopState.renderSystemState(degraded ? "DEGRADED" : "READY", degraded);
 }
 
+function formatTokenCount(tokens) {
+  const value = Math.max(0, Number(tokens) || 0);
+  if (value >= 10000) return `${Math.round(value / 1000)}K`;
+  if (value >= 1000) return `${(value / 1000).toFixed(1)}K`;
+  return String(value);
+}
+
+function updateContextUsage(usage = latestContextUsage) {
+  latestContextUsage = usage && typeof usage === "object" ? usage : null;
+  if (!contextUsageEl) return;
+  const limit = Number(latestContextUsage?.context_window || loadedContextWindow || 0);
+  const promptTokens = Number(latestContextUsage?.prompt_tokens || 0);
+  if (promptTokens > 0) {
+    const completionTokens = Number(latestContextUsage?.completion_tokens || 0);
+    const total = Number(latestContextUsage?.total_tokens || (promptTokens + completionTokens));
+    const pct = limit > 0 ? Math.round((total / limit) * 100) : 0;
+    contextUsageEl.textContent = limit > 0
+      ? `${formatTokenCount(total)} / ${formatTokenCount(limit)} (${pct}%)`
+      : `${formatTokenCount(total)} tok`;
+    contextUsageEl.title = `Last reply: ${promptTokens.toLocaleString()} prompt + ${completionTokens.toLocaleString()} reply = ${total.toLocaleString()}${limit > 0 ? ` / ${limit.toLocaleString()}` : ""} tokens`;
+    contextUsageEl.dataset.state = pct >= 92 ? "err" : pct >= 75 ? "warn" : "ok";
+    return;
+  }
+  if (limit > 0) {
+    contextUsageEl.textContent = `0 / ${formatTokenCount(limit)}`;
+    contextUsageEl.title = `Context window: ${limit.toLocaleString()} tokens`;
+    delete contextUsageEl.dataset.state;
+    return;
+  }
+  contextUsageEl.textContent = "";
+  contextUsageEl.title = "Context window usage";
+  delete contextUsageEl.dataset.state;
+}
+
+function renderModelSelector(payload) {
+  loadedContextWindow = Number(payload?.loaded_context || 0) || null;
+  updateContextUsage();
+  if (!modelSelectEl) return;
+  const models = Array.isArray(payload?.models) ? payload.models : [];
+  const nextKeys = models.map((item) => item.model_id).join("\n");
+  const currentKeys = [...modelSelectEl.options].map((opt) => opt.value).join("\n");
+  if (!models.length) {
+    if (currentKeys !== "" || modelSelectEl.options.length !== 1) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = "Unavailable";
+      modelSelectEl.replaceChildren(opt);
+    }
+    modelSelectEl.disabled = true;
+    modelSelectPendingRestart = false;
+    if (modelRestartButton) modelRestartButton.hidden = true;
+    return;
+  }
+  if (currentKeys !== nextKeys) {
+    modelSelectEl.replaceChildren(
+      ...models.map((item) => {
+        const opt = document.createElement("option");
+        opt.value = item.model_id;
+        const title = item.title || item.model_id;
+        const quant = item.quantization && !title.includes(item.quantization) ? ` · ${item.quantization}` : "";
+        opt.textContent = `${title}${quant}`;
+        return opt;
+      }),
+    );
+  }
+  const selected = models.some((item) => item.model_id === payload.selected_model_id)
+    ? payload.selected_model_id
+    : models.some((item) => item.model_id === payload.loaded_model_id)
+      ? payload.loaded_model_id
+      : models[0].model_id;
+  if (modelSelectEl.value !== selected) modelSelectEl.value = selected;
+  modelSelectEl.disabled = false;
+  modelSelectPendingRestart = Boolean(
+    payload.selected_model_id && payload.loaded_model_id && payload.selected_model_id !== payload.loaded_model_id,
+  );
+  if (modelRestartButton) modelRestartButton.hidden = !modelSelectPendingRestart;
+}
+
+async function refreshModelSelector() {
+  if (!api?.getLocalModels) return null;
+  try {
+    const payload = await api.getLocalModels();
+    renderModelSelector(payload);
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
 function renderSessionStatus(status) {
   sessionEl.textContent = status.session_id || "not active";
   if (turnCountEl) turnCountEl.textContent = String(status.turn_count ?? 0);
-  if (status.session_id !== shownSessionId) {
+  const switched = status.session_id !== shownSessionId;
+  if (switched) {
     if (shownSessionId !== null) conversation.reset();
     shownSessionId = status.session_id;
     lastSeenTurnCount = null;
     conversationList.refresh();
+  }
+  const turnUsage = status.latest_turn?.runtime_context?.context_usage || null;
+  if (turnUsage || switched) {
+    updateContextUsage(turnUsage);
   }
   conversation.renderPending(status.pending_approval || null);
   if (!localTurnPending && status.turn_count !== lastSeenTurnCount) {
@@ -596,12 +697,14 @@ async function refreshWakeStatus() {
 async function refreshDesktopStatus() {
   try {
     const snapshot = await api.getDesktopStatus();
+    if (backendRestarting) return snapshot.session;
     renderSessionStatus(snapshot.session);
     residentVoice.renderResidentModeStatus(snapshot.resident_voice);
     renderResidentTtsVoiceSelector(snapshot.resident_voice);
     renderWakeStatusPayload(snapshot.wake);
     return snapshot.session;
   } catch (error) {
+    if (backendRestarting) throw error;
     renderResidentVoiceUnavailable(error);
     renderWakeUnavailable(error);
     throw error;
@@ -633,6 +736,7 @@ async function completeBackendStart(startPayload) {
   await ensureResidentVoiceStream();
   const readiness = await api.getReadiness();
   renderReadiness(readiness);
+  await refreshModelSelector();
   startAllPolling();
 }
 
@@ -672,15 +776,25 @@ async function startDesktop() {
 }
 
 async function restartBackendForSettings() {
-  await api.stopBackend();
+  backendRestarting = true;
+  stopAllPolling();
+  clearError();
   setState("STARTING");
   healthEl.textContent = "starting";
+  setTextEntryEnabled(false);
+  pttButton.disabled = true;
+  if (modelSelectEl) modelSelectEl.disabled = true;
   ttsVoicePreferenceRestored = false;
   residentVoiceModePreferenceRestored = false;
   try {
+    await api.stopBackend();
     const startPayload = await api.startBackend();
+    backendRestarting = false;
     await completeBackendStart(startPayload);
+    setTextEntryEnabled(true);
+    pttButton.disabled = false;
   } catch (error) {
+    backendRestarting = false;
     stopAllPolling();
     setTextEntryEnabled(false);
     pttButton.disabled = true;
@@ -741,6 +855,9 @@ async function submitText(text) {
     desktopState?.renderTurnStatus(response.failure_reason ? "FAILED" : response.final_state);
     if (response.failure_reason) {
       showError(response.failure_reason);
+    }
+    if (response.context_usage) {
+      updateContextUsage(response.context_usage);
     }
     conversation.renderTurn(
       { ...response, transcript: text, input_modality: "text" },
@@ -823,7 +940,7 @@ pttButton.addEventListener("click", (event) => {
 
 for (const [el, key, fallback] of [
   [thinkToggleEl, "jarvis.composer.think", false],
-  [searchToggleEl, "jarvis.composer.webSearch", true],
+  [searchToggleEl, "jarvis.composer.webSearch", false],
 ]) {
   if (!el) continue;
   let initial = fallback;
@@ -853,6 +970,49 @@ if (residentModeEl) {
 if (residentTtsVoiceEl) {
   residentTtsVoiceEl.addEventListener("change", () => {
     setResidentTtsVoice(residentTtsVoiceEl.value).catch((error) => showError(String(error)));
+  });
+}
+
+if (modelSelectEl) {
+  modelSelectEl.addEventListener("change", async () => {
+    const nextId = modelSelectEl.value;
+    if (!nextId || !api?.chooseLocalModel) return;
+    clearError();
+    modelSelectEl.disabled = true;
+    try {
+      const result = await api.chooseLocalModel(nextId);
+      if (result.restart_required) {
+        markRestartRequired("llm");
+        updateSettingsRestartRequired(true);
+        modelSelectPendingRestart = true;
+      } else {
+        modelSelectPendingRestart = false;
+      }
+      if (modelRestartButton) modelRestartButton.hidden = !modelSelectPendingRestart;
+      await refreshModelSelector();
+    } catch (error) {
+      showError(errorMessage(error));
+      await refreshModelSelector();
+    } finally {
+      modelSelectEl.disabled = modelSelectEl.options.length === 0 || !modelSelectEl.options[0].value;
+    }
+  });
+}
+
+if (modelRestartButton) {
+  modelRestartButton.addEventListener("click", async () => {
+    const label = modelRestartButton.textContent;
+    modelRestartButton.disabled = true;
+    modelRestartButton.textContent = "Restarting…";
+    try {
+      await applySavedChanges();
+      await refreshModelSelector();
+    } catch (error) {
+      showError(errorMessage(error));
+    } finally {
+      modelRestartButton.textContent = label;
+      modelRestartButton.disabled = false;
+    }
   });
 }
 
@@ -898,6 +1058,7 @@ advancedDialogEl.addEventListener("close", () => {
   advancedPanel.closeActive();
   renderAdvancedRail();
   updateSettingsRestartRequired(restartRequiredScopes().length > 0);
+  refreshModelSelector();
 });
 
 advancedRailEl.addEventListener("click", (event) => {

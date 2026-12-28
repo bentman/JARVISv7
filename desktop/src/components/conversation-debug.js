@@ -69,7 +69,9 @@ export function renderConversationDebug(status, detailEl) {
     pushLine(lines, "tts_output_device", latestTurn.tts_output_device);
     pushLine(lines, "raw_audio", latestTurn.raw_audio_path);
     pushLine(lines, "artifact", latestTurn.artifact_path);
-    return void (detailEl.textContent = lines.join("\n"));
+    const next = lines.join("\n");
+    if (detailEl.textContent !== next) detailEl.textContent = next;
+    return;
   }
 
   pushLine(lines, "source", status?.invocation_source);
@@ -77,5 +79,6 @@ export function renderConversationDebug(status, detailEl) {
   pushLine(lines, "failure", status?.failure_reason);
   pushLine(lines, "capture", captureLine(status?.voice_capture_diagnostics));
   pushLine(lines, "turn_count", status?.turn_count ?? 0);
-  detailEl.textContent = lines.join("\n");
+  const next = lines.join("\n");
+  if (detailEl.textContent !== next) detailEl.textContent = next;
 }

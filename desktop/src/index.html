@@ -66,6 +66,13 @@
         <section class="panel conversation-panel">
           <div class="conversation-header">
             <h2>Conversation</h2>
+            <div class="conversation-model-row">
+              <label class="conversation-model-label" for="conversation-model-select">Model</label>
+              <select id="conversation-model-select" class="conversation-model-select" aria-label="Select model" title="Active model for replies" disabled>
+                <option value="">Unavailable</option>
+              </select>
+              <button id="conversation-model-restart" type="button" class="btn-restart-compact" hidden title="Restart backend to apply the selected model">Restart</button>
+            </div>
             <details class="session-header-label"><summary>Details</summary>Session: <span id="session-id">not created</span></details>
             <button id="voice-panel-toggle" type="button" class="btn-restart-compact" aria-controls="voice-panel" aria-expanded="true">Hide voice panel</button>
           </div>
@@ -85,10 +92,13 @@
             <div class="composer-actions">
               <button id="ptt-button" type="button" aria-pressed="false" data-capture-state="idle">Talk</button>
               <button id="think-toggle" type="button" class="composer-toggle" aria-pressed="false" title="Enable reasoning mode for typed replies (slower)">Think</button>
-              <button id="search-toggle" type="button" class="composer-toggle" aria-pressed="true" title="Allow web search tools for typed replies">Web Search</button>
+              <button id="search-toggle" type="button" class="composer-toggle" aria-pressed="false" title="Allow web search tools for typed replies">Web Search</button>
               <span id="voice-status" role="status"></span>
               <span class="shortcut-hint">Ctrl+Space</span>
-              <button id="send-button" type="submit">Send</button>
+              <div class="composer-right">
+                <span id="context-usage" class="context-usage" aria-live="polite" title="Context window usage"></span>
+                <button id="send-button" type="submit">Send</button>
+              </div>
             </div>
           </form>
           <details id="diagnostics" class="diagnostics">

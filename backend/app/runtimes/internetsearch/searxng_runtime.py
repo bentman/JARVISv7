@@ -40,6 +40,12 @@ class SearXNGRuntime(SearchBase):
             response.raise_for_status()
             payload = response.json()
             items = payload.get("results") if isinstance(payload, dict) else None
+            if isinstance(items, list):
+                items = sorted(
+                    items,
+                    key=lambda item: float(item.get("score") or 0) if isinstance(item, dict) else 0.0,
+                    reverse=True,
+                )
             return map_results(items, "searxng", url_key="url", snippet_key="content", limit=min(5, max_results))
         except Exception as exc:
             return search_failure(exc)

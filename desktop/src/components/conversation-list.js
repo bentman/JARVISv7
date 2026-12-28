@@ -32,11 +32,25 @@ export function createConversationList({
 
   function row(item, current) {
     const node = document.createElement("li");
-    const open = button(item.title, {
+    const turns = Number(item.turn_count || 0);
+    const metaText = [turns ? `${turns} ${turns === 1 ? "turn" : "turns"}` : "", item.updated_at ? formatTime(item.updated_at, { timeOnly: true }) : ""]
+      .filter(Boolean)
+      .join(" · ");
+    const open = button("", {
       variant: "ghost",
       title: `${item.title} (${formatTime(item.updated_at)})`,
       onClick: () => current || change(() => api.openConversation(item.session_id), "That conversation could not be opened."),
     });
+    const titleEl = document.createElement("span");
+    titleEl.className = "conversation-title";
+    titleEl.textContent = item.title;
+    open.appendChild(titleEl);
+    if (metaText) {
+      const metaEl = document.createElement("span");
+      metaEl.className = "conversation-meta";
+      metaEl.textContent = metaText;
+      open.appendChild(metaEl);
+    }
     open.classList.add("conversation-open");
     if (current) open.setAttribute("aria-current", "true");
     const remove = button("Delete", {

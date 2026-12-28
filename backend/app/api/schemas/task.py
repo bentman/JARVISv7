@@ -24,3 +24,5 @@ class TextTurnResponse(BaseModel):
     search: dict[str, object] | None = None
     origin: str = "api"
     agent: dict[str, str] | None = None
+    reasoning: str | None = None
+    context_usage: dict[str, int] | None = None

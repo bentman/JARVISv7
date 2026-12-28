@@ -21,9 +21,7 @@ export function renderSearchEvidence(container, evidence, openSource, onError) {
     sources.appendChild(link);
   }
   if (evidence.limitations?.length) {
-    const note = document.createElement("p");
-    note.textContent = evidence.limitations.join(" ");
-    sources.appendChild(note);
+    sources.title = evidence.limitations.join(" ");
   }
   container.appendChild(sources);
 }

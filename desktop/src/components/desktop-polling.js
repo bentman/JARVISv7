@@ -44,6 +44,7 @@ export function createDesktopPolling({
       status = refreshFullStatus ? await refreshDesktopStatus() : await refreshSessionStatus();
       reportedFailure = false;
     } catch (error) {
+      if (!isPollingRunning) return;
       if (!reportedFailure) {
         reportedFailure = true;
         onError?.(error);

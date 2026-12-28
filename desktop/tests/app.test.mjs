@@ -148,7 +148,7 @@ test("a text turn must render as text, and a failed turn must not fail System St
     const sessionReadsBefore = sessionReads();
     await submit("hi there");
     await app.until(() => sessionReads() > sessionReadsBefore, "the session refresh after a turn");
-    assert.deepEqual(app.calls.find((call) => call.command === "submit_text").args, { text: "hi there" });
+    assert.deepEqual(app.calls.find((call) => call.command === "submit_text").args, { text: "hi there", webSearch: false });
     const assistant = [...app.document.querySelectorAll("#conversation-log .message.assistant")].at(-1);
     assert.equal(assistant.querySelector("p").textContent, "<b>Hello</b>", "backend text must render as text, not markup");
     assert.equal(assistant.querySelector("b"), null);

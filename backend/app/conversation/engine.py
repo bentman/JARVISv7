@@ -97,6 +97,8 @@ class TurnResult:
     phase_durations_ms: dict[str, float] = field(default_factory=dict)
     failure_phase: str | None = None
     search: dict[str, object] | None = None
+    reasoning: str | None = None
+    context_usage: dict[str, int] | None = None
 
 
 AGENT_CAPABILITY_PREFIX = "agent-invoke-"
@@ -793,15 +795,21 @@ class TurnEngine:
                 self.llm, _history_reserve(self.llm),
             )
             if context.runtime_context.get("enable_thinking") is True:
+                think_max = max(int(str(prompt_envelope.generation.get("max_tokens", 0) or 0)), 2048)
                 prompt_envelope = replace(
                     prompt_envelope,
-                    generation={**prompt_envelope.generation, "chat_template_kwargs": {"enable_thinking": True}},
+                    generation={
+                        **prompt_envelope.generation,
+                        "chat_template_kwargs": {"enable_thinking": True},
+                        "max_tokens": think_max,
+                    },
                 )
 
             llm_started_at = time.perf_counter()
             self._emit_hook("prompt_assembled", context)
             try:
                 response, prompt_envelope = self._generate_response(context, transcript, prompt_envelope)
+                self._capture_llm_meta(context)
                 prompt = render_flat_prompt(prompt_envelope)
             finally:
                 if voice_turn_started_at is not None:
@@ -836,6 +844,7 @@ class TurnEngine:
                     voice_turn_started_at=voice_turn_started_at,
                 )
             context.advance(ConversationState.IDLE)
+            reasoning, context_usage = _turn_reasoning_and_usage(context)
             result = TurnResult(
                 turn_id=context.turn_id,
                 session_id=context.session_id,
@@ -844,6 +853,8 @@ class TurnEngine:
                 final_state=context.state,
                 raw_audio_path=raw_audio_path,
                 phase_durations_ms=_voice_phase_durations(phase_durations_ms, voice_turn_started_at),
+                reasoning=reasoning,
+                context_usage=context_usage,
             )
             self._record_artifact(
                 context,
@@ -1054,6 +1065,7 @@ class TurnEngine:
             return self.llm.generate_envelope(envelope), envelope
         if not isinstance(result, ToolCallResult) or result.call is None:
             return result.text if isinstance(result, ToolCallResult) else "", offered
+        self._capture_llm_meta(context)
         if result.call.name in {tool.name for tool in SEARCH_TOOLS} and SEARCH_TOOLS[0] in tools:
             return self._search_call(context, envelope, result.call)
         call = result.call
@@ -2095,6 +2107,7 @@ class TurnEngine:
         if self.session_manager is None:
             return
         search = context.search_operation.snapshot() if context.search_operation else None
+        reasoning = result.reasoning or _turn_reasoning_and_usage(context)[0]
         artifact = TurnArtifact(
             turn_id=result.turn_id,
             session_id=result.session_id,
@@ -2118,6 +2131,9 @@ class TurnEngine:
             phase_durations_ms=dict(result.phase_durations_ms),
             failure_phase=result.failure_phase,
             search=search,
+            reasoning_trace_metadata=(
+                {"text": reasoning, "chars": len(reasoning)} if reasoning else None
+            ),
             tools_invoked=_turn_tools_invoked(context),
             action_proposals=list(context.action_evidence.proposals),
             authorization_decisions=list(context.action_evidence.authorization_decisions),
@@ -2129,9 +2145,32 @@ class TurnEngine:
         self.session_manager.record_turn_artifact(artifact)
         self._emit_hook("turn_persisted", context)
 
+    def _capture_llm_meta(self, context: TurnContext) -> None:
+        reasoning = getattr(self.llm, "last_reasoning", "")
+        if isinstance(reasoning, str) and reasoning.strip():
+            existing = context.runtime_context.get("_reasoning_parts")
+            parts = list(existing) if isinstance(existing, list) else []
+            parts.append(reasoning.strip())
+            context.runtime_context["_reasoning_parts"] = parts
+        usage = getattr(self.llm, "last_usage", None)
+        if isinstance(usage, dict) and int(usage.get("prompt_tokens", 0) or 0) > 0:
+            context.runtime_context["context_usage"] = {
+                "prompt_tokens": int(usage["prompt_tokens"]),
+                "completion_tokens": int(usage.get("completion_tokens", 0) or 0),
+                "total_tokens": int(
+                    usage.get("total_tokens", 0)
+                    or int(usage["prompt_tokens"]) + int(usage.get("completion_tokens", 0) or 0)
+                ),
+                "context_window": int(self.llm.context_window()),
+            }
+
     def _runtime_context(self, context: TurnContext, result: TurnResult) -> dict[str, object]:
         phases = set(context.phase_timestamps)
-        runtime_context = dict(context.runtime_context)
+        runtime_context = {
+            key: value for key, value in context.runtime_context.items() if key != "_reasoning_parts"
+        }
+        if result.context_usage is not None:
+            runtime_context["context_usage"] = result.context_usage
         if context.modality == "voice" and "TRANSCRIBING" in phases:
             runtime_context["stt"] = _runtime_device_label(self.stt)
         if "REASONING" in phases:
@@ -2166,6 +2205,13 @@ class TurnEngine:
             wav_file.setframerate(int(sample_rate))
             wav_file.writeframes(pcm16.tobytes())
         return str(audio_path)
+
+
+def _turn_reasoning_and_usage(context: TurnContext) -> tuple[str | None, dict[str, int] | None]:
+    parts = context.runtime_context.get("_reasoning_parts")
+    reasoning = "\n\n".join(parts) if isinstance(parts, list) and parts else None
+    usage = context.runtime_context.get("context_usage")
+    return reasoning or None, usage if isinstance(usage, dict) else None
 
 
 def _decided_by(context: TurnContext) -> str:

@@ -6,6 +6,7 @@ import { capabilityTitle } from "./actions-panel.js";
 import { renderSearchEvidence } from "./search-evidence.js";
 import { appendText, button } from "./ui/dom.js";
 import { errorMessage, formatTime, statusState, statusText } from "./ui/format.js";
+import { renderMarkdown } from "./ui/markdown.js";
 import { VERB } from "./ui/vocabulary.js";
 
 const ORIGIN_TEXT = {
@@ -128,7 +129,14 @@ export function createConversation({
     appendText(meta, stamp, "span", "stamp");
     meta.append(...chips);
     article.appendChild(meta);
-    appendText(article, text || "(no text returned)", "p");
+    if (kind === "assistant" || kind === "agent") {
+      const body = document.createElement("div");
+      body.className = "message-body";
+      renderMarkdown(body, text || "(no text returned)", { openLink: openSearchSource });
+      article.appendChild(body);
+    } else {
+      appendText(article, text || "(no text returned)", "p");
+    }
     return article;
   }
 
@@ -161,6 +169,17 @@ export function createConversation({
     return place(entry(kind, { speaker, text }), { follow: kind === "user" });
   }
 
+  function appendReasoning(article, reasoning) {
+    if (!reasoning || !String(reasoning).trim() || article.querySelector(".turn-reasoning")) return;
+    const details = document.createElement("details");
+    details.className = "turn-reasoning";
+    appendText(details, "Reasoning", "summary");
+    appendText(details, String(reasoning).trim(), "pre", "turn-reasoning-body");
+    const bodyNode = article.querySelector(".message-body") || article.querySelector("p");
+    if (bodyNode) article.insertBefore(details, bodyNode);
+    else article.appendChild(details);
+  }
+
   function renderTurn(turn, { transcriptShown = false } = {}) {
     if (!turn) return;
     const existing = turn.turn_id ? replies.get(turn.turn_id) : null;
@@ -171,6 +190,7 @@ export function createConversation({
         meta.append(...actionChips(turn));
         existing.dataset.actions = "true";
       }
+      appendReasoning(existing, turn.reasoning);
       refreshActionChips(turn);
       return;
     }
@@ -191,6 +211,7 @@ export function createConversation({
     });
     if (turn.turn_id) reply.dataset.turnId = turn.turn_id;
     if (turn.actions?.length) reply.dataset.actions = "true";
+    appendReasoning(reply, turn.reasoning);
     renderSearchEvidence(reply, turn.search, openSearchSource, onError);
     if (turn.turn_id) replies.set(turn.turn_id, reply);
     place(reply);
