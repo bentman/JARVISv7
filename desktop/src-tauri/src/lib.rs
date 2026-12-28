@@ -938,7 +938,12 @@ async fn cancel_action(proposal_id: String, state: State<'_, DesktopState>) -> R
 }
 
 #[tauri::command]
-async fn submit_text(text: String, state: State<'_, DesktopState>) -> Result<String, String> {
+async fn submit_text(
+    text: String,
+    enable_thinking: Option<bool>,
+    web_search: Option<bool>,
+    state: State<'_, DesktopState>,
+) -> Result<String, String> {
     let trimmed = text.trim().to_owned();
     if trimmed.is_empty() {
         return Err("text input is empty".to_string());
@@ -951,7 +956,7 @@ async fn submit_text(text: String, state: State<'_, DesktopState>) -> Result<Str
         .clone();
     let client = state.http_client.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        submit_text_turn(&client, &base_url, &trimmed, session_id.as_deref())
+        submit_text_turn(&client, &base_url, &trimmed, session_id.as_deref(), enable_thinking, web_search)
     }).await.map_err(|error| error.to_string())?
 }
 

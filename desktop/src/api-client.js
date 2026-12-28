@@ -169,7 +169,11 @@ export function createApiClient(invoke) {
       invokeApi(invoke, "forget_extension_oauth", { extensionId }),
     disconnectExtension: (extensionId) =>
       invokeApi(invoke, "disconnect_extension", { extensionId }),
-    submitText: (text) => invokeApi(invoke, "submit_text", { text }),
+    submitText: (text, options = {}) => invokeApi(invoke, "submit_text", {
+      text,
+      ...(options.enableThinking ? { enableThinking: true } : {}),
+      ...(options.webSearch === false ? { webSearch: false } : {}),
+    }),
     cancelSearch: (sessionId, turnId) => invokeApi(invoke, "cancel_search", { sessionId, turnId }),
     endHandoff: (sessionId) => invokeApi(invoke, "end_handoff", { sessionId }),
     openSearchSource: (url) => invoke("open_search_source", { url }),

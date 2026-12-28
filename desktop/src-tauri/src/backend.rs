@@ -1302,12 +1302,20 @@ pub fn submit_text_turn(
     base_url: &str,
     text: &str,
     session_id: Option<&str>,
+    enable_thinking: Option<bool>,
+    web_search: Option<bool>,
 ) -> Result<String, String> {
     let operation = "POST /task/text";
     let response = client
         .post(format!("{base_url}/task/text"))
         .timeout(Duration::from_secs(600))
-        .json(&json!({"text": text, "session_id": session_id, "origin": "desktop"}))
+        .json(&json!({
+            "text": text,
+            "session_id": session_id,
+            "origin": "desktop",
+            "enable_thinking": enable_thinking.unwrap_or(false),
+            "web_search": web_search.unwrap_or(true),
+        }))
         .send()
         .map_err(|err| api_transport_error(operation, err))?;
     api_response(operation, response)

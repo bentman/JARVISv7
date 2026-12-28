@@ -10,6 +10,8 @@ class TextTurnRequest(BaseModel):
     session_id: str | None = None
     # The client submitting the turn; recorded so every interface can tell where a turn came from.
     origin: Literal["desktop", "api"] = "api"
+    enable_thinking: bool = False
+    web_search: bool = True
 
 
 class TextTurnResponse(BaseModel):

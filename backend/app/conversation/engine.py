@@ -265,9 +265,16 @@ class TurnEngine:
         if not self._idle.wait(timeout):
             raise RuntimeError("active turn is cancelling; retry session close after it stops")
 
-    def run_text_turn(self, text: str, *, origin: str = "api") -> TurnResult:
+    def run_text_turn(
+        self,
+        text: str,
+        *,
+        origin: str = "api",
+        enable_thinking: bool = False,
+        web_search: bool = True,
+    ) -> TurnResult:
         with self._admit_turn():
-            return self._run_text_turn(text, origin)
+            return self._run_text_turn(text, origin, enable_thinking=enable_thinking, web_search=web_search)
 
     def run_extension(self, work: Callable, arguments: dict[str, Any], operation: Any) -> dict[str, Any]:
         with self._admit_turn():
@@ -633,11 +640,20 @@ class TurnEngine:
         if records:
             context.runtime_context.setdefault("hooks", []).extend(records)
 
-    def _run_text_turn(self, text: str, origin: str = "api") -> TurnResult:
+    def _run_text_turn(
+        self,
+        text: str,
+        origin: str = "api",
+        *,
+        enable_thinking: bool = False,
+        web_search: bool = True,
+    ) -> TurnResult:
         ticket = self.llm_coordinator.register_interactive() if self.llm_coordinator else None
         try:
             transcript = text.strip()
             context = self._create_context("text", origin=origin)
+            context.runtime_context["enable_thinking"] = bool(enable_thinking)
+            context.runtime_context["web_search"] = bool(web_search)
             if not transcript:
                 return self._fail(context, transcript=None, response_text=None, reason="text input is empty")
             return self._run_reasoning_path(
@@ -776,6 +792,11 @@ class TurnEngine:
                 assemble_prompt_envelope(transcript, history=history, notes=self._notes_text()),
                 self.llm, _history_reserve(self.llm),
             )
+            if context.runtime_context.get("enable_thinking") is True:
+                prompt_envelope = replace(
+                    prompt_envelope,
+                    generation={**prompt_envelope.generation, "chat_template_kwargs": {"enable_thinking": True}},
+                )
 
             llm_started_at = time.perf_counter()
             self._emit_hook("prompt_assembled", context)
@@ -925,7 +946,9 @@ class TurnEngine:
             )
         return context.search_operation
 
-    def _search_offered(self, transcript: str) -> bool:
+    def _search_offered(self, transcript: str, context: TurnContext | None = None) -> bool:
+        if context is not None and context.runtime_context.get("web_search") is False:
+            return False
         if self.search_service is None or not self.llm.supports_tool_calling():
             return False
         if self.search_gate.has_secret(transcript):
@@ -1017,7 +1040,7 @@ class TurnEngine:
             offered, tools = offer_notes(offered), (NOTE_TOOL, *tools)
         if self._memory_offered():
             offered, tools = offer_memory(offered), (MEMORY_TOOL, *tools)
-        if self._search_offered(transcript):
+        if self._search_offered(transcript, context):
             tools = (*SEARCH_TOOLS, *tools)
         if not tools:
             return self.llm.generate_envelope(envelope), envelope

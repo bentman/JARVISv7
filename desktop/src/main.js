@@ -27,6 +27,8 @@ const sessionEl = document.querySelector("#session-id");
 const turnCountEl = document.querySelector("#session-turn-count");
 const wakeIndicatorEl = document.querySelector("#wake-indicator");
 const wakeToggleEl = document.querySelector("#wake-toggle");
+const thinkToggleEl = document.querySelector("#think-toggle");
+const searchToggleEl = document.querySelector("#search-toggle");
 const residentModeEl = document.querySelector("#resident-mode");
 const residentTtsVoiceEl = document.querySelector("#resident-tts-voice");
 const residentStatusEl = document.querySelector("#resident-voice-status");
@@ -731,7 +733,10 @@ async function submitText(text) {
   localTurnPending = true;
 
   try {
-    const response = await api.submitText(text);
+    const response = await api.submitText(text, {
+      enableThinking: thinkToggleEl?.getAttribute("aria-pressed") === "true",
+      webSearch: searchToggleEl?.getAttribute("aria-pressed") !== "false",
+    });
     conversation.setPresence("");
     desktopState?.renderTurnStatus(response.failure_reason ? "FAILED" : response.final_state);
     if (response.failure_reason) {
@@ -815,6 +820,26 @@ pttButton.addEventListener("click", (event) => {
   event.preventDefault();
   invokeResidentPtt();
 });
+
+for (const [el, key, fallback] of [
+  [thinkToggleEl, "jarvis.composer.think", false],
+  [searchToggleEl, "jarvis.composer.webSearch", true],
+]) {
+  if (!el) continue;
+  let initial = fallback;
+  try {
+    const saved = globalThis.localStorage?.getItem(key);
+    if (saved !== null && saved !== undefined) initial = saved === "true";
+  } catch {}
+  el.setAttribute("aria-pressed", String(initial));
+  el.addEventListener("click", () => {
+    const next = el.getAttribute("aria-pressed") !== "true";
+    el.setAttribute("aria-pressed", String(next));
+    try {
+      globalThis.localStorage?.setItem(key, String(next));
+    } catch {}
+  });
+}
 
 if (residentModeEl) {
   residentModeEl.addEventListener("change", (event) => {

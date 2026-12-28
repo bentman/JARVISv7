@@ -28,7 +28,13 @@ def text_turn_response(result: TurnResult, *, origin: str = "api", agent: dict[s
 def text_turn(request: TextTurnRequest, session_service: SessionService = Depends(get_session_service)) -> TextTurnResponse:
     try:
         session_service.assert_active_session(request.session_id)
-        result = turn_service.run_text_turn(request.text, engine=session_service.engine(), origin=request.origin)
+        result = turn_service.run_text_turn(
+            request.text,
+            engine=session_service.engine(),
+            origin=request.origin,
+            enable_thinking=request.enable_thinking,
+            web_search=request.web_search,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:

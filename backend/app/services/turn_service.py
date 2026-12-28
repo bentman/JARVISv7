@@ -18,7 +18,9 @@ def run_text_turn(
     *,
     engine: TurnEngine,
     origin: str = "api",
+    enable_thinking: bool = False,
+    web_search: bool = True,
 ) -> TurnResult:
     if not text.strip():
         raise ValueError("text must be non-empty")
-    return engine.run_text_turn(text, origin=origin)
+    return engine.run_text_turn(text, origin=origin, enable_thinking=enable_thinking, web_search=web_search)
