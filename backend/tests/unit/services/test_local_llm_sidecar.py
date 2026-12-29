@@ -200,7 +200,7 @@ def test_installed_llama_serves_a_preset_fitted_to_the_gpu(
     assert "--model" not in calls[0]
     lines = preset.read_text(encoding="utf-8").splitlines()
     assert "[org/M-GGUF@UD-Q4_K_S]" in lines
-    for line in [*expected, "cache-type-k = q8_0", "cache-ram = 0", "parallel = 1", "cont-batching = false"]:
+    for line in [*expected, "cache-type-k = q8_0", "parallel = 1", "cont-batching = false"]:
         assert line in lines
     assert not [line for line in lines if line.startswith(tuple(absent))]
 

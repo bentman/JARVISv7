@@ -202,6 +202,9 @@ class LlamaCppLLM(LLMBase):
         generated = self._extract_text(data)
         if not generated.strip():
             raise RuntimeError("llama.cpp chat completion returned an empty response")
+        leaked = _parse_leaked_tool_call(generated, tools)
+        if leaked is not None:
+            return ToolCallResult(call=leaked)
         return ToolCallResult(text=generated)
 
     def _sidecar_ready(self) -> bool:
@@ -249,13 +252,26 @@ class LlamaCppLLM(LLMBase):
             if payload.get("max_tokens") is not None
             else self.timeout
         )
-        response = self.client.post(
-            f"{self.api_base_url}/chat/completions",
-            json=payload,
-            timeout=timeout + len(json.dumps(payload)) // _SLOWEST_PROMPT_CHARACTERS_PER_SECOND,
-        )
-        response.raise_for_status()
-        return response.json()
+        total_timeout = timeout + len(json.dumps(payload)) // _SLOWEST_PROMPT_CHARACTERS_PER_SECOND
+        try:
+            response = self.client.post(
+                f"{self.api_base_url}/chat/completions",
+                json=payload,
+                timeout=total_timeout,
+            )
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code in {400, 422} and "chat_template_kwargs" in payload:
+                fallback = {key: value for key, value in payload.items() if key != "chat_template_kwargs"}
+                response = self.client.post(
+                    f"{self.api_base_url}/chat/completions",
+                    json=fallback,
+                    timeout=total_timeout,
+                )
+                response.raise_for_status()
+                return response.json()
+            raise
 
     def _probe_models_endpoint(self) -> str | None:
         try:
@@ -446,6 +462,42 @@ def _split_inline_think(text: str) -> tuple[str, str]:
     if not match:
         return "", text
     return match.group(1).strip(), text[match.end():]
+
+
+_TOOL_CALL_TAG_RE = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.DOTALL)
+
+
+def _parse_leaked_tool_call(text: str, tools: tuple[ToolDefinition, ...]) -> ToolCall | None:
+    offered = {tool.name for tool in tools}
+    if not offered:
+        return None
+    match = _TOOL_CALL_TAG_RE.search(text)
+    candidate = match.group(1) if match else text.strip()
+    if candidate.startswith("```"):
+        candidate = candidate.strip("`").strip()
+        if candidate.lower().startswith("json"):
+            candidate = candidate[4:].strip()
+    if not (candidate.startswith("{") or candidate.startswith("[")):
+        return None
+    try:
+        parsed = json.loads(candidate)
+    except json.JSONDecodeError:
+        return None
+    item = parsed[0] if isinstance(parsed, list) and parsed else parsed
+    if not isinstance(item, dict):
+        return None
+    name = item.get("name")
+    if not isinstance(name, str) or name not in offered:
+        return None
+    raw_args = item.get("arguments", item.get("parameters", {}))
+    if isinstance(raw_args, str):
+        try:
+            raw_args = json.loads(raw_args or "{}")
+        except json.JSONDecodeError:
+            return None
+    if not isinstance(raw_args, dict):
+        return None
+    return ToolCall(name, raw_args)
 
 
 

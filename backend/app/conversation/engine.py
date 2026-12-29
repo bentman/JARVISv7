@@ -56,8 +56,6 @@ from backend.app.cognition.tool_policy import (
     MEMORY_TOOL,
     NOTE_TOOL,
     ground_tool_prompt,
-    offer_memory,
-    offer_notes,
     tool_offer_budget,
 )
 from backend.app.conversation.session_manager import SessionManager
@@ -794,16 +792,22 @@ class TurnEngine:
                 assemble_prompt_envelope(transcript, history=history, notes=self._notes_text()),
                 self.llm, _history_reserve(self.llm),
             )
-            if context.runtime_context.get("enable_thinking") is True:
-                think_max = max(int(str(prompt_envelope.generation.get("max_tokens", 0) or 0)), 2048)
-                prompt_envelope = replace(
-                    prompt_envelope,
-                    generation={
-                        **prompt_envelope.generation,
-                        "chat_template_kwargs": {"enable_thinking": True},
-                        "max_tokens": think_max,
-                    },
-                )
+            enable_thinking = context.runtime_context.get("enable_thinking") is True
+            headroom = max(
+                1024,
+                self.llm.context_window() - self.llm.prompt_token_bound(prompt_envelope) - 128,
+            )
+            configured_max = int(str(prompt_envelope.generation.get("max_tokens", 0) or 0))
+            default_cap = min(headroom, 8192 if enable_thinking else 4096)
+            target_max = max(configured_max, default_cap) if configured_max in {0, 512, 1024} else configured_max
+            prompt_envelope = replace(
+                prompt_envelope,
+                generation={
+                    **prompt_envelope.generation,
+                    "chat_template_kwargs": {"enable_thinking": enable_thinking},
+                    "max_tokens": target_max,
+                },
+            )
 
             llm_started_at = time.perf_counter()
             self._emit_hook("prompt_assembled", context)
@@ -1047,9 +1051,9 @@ class TurnEngine:
         tools = self._tool_definitions(envelope)
         offered = envelope
         if self._notes_offered():
-            offered, tools = offer_notes(offered), (NOTE_TOOL, *tools)
+            tools = (NOTE_TOOL, *tools)
         if self._memory_offered():
-            offered, tools = offer_memory(offered), (MEMORY_TOOL, *tools)
+            tools = (MEMORY_TOOL, *tools)
         if self._search_offered(transcript, context):
             tools = (*SEARCH_TOOLS, *tools)
         if not tools:

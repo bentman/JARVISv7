@@ -19,7 +19,13 @@ def test_the_model_gets_the_date_the_real_turns_and_the_request_as_typed() -> No
     chat = render_chat_prompt(assemble_prompt_envelope("research this", history=HISTORY))
 
     assert chat.messages == [
-        {"role": "system", "content": f"Today's date is {date.today():%d %B %Y}."},
+        {
+            "role": "system",
+            "content": (
+                "You are a helpful local assistant running on the user's device. "
+                f"Answer clearly and concisely. Today's date is {date.today():%d %B %Y}."
+            ),
+        },
         *HISTORY,
         {"role": "user", "content": "research this"},
     ]

@@ -3,6 +3,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Literal
@@ -182,7 +183,7 @@ class SearchService:
                     break
             if not found:
                 evidence.limitations.append("A planned query returned no usable evidence.")
-        if mode == "research" and evidence.sources:
+        if evidence.sources:
             operation.stage("reading")
             selected: list[SearchSource] = []
             hosts: set[str | None] = set()
@@ -192,20 +193,27 @@ class SearchService:
                     hosts.add(host)
                     selected.append(source)
             selected.extend(source for source in evidence.sources if source not in selected)
-            for source in selected[:3]:
+            targets = selected[:3 if mode == "research" else 2]
+            if targets:
+                def _read_one(source: SearchSource):
+                    operation.check()
+                    page_started = time.monotonic()
+                    page = self.reader.read(source.url, cancelled=operation.cancel.is_set)
+                    return source, page, round((time.monotonic() - page_started) * 1000, 3)
+
+                with ThreadPoolExecutor(max_workers=len(targets)) as pool:
+                    results_list = list(pool.map(_read_one, targets))
                 operation.check()
-                page_started = time.monotonic()
-                page = self.reader.read(source.url, cancelled=operation.cancel.is_set)
-                operation.check()
-                source.page_status = page.status
-                source.page_duration_ms = round((time.monotonic() - page_started) * 1000, 3)
-                if page.status == "success" and page.text:
-                    source.url = page.url
-                    source.excerpt = page.text
-                    source.basis = "page_excerpt"
-                    source.retrieved_at = datetime.now(UTC).isoformat()
-                else:
-                    evidence.limitations.append(f"[{source.id}] Page unavailable; using search excerpt ({page.status}).")
+                for source, page, duration_ms in results_list:
+                    source.page_status = page.status
+                    source.page_duration_ms = duration_ms
+                    if page.status == "success" and page.text:
+                        source.url = page.url
+                        source.excerpt = page.text
+                        source.basis = "page_excerpt"
+                        source.retrieved_at = datetime.now(UTC).isoformat()
+                    elif mode == "research":
+                        evidence.limitations.append(f"[{source.id}] Page unavailable; using search excerpt ({page.status}).")
         operation.check()
         unique_sources: dict[str, SearchSource] = {}
         for source in evidence.sources:

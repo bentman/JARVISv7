@@ -104,8 +104,8 @@ _LAUNCH_OPTIONS = {
     "moe_cache_cpu_share": "moe-cache-cpu-share",
     "moe_cache_fit": "moe-cache-fit",
 }
-# One turn never sees another turn's cache or slot, whatever a profile asks for.
-_TURN_ISOLATION: dict[str, Any] = {"cache-ram": 0, "parallel": 1, "cont-batching": False}
+# One turn runs sequentially without parallel slots; prompt KV cache stays active across turns.
+_TURN_ISOLATION: dict[str, Any] = {"parallel": 1, "cont-batching": False}
 
 # `llama fit-params` rejects server-only options, so it receives just those that change memory use.
 _FIT_KEYS = {

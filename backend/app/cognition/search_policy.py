@@ -129,9 +129,13 @@ def ground_search_prompt(envelope: PromptEnvelope, evidence: SearchEvidence, llm
         required.insert(0, PromptSegment("application", "instruction", True, _SEARCH_GROUNDING_INSTRUCTION))
     reply_room = min(2048, llm.context_window() // 4)
     sources = sorted(evidence.sources, key=lambda source: source.basis != "page_excerpt")[:5]
-    for width in (1200, 600, 300, 150, 80):
-        payload = [{"id": source.id, "title": source.title[:120], "basis": source.basis, "excerpt": source.excerpt[:width]} for source in sources]
-        tool = PromptSegment("tool", "tool_result", False, json.dumps({"topic": evidence.topic, "sources": payload}, ensure_ascii=False))
+    for width in (1800, 900, 450, 200, 80):
+        blocks = [f"Topic: {evidence.topic}"]
+        for source in sources:
+            title = source.title[:120]
+            excerpt = source.excerpt[:width].strip()
+            blocks.append(f"[{source.id}] {title} ({source.url}):\n{excerpt}")
+        tool = PromptSegment("tool", "tool_result", False, "\n\n".join(blocks))
         candidate = PromptEnvelope(segments=(*required[:-1], tool, required[-1]), history=envelope.history,
             generation=envelope.generation)
         candidate = fit_history(candidate, llm, reply_room)

@@ -307,3 +307,24 @@ def test_geniex_streamed_reasoning_is_captured():
     llm, _sent = _geniex_reply({"reasoning_content": "step "}, {"reasoning_content": "1"}, {"content": "done"})
     assert llm.generate("think?") == "done"
     assert llm.last_reasoning == "step 1"
+
+
+def test_llama_recovers_leaked_tool_call_and_drops_unsupported_template_kwargs(server: _Server) -> None:
+    runtime = LlamaCppLLM(base_url=server.url, context_size=8192)
+    server.replies[_LLAMA_CHAT] = _llama_reply('<tool_call>{"name": "web_search", "arguments": {"query": "solar"}}</tool_call>')
+    envelope = PromptEnvelope(segments=(PromptSegment("user", "user_input", False, "find solar"),))
+    res = runtime.generate_with_tools(envelope, (ToolDefinition("web_search", "Search", {"type": "object"}),))
+    assert res.call == ToolCall("web_search", {"query": "solar"})
+
+    calls: list[dict] = []
+
+    def fallback_transport(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        calls.append(body)
+        if "chat_template_kwargs" in body:
+            return httpx.Response(400, json={"error": "unknown field"})
+        return httpx.Response(200, json=_llama_reply("ok"))
+
+    runtime.client = httpx.Client(transport=httpx.MockTransport(fallback_transport))
+    assert runtime.generate("hi", chat_template_kwargs={"enable_thinking": False}) == "ok"
+    assert "chat_template_kwargs" in calls[0] and "chat_template_kwargs" not in calls[1]
