@@ -157,9 +157,9 @@ curl.exe -s -X POST http://127.0.0.1:8730/task/text -H "content-type: applicatio
 
 ## When You Need More
 
-- Choosing and downloading models: [OperationsGuide.md](OperationsGuide.md#models)
-- Model artifact repair: [OperationsGuide.md](OperationsGuide.md#model-acquisition)
-- Backend diagnostics: [OperationsGuide.md](OperationsGuide.md#backend-diagnostics)
-- Validation tiers: [OperationsGuide.md](OperationsGuide.md#validation)
+- Choosing and downloading models: [OperationsGuide.md](OperationsGuide.md#2-models--local-serving)
+- Model artifact repair: [OperationsGuide.md](OperationsGuide.md#cli-model-acquisition)
+- Backend diagnostics: [OperationsGuide.md](OperationsGuide.md#5-diagnostics--validation)
+- Validation tiers: [OperationsGuide.md](OperationsGuide.md#validation-commands)
 - Windows ARM64 Whisper on QNN: [OperationsGuide.md](OperationsGuide.md#windows-arm64-whisper-helper)
 - Desktop build prerequisites: [OperationsGuide.md](OperationsGuide.md#windows-desktop-build-requirements)

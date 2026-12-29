@@ -184,10 +184,10 @@ If `families.llm.ready` is false, read its `reason`. When another program holds 
 
 ## When You Need More
 
-- Choosing and downloading models: [OperationsGuide.md](OperationsGuide.md#models)
-- Model artifact repair: [OperationsGuide.md](OperationsGuide.md#model-acquisition)
-- Backend diagnostics: [OperationsGuide.md](OperationsGuide.md#backend-diagnostics)
-- Validation tiers: [OperationsGuide.md](OperationsGuide.md#validation)
-- Linux audio and WSL diagnosis: [OperationsGuide.md](OperationsGuide.md#linux-audio-and-wsl)
+- Choosing and downloading models: [OperationsGuide.md](OperationsGuide.md#2-models--local-serving)
+- Model artifact repair: [OperationsGuide.md](OperationsGuide.md#cli-model-acquisition)
+- Backend diagnostics: [OperationsGuide.md](OperationsGuide.md#5-diagnostics--validation)
+- Validation tiers: [OperationsGuide.md](OperationsGuide.md#validation-commands)
+- Linux audio and WSL diagnosis: [OperationsGuide.md](OperationsGuide.md#linux-audio--wsl)
 - Ubuntu 22.04 Python setup: [OperationsGuide.md](OperationsGuide.md#ubuntu-2204-python)
 - LLM server port, context, and updates: [OperationsGuide.md](OperationsGuide.md#installed-llm-server)

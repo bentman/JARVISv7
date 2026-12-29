@@ -1,4 +1,4 @@
-# J.A.R.V.I.S v7
+# J.A.R.V.I.S (Mark 7)
 
 ![Not Magic](https://img.shields.io/badge/Not-Magic-purple)
 ![Evidence Required](https://img.shields.io/badge/Evidence-Required-orange)
@@ -7,31 +7,15 @@
 
 * * *
 
-## 📚 **J**arvis **A**ctually **R**uns, **V**ery **I**ndependantly **S**ometimes — Mark7
+## 📚 **J**arvis **A**ctually **R**uns, **V**ery **I**ndependently **S**ometimes
 
 * Still not sentient.
 * Still not flying the suit.
 * Still not allowed to call vibes a validation strategy.
-* Now with enough runtime evidence that remaining problems have nowhere polite to hide.
 
-JARVISv7 is a local-first, voice-first personal assistant project built for real conversational interaction on user-owned hardware. The target is not a browser chat box with a microphone button taped to it. The target is a desktop-resident assistant that can listen, reason, respond, speak, remember useful context, expose what it is doing, and fail in ways humans can actually diagnose.
-
-That description is the destination. The reason this is version seven is the route taken to reach it.
-
-JARVISv7 exists because v6 taught two important lessons:
-
-> The vision was mostly right.  
-> The implementation was occasionally creative.  
-
-* Some architectural decisions worked exactly as intended — some did not.  
-* Several worked just well enough to expose entirely different problems.  
-* Which, in hindsight, is indeed progress.  
-
-Since then, v7 has moved from "another restart with better rules" to an actual construction site with permits, inspections, and a suspicious number of extension cords. It remains surprisingly difficult to manage.
+JARVISv7 is a local-first, voice-first personal assistant built for (almost) real conversation on hardware you own. The goal is not a browser chat box with a microphone button taped to it—it is a desktop assistant that listens, thinks, searches when asked, speaks aloud, remembers useful context, and says plainly when something fails.
 
 > A project that has finally become disciplined enough to discover how much work remains.
-
-* * *
 
 ![JARVISv7](docs/JARVISv7.png)
 
@@ -39,262 +23,67 @@ Since then, v7 has moved from "another restart with better rules" to an actual c
 
 ## 🚀 Quick Start
 
-Fresh-clone setup lives in the platform quick-start guides below. They are the right place for commands, prerequisites, and the current repo-run desktop preview flow. The short version is: create `backend\.venv`, run `scripts\bootstrap.py`, then launch the desktop shell with `npm --prefix desktop run dev`. The desktop starts the backend and displays readiness, services, resident voice, wake, session, and error state.
+Create `backend\.venv`, run `scripts\bootstrap.py`, and launch the desktop app with `npm --prefix desktop run dev`.
 
-Useful entry points:
+* [docs/QuickStart-windows.md](docs/QuickStart-windows.md) — Windows setup and desktop launch
+* [docs/QuickStart-linux.md](docs/QuickStart-linux.md) — Linux and WSL setup
+* [docs/ProjectVision.md](docs/ProjectVision.md) — the conceptual premise and goals
+* [docs/OperationsGuide.md](docs/OperationsGuide.md) — deep-dive guide: models, voice, extensions, diagnostics, validation, and architecture appendix
+* [AGENTS.md](AGENTS.md) — contributor and assisted-work rules
 
-* [docs/ProjectVision.md](docs/ProjectVision.md) — where the project is going
-* [docs/architecture.md](docs/architecture.md) — the architecture rules and why they hold
-* [AGENTS.md](AGENTS.md) — repository rules for assisted work
-* [docs/QuickStart-windows.md](docs/QuickStart-windows.md) — Windows setup and repo-run desktop launch
-* [docs/QuickStart-linux.md](docs/QuickStart-linux.md) — Linux and WSL setup — usable, documented, and still earning its confidence
-* [docs/OperationsGuide.md](docs/OperationsGuide.md) — shared diagnostics, model setup, optional services, and platform appendices
-
-The README is intentionally not the technical manual. Nobody wins when the front page becomes an installation crime scene.
-
-> If you need commands, use the guide. If you need philosophy, continue scrolling at your own risk.
+> If you need commands, use the Quick Start. If you want the deep dive, head to the Operations Guide.
 
 * * *
 
-## 🧭 Project Vision
+## 🧱 What Works Now
 
-The destination has changed very little: JARVISv7 should behave like a persistent local assistant, not a text system pretending voice is a theme pack. The primary path is voice-first, desktop-first, local-first, hardware-aware, deterministic, and explicit about state. Text remains useful, but it is a secondary path into the same interaction model, not the product center of gravity.
-
-The intended progression is simple, even when the engineering is not:
-
-* know the machine before selecting capability
-* establish one honest voice-and-text interaction loop
-* preserve continuity without hiding state inside the model
-* make memory useful without making it mysterious
-* allow action only through explicit capability boundaries
-* add reusable skills, integrations, plugins, and agents only after the foundation can support them
-
-That sounds less glamorous than “AI assistant,” but it is far more useful when something breaks at 11:47 PM and the system has the courtesy to say why.  
-
-- [docs/ProjectVision.md](docs/ProjectVision.md) contains the destination.  
-- [docs/architecture.md](docs/architecture.md) contains the rules that keep the build pointed at it.  
-
-> The goal is natural interaction without pretending the engineering underneath is simple.  
-
-* * *
-
-## 🧱 What Exists Now
-
-JARVISv7 now has substantially more than scaffolding. It has a hardware-aware backend, a desktop shell, local voice runtimes, a working conversation path, resident voice behavior, saved conversations you can continue and search, and verified runtime evidence across multiple host and accelerator paths. It is still under construction, but increasingly the problems are specific instead of mystical.
-
-It has enough functioning foundation that the remaining work is increasingly about quality, reach, and composition rather than proving the basic idea.
-
-Current working areas include:
-
-* FastAPI backend with hardware profiling, provisioning, preflight, readiness, diagnostics, session, and status surfaces
-* Tauri desktop shell with backend lifecycle, resident voice controls, readiness/status display, diagnostics, and local settings flow
-* local STT, TTS, wake, and LLM runtime paths selected from readiness evidence
-* resident shared-stream voice with push-to-talk, wake monitoring, bounded follow-up, and interruption handling
-* canonical text and voice turns through the same conversation engine, with composer **Think** (default off) and **Web Search** toggles for typed turns
-* bounded web search and research with listed sources, provider fallback, safe page reads, and cancellation
-* local models only: any chat GGUF on the computer, served by `llama`, or by GenieX on a Snapdragon NPU — with optional per-model drafters and MoE expert-cache splitting
-* saved conversations that can be continued, deleted, and searched by the model
-
-That is not victory. It is, however, enough functionality that remaining excuses now have to fill out paperwork.
+* **Desktop & Backend:** Tauri desktop shell backed by FastAPI with hardware profiling, readiness checks, and copyable diagnostics.
+* **Local Models:** Runs chat GGUFs via `llama` (NVIDIA CUDA GPU or CPU) or `geniex` (Windows ARM64 Snapdragon NPU), with Hugging Face search/downloads, per-model drafters, MoE expert splitting, a header **Model** switcher, and a live context meter.
+* **Voice & Text Loop:** Shared conversation engine for push-to-talk, wake word, follow-up windows, barge-in interruption, and typed turns with **Think** and **Web Search** toggles, collapsible reasoning, and Markdown replies.
+* **Memory & Continuity:** Saved conversations you can resume, delete, or let the model search, plus editable user notes (`Your Jarvis`).
+* **Governed Extensions & Optional Search:** Approval-gated tools, MCP/ACP connections, skills, agents, and optional local SearXNG/DDGS/Tavily search.
 
 > Increasingly, things either work, degrade visibly, or have documented reasons why they do not.
 
 * * *
 
-## 🧠 Local Models
+## 🤝 Contributions
 
-JARVIS serves its own model and uses no other model provider. `llama` from https://llama.app serves it on an NVIDIA GPU or the CPU. On Windows ARM64 with a Snapdragon NPU, GenieX serves it on the NPU, with `llama` on the CPU as the other path. Provisioning installs the server when it is missing, and nothing outside the app needs to be running.
+Pull requests that improve voice latency, hardware parity, memory, or live validation are welcome—surprise architecture is less welcome.  
 
-The **Models** panel chooses which model answers, from the chat models in the Hugging Face cache and the GenieX store, and downloads more from Hugging Face. Until one is chosen, `unsloth/Qwen3.5-2B-GGUF:Q4_K_M` answers. Settings come from the hardware and the model file, so a new model needs no configuration.
+> See [AGENTS.md](AGENTS.md).
 
-* * *
+## 🪪 License
+Distributed under the **MIT License** ([LICENSE](LICENSE)).  
 
-## 🎙️ Voice Reality
-
-Voice remains the primary objective. The project now has real voice infrastructure instead of a wish list with audio icons. Shared microphone handling, push-to-talk, wake monitoring, utterance segmentation, STT, TTS, desktop voice controls, resident follow-up, interruption behavior, and runtime diagnostics all exist in observable paths.
-
-What is validated or materially present:
-
-* push-to-talk and wake paths over a shared stream
-* resident voice invocation and bounded follow-up windows
-* barge-in/interruption handling and playback coordination
-* live voice tests for selected host paths
-* desktop resident voice proof paths
-* automated validation logs and garbage collection for repeatable proof
-* Windows AMD64 local voice paths (CPU by default on NVIDIA so the GPU stays dedicated to the LLM; DirectML where supported)
-* Windows ARM64 Qualcomm QNN STT and TTS paths
-* Linux voice and runtime paths where explicitly documented and validated — optimism sold separately
-
-What still needs work is the pleasant part: latency, timing, conversational smoothness, natural interruption, robustness, and the small matter of making it feel less like a stack of subsystems successfully pretending to be one organism.
-
-> Voice is not “done.” It is real enough now for the remaining work to become annoyingly measurable.
+> The British synthetic voice does not include an arc reactor or legal permission to blame the repo for decisions made after midnight.
 
 * * *
 
-## 🏃 Runtime and Hardware
-
-JARVISv7 treats hardware differences as architecture, not an embarrassing surprise to be patched later. Startup begins with profiling, provisioning, and readiness checks so runtime selection can be based on evidence instead of optimism.
-
-Host-class support means the framework is expected to define the configuration, provisioning, runtime profile, fallback, and skip/degraded behavior for each targeted class. Validation claims remain narrower: a path is proven only where it has been run on available hardware.
-
-Proven runtime posture:
-
-* Windows AMD64 is the most widely tested target, with CPU speech (NVIDIA GPU reserved for the LLM) and DirectML where supported.
-* Windows ARM64 is a first-class target, including validated Qualcomm QNN voice acceleration where supported.
-* Linux has defined and validated paths where recorded, with unvalidated paths kept explicit rather than implied.
-* All accelerator claims remain bounded by what has actually been proven.
-
-One accelerator needs effort outside repo automation: ARM64 QNN accelerated Whisper requires Qualcomm access and the corresponding binary download. It is not represented as part of the proven default stack.
-
-The technical helper doc is here when the hardware rabbit hole becomes unavoidable:
-
-* [docs/helpers/jarvis-arm-whisper.md](docs/helpers/jarvis-arm-whisper.md)
-
-Hardware acceleration is welcome. Hardware fan fiction is not.
-
-> Prove it, record it, then claim it. Preferably in that order.
-
-* * *
-
-## 💾 Memory and Continuity
-
-Every conversation is saved on this computer. JARVISv7 continues the last one on startup, the desktop lists the earlier ones to continue or delete, and the model can search all of them when asked about something said before.
-
-What it should always know about you lives in one short file, `data/profiles/default/memory.md`. It adds to it when you ask it to remember something, says what it saved, and you can edit it under **Your Jarvis** in Settings.
-
-> It remembers more than before. It does not yet have a soul. Please stop checking.
-
-* * *
-
-## ⚠️ Follow Up
-
-The main unanswered question is no longer what JARVIS should be. The answer is in [docs/ProjectVision.md](docs/ProjectVision.md): a local, voice-first, desktop-resident assistant that grows from a truthful runtime foundation into useful memory, governed action, reusable capability, and eventually opt-in agent behavior.
-
-The actual gaps are less theatrical and more useful:
-
-* improve real-time voice latency, endpointing, interruption, recovery, and conversational smoothness
-* strengthen desktop presence, interaction polish, settings clarity, and user-facing state visibility
-* keep durable notes about the operator beside the searchable conversations
-* introduce reusable instructions, prompts, and skills without turning them into hidden policy
-* establish honest tool execution, permissions, confirmations, cancellation, and audit behavior
-* support MCP connections, plugins, and integrations through recognizable reusable shapes
-* introduce agents only after tools, memory, permissions, and handoffs are proven beneath them
-* improve parity across defined host-class configurations without requiring every class to be on the desk at once
-* keep researched host-class wiring ready for validation, and reduce the number of places where “works” still requires a footnote
-
-That is not a small list. It is also not a reason to restart the project again, which is character development.
-
-> The roadmap is increasingly engineering work rather than philosophical fog. Inconvenient, but healthy.
-
-* * *
-
-## 🧩 Extending JARVIS: Skills, Tools, Integrations, Plugins, and Agents
-
-These are destination capabilities, not a file-by-file status list.
-
-The intended order matters:
-
-* instructions and reusable prompts make behavior repeatable
-* skills package bounded procedural knowledge
-* tools provide explicit executable actions
-* MCP connections and integrations expose external context and capability
-* plugins bundle reusable capability without owning the whole application
-* agents coordinate proven capabilities for larger, opt-in work
-
-The normal assistant must remain useful without any of them. Extensions should add capability, not establish a parallel government in the basement.
-
-> First make the assistant dependable. Then let it delegate.
-
-* * *
-
-## 🔁 What Changed From v6
-
-v6 showed that the voice-first assistant vision was achievable. It also showed that architecture without strong boundaries can become ambitious in the least helpful ways. v7 keeps the vision and adds discipline: acceptance criteria, written architecture rules, validation harnesses, explicit degraded states, hardware-aware provisioning, traceability, and less tolerance for “probably fine.”
-
-As a result, JARVISv7 places much greater emphasis on:
-
-* evidence-backed capability claims
-* hardware-aware setup before runtime selection
-* shared turn/session paths for text and voice
-* desktop as the durable surface
-* explicit policy, memory, and capability boundaries
-* defined host-class wiring first, validation claims recorded only where evidence exists
-* truthful degraded states when a feature is unavailable
-
-> That sounds less exciting, but turns out to be far more useful.
-
-* * *
-
-## 🤝 Contributions Welcome
-
-JARVIS has reached the stage where progress comes less from generating new ideas and more from executing existing ones consistently.
-
-Contributions are welcome, particularly those that:
-
-* improve voice interaction
-* improve memory and search of past conversations
-* reduce complexity and improve reliability
-* improve defined host-class configuration, fallback, and validation coverage
-* shape future agent boundaries without turning them into autonomous gremlins
-* improve architecture parity without pretending one machine represents the species
-* improve hardware and runtime coverage — donations remain suspiciously effective
-* improve live runtime validation instead of just making tests feel emotionally supportive
-* advance RAG, MCP, skills, tools, plugins, and agents without pretending they are already finished
-
-**BONUS POINTS:** solving real problems without introducing three new ones.  
-**DOUBLE BONUS POINTS:** documenting what actually happened instead of what would have been nice if it happened.
-
-> Pull requests are welcome. Surprise architecture is less welcome.  
-> The rules are stricter now. [AGENTS.md](AGENTS.md) is no longer a suggestion.
-
-* * *
-
-## 📜 License
-
-Distributed under the MIT License.
-
-Use it, modify it, learn from it, and improve it. The license does not include an arc reactor or legal permission to blame the repository for decisions made after midnight. A British synthetic voice may be the default. The accent is not part of the license. Just remember that experimental software occasionally behaves experimentally.
-
-> See [LICENSE](LICENSE) for the legally competent version.
-
-* * *
-
-## 🧱 Acknowledgments
-
-JARVISv7 did not appear fully formed. It accumulated through six earlier attempts, each of which solved something useful and uncovered something inconvenient.
+## 🧱 Lineage
 
 Built on the accumulated successes, mistakes, redesigns, overcorrections, and occasional moments of accidental competence from:
 
-* [**JARVISv1 (Just A Rough Very Incomplete Start)**](https://github.com/bentman/JARVISv1)  
+* [**JARVISv1** (Just A Rough Very Incomplete Start)](https://github.com/bentman/JARVISv1)  
   The beginning — many milestones, alpha nonetheless.
 
-* [**JARVISv2 (Just Almost Real Viable Intelligent System)**](https://github.com/bentman/JARVISv2)  
+* [**JARVISv2** (Just Almost Real Viable Intelligent System)](https://github.com/bentman/JARVISv2)  
   The first version that hinted this might actually be possible.
 
-* [**JARVISv3 (Just A Reliable Variant In Service)**](https://github.com/bentman/JARVISv3)  
+* [**JARVISv3** (Just A Reliable Variant In Service)](https://github.com/bentman/JARVISv3)  
   The version that introduced stability.
 
-* [**JARVISv4 (Just A Reimagined Version In Stabilization)**](https://github.com/bentman/JARVISv4)  
+* [**JARVISv4** (Just A Reimagined Version In Stabilization)](https://github.com/bentman/JARVISv4)  
   The version that introduced discipline.
 
-* [**JARVISv5 (Just A Runnable, Verified Iterative System)**](https://github.com/bentman/JARVISv5)  
+* [**JARVISv5** (Just A Runnable, Verified Iterative System)](https://github.com/bentman/JARVISv5)  
   The first version that behaved like a system — without voice.
 
-* [**JARVISv6 (Just Another Restart, Voice Included System)**](https://github.com/bentman/JARVISv6)  
+* [**JARVISv6** (Just Another Restart, Voice Included System)](https://github.com/bentman/JARVISv6)  
   The version that proved the vision could work and exposed what still needed to be fixed.
 
-* [**JARVISv7 (Jarvis Actually Runs, Very Independently Sometimes)**](README.md) << this one >>  
+* [**JARVISv7** (Jarvis Actually Runs, Very Independently Sometimes)](README.md) << this one >>  
   The version proving that "under construction" and "making progress" can, occasionally, be the same thing.
-
-* * *
-
-## 🧾 Bottom Line
-
-JARVISv7 is not finished. It is no longer imaginary either.
-
-There is a real desktop shell, a real local conversation path, real voice infrastructure, real hardware-aware runtime selection, real conversation and memory foundations, and enough validation to distinguish progress from decorative confidence.
-
-The destination remains ambitious. The foundation is finally substantial enough that building upward is more sensible than starting over.
 
 > Not magic. Not done. Definitely in progress.  
 > “Sometimes you gotta run before you can walk.” — Tony Stark

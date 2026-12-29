@@ -2,7 +2,7 @@
 
 JARVISv7 is a local-first, voice-first desktop assistant. The Python backend owns all behavior, hardware decisions, and state. The Tauri desktop only displays it.
 
-Follow the user's current instruction first, then the nearest `AGENTS.md`, then this file, then `docs/architecture.md`. If instructions conflict, or docs disagree with behavior, report it and take the narrowest safe path.
+Follow the user's current instruction first, then the nearest `AGENTS.md`, then this file, then `docs/OperationsGuide.md` (Appendix A). If instructions conflict, or docs disagree with behavior, report it and take the narrowest safe path.
 
 ## Hard limits
 
@@ -16,7 +16,7 @@ Follow the user's current instruction first, then the nearest `AGENTS.md`, then 
 
 ## Workflow
 
-1. Read the smallest relevant set of files, including any `AGENTS.md` in that folder. Read `docs/architecture.md` before changing how parts interact.
+1. Read the smallest relevant set of files, including any `AGENTS.md` in that folder. Read `docs/OperationsGuide.md` (Appendix A) before changing how parts interact.
 2. Confirm which host classes the change affects: `windows-amd64`, `windows-arm64`, `linux-amd64`, `linux-arm64`.
 3. Make only the requested or approved change.
 4. Run the smallest check that could prove it wrong.
@@ -46,15 +46,16 @@ Validator exit codes: `0` pass, `1` fail, `2` skipped, `3` environment not satis
 
 **Missing:** create it from the repo root when the task needs it. This is normal setup, so it needs no approval.
 
-1. Create: `py -3 -m venv backend\.venv` on Windows, `python3 -m venv backend/.venv` on Linux. Any Python 3.11 or newer works. Do not use `uv`, `conda`, or another location.
+1. Create: `py -3 -m venv backend\.venv` on Windows, `python3 -m venv backend/.venv` on Linux. 
+  - Any Python 3.11 or newer works. Do not use `uv`, `conda`, or another location.
 2. Upgrade pip: `<repo Python> -m pip install --upgrade pip`
-3. Set up: `<repo Python> scripts/bootstrap.py`
+3. Set up app: `<repo Python> scripts/bootstrap.py`
 
-**No Python 3.11 or newer on the host:** stop and ask. Do not install or replace a system Python.
+**Python >=3.11:** missing = stop and ask. Do not install or replace a system Python.
 
-**Broken or inconsistent:** stop and report the smallest repair. Do not delete, recreate, or hand-fix it without approval.
+**If anything is Broken or Inconsistent:** stop and report the smallest repair. Do not delete, recreate, or hand-fix it without approval.
 
-**Packages:** `scripts/provision.py install` is the only way to add or update them, and `verify` checks them.
+**Do not directly install Python Packages in `backend/.venv`:** `scripts/provision.py install` is the only way to add or update them, and `verify` checks them.
 
 ## Code
 
@@ -84,7 +85,7 @@ Validator exit codes: `0` pass, `1` fail, `2` skipped, `3` environment not satis
 
 ## Docs
 
-- When you change a rule in `docs/architecture.md`, edit it in the same change. Put rationale and history in commit messages.
+- When you change an architecture rule in `docs/OperationsGuide.md` (Appendix A), edit it in the same change. Put rationale and history in commit messages.
 - Do not create decision records, status logs, or per-change documents.
 - `docs/helpers/` holds an optional manual model preparation that is used only when its output is present. It is not a setup path; do not run, extend, or add to it unless asked.
 
