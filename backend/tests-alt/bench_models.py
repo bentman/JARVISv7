@@ -1,8 +1,10 @@
 """Model benchmark against JARVISv7's real TurnEngine + local serving stack.
 
+Works across Windows/Linux x64 (CUDA/CPU llama.cpp) and Windows ARM64 (GenieX NPU / llama fallback).
+
 Usage (from JARVISv7 repo root):
-    backend\\.venv\\Scripts\\python.exe -B backend\\tests-alt\\bench_models.py --skip nemotron --limit 3
-    backend\\.venv\\Scripts\\python.exe -B backend\\tests-alt\\bench_models.py --model qwen3-4b
+    Windows: backend\\.venv\\Scripts\\python.exe -B backend\\tests-alt\\bench_models.py --skip nemotron --limit 3
+    Linux:   backend/.venv/bin/python -B backend/tests-alt/bench_models.py --skip nemotron --limit 3
 
 Writes stdout and `reports/benchmarks/<YYYYMMDD_HHMMSS>_bench.log`.
 """
@@ -10,12 +12,12 @@ Writes stdout and `reports/benchmarks/<YYYYMMDD_HHMMSS>_bench.log`.
 from __future__ import annotations
 
 import argparse
+import platform
 import re
 import socket
 import sys
 import tempfile
 import time
-import urllib.request
 from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
@@ -33,11 +35,12 @@ from backend.app.core.settings import Settings, load_settings
 from backend.app.hardware.profiler import run_profiler
 from backend.app.models.library import list_local_models
 from backend.app.models.llm_profiles import resolve_llm_serve_profile
-from backend.app.runtimes.llm.local_runtime import LlamaCppLLM
+from backend.app.runtimes.llm.local_runtime import GenieXLLM, LlamaCppLLM, reply_timeout
 from backend.app.runtimes.stt.base import STTBase
 from backend.app.runtimes.tts.base import TTSBase
 from backend.app.services.llm_execution_coordinator import LLMExecutionCoordinator
 from backend.app.services.local_llm_sidecar import LocalLLMSidecarService
+from backend.app.services.local_llm_startup import _load_model, wait_for_llama_cpp_ready
 from backend.app.services.model_library import ModelLibrary
 from backend.app.services.search_service import SearchService
 from backend.app.services.secret_store import SecretStore
@@ -139,19 +142,55 @@ def free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def wait_for_health(sidecar: LocalLLMSidecarService, base_url: str, timeout_s: float = 30.0) -> bool:
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        if not sidecar.status().running:
-            return False
-        try:
-            with urllib.request.urlopen(f"{base_url}/health", timeout=2.0) as resp:
-                if resp.status == 200:
-                    return True
-        except Exception:
-            pass
-        time.sleep(0.2)
-    return False
+def start_model_server(
+    model_entry: object,
+    profile: HardwareProfile,
+    flags: CapabilityFlags,
+    settings: Settings,
+    library: ModelLibrary,
+    base_url: str,
+    *,
+    geniex_unavailable: str | None = None,
+) -> tuple[LocalLLMSidecarService | None, object | None, int | None, str | None]:
+    resolution = library.configure(
+        resolve_llm_serve_profile(
+            "voice_chat",
+            model_entry,
+            profile,
+            settings=settings,
+            flags=flags,
+            geniex_unavailable=geniex_unavailable,
+        )
+    )
+    resolution = replace(resolution, base_url=base_url)
+    if resolution.degraded_reason:
+        return None, resolution, None, f"SKIPPED (degraded): {resolution.degraded_reason}"
+
+    sidecar = LocalLLMSidecarService()
+    status = sidecar.start(resolution)
+    if not status.running:
+        reason = status.last_error or status.degraded_reason or "sidecar failed to start"
+        if resolution.server == "geniex":
+            sidecar.stop()
+            return start_model_server(
+                model_entry, profile, flags, settings, library, base_url, geniex_unavailable=reason
+            )
+        return sidecar, resolution, None, f"LOAD FAILED: {reason}"
+
+    ready, reason = wait_for_llama_cpp_ready(base_url, 90.0)
+    served_context: int | None = None
+    if ready:
+        served_context, reason = _load_model(resolution, sidecar)
+        ready = served_context is not None
+    if not ready:
+        sidecar.stop()
+        if resolution.server == "geniex":
+            return start_model_server(
+                model_entry, profile, flags, settings, library, base_url, geniex_unavailable=reason
+            )
+        return None, resolution, None, f"LOAD FAILED: {reason}"
+
+    return sidecar, resolution, served_context, None
 
 
 def _run_turn(engine: TurnEngine, spec: dict[str, object]) -> dict[str, object]:
@@ -185,7 +224,7 @@ def _run_turn(engine: TurnEngine, spec: dict[str, object]) -> dict[str, object]:
 
 
 def run_model_suite(
-    llm: LlamaCppLLM,
+    llm: LlamaCppLLM | GenieXLLM,
     settings: Settings,
     profile: HardwareProfile,
     flags: CapabilityFlags,
@@ -253,8 +292,9 @@ def main() -> int:
     if args.limit > 0:
         models = models[: args.limit]
 
+    accel = profile.gpu_name or getattr(profile, "npu_name", None) or "CPU"
     log(f"=== JARVISv7 Model Benchmark ({stamp}) ===")
-    log(f"Host: {profile.arch} | GPU: {profile.gpu_name} ({profile.gpu_vram_gb} GB) | Suite: {args.suite}")
+    log(f"Host: {platform.system().lower()}/{profile.arch} | Accel: {accel} | Suite: {args.suite}")
     log(f"Models ({len(models)}): {', '.join(m.model_id for m in models)}")
     log()
 
@@ -267,36 +307,33 @@ def main() -> int:
         log(f"--- {model.model_id} ---")
         port = free_port()
         base_url = f"http://127.0.0.1:{port}"
-        resolution = library.configure(
-            resolve_llm_serve_profile("voice_chat", model.entry, profile, settings=settings, flags=report.flags)
+        t_start = time.perf_counter()
+        sidecar, resolution, served_ctx, err = start_model_server(
+            model.entry, profile, report.flags, settings, library, base_url
         )
-        resolution = replace(resolution, base_url=base_url)
-        if resolution.degraded_reason:
-            log(f"  SKIPPED (degraded): {resolution.degraded_reason}")
+        load_s = round(time.perf_counter() - t_start, 2)
+        if err or sidecar is None or resolution is None:
+            if sidecar is not None:
+                sidecar.stop()
+            log(f"  {err or 'LOAD FAILED'} ({load_s}s)")
             continue
 
-        sidecar = LocalLLMSidecarService()
-        t_start = time.perf_counter()
         try:
-            status = sidecar.start(resolution)
-            if status.running:
-                wait_for_health(sidecar, base_url)
-            load_s = round(time.perf_counter() - t_start, 2)
             status = sidecar.status()
-            if not status.running:
-                log(f"  LOAD FAILED ({load_s}s): {status.last_error or status.degraded_reason}")
-                continue
+            ctx_size = served_ctx or int(resolution.launch.get("ctx_size") or 2048)
             log(
-                f"  ready in {load_s}s | ctx={resolution.launch.get('ctx_size')} "
-                f"| drafter={status.drafter_id or 'none'} "
+                f"  ready in {load_s}s | server={resolution.server} | accel={resolution.accelerator} "
+                f"| ctx={ctx_size} | drafter={status.drafter_id or 'none'} "
                 f"| moe_split={status.moe_split} (cache={status.moe_cache_mib} MiB)"
             )
-            llm = LlamaCppLLM(
+            generation = library.generation(model.model_id)
+            client_cls = GenieXLLM if resolution.server == "geniex" else LlamaCppLLM
+            llm = client_cls(
                 base_url=base_url,
                 model=resolution.server_model,
-                generation_defaults=library.generation(model.model_id),
-                timeout=180.0,
-                context_size=int(resolution.launch.get("ctx_size") or 2048),
+                generation_defaults=generation,
+                timeout=max(180.0, reply_timeout(generation)),
+                context_size=ctx_size,
             )
             try:
                 for res in run_model_suite(llm, settings, profile, report.flags, args.suite):
