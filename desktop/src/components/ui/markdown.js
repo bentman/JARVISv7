@@ -1,14 +1,5 @@
 // Minimal DOM-only Markdown renderer. Raw HTML is never parsed; it always renders as text.
-
-function safeHttpUrl(raw) {
-  try {
-    const url = new URL(raw);
-    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
-    return url.href;
-  } catch {
-    return null;
-  }
-}
+import { safeHttpUrl } from "./format.js";
 
 function appendInline(parent, text, openLink) {
   const pattern = /(\*\*([^*\n]+)\*\*|__([^_\n]+)__|\*([^*\n]+)\*|`([^`\n]+)`|\[([^\]]+)\]\(([^)\s]+)\))/g;

@@ -1,7 +1,7 @@
 import { ACTIVE_RUN_STATUSES, appendRunControls } from "./run-request.js";
 import { confirmDestructive } from "./ui/confirm.js";
 import { appendText, button, buttonRow, field, labeledValue, listRow, option, statusBadge } from "./ui/dom.js";
-import { errorMessage, humanize, isConflict, statusText } from "./ui/format.js";
+import { errorMessage, humanize, isConflict, safeHttpUrl, statusText } from "./ui/format.js";
 import { closeDisclosure, createPanelLifecycle, disclosure, messageRegion, renderPanelHeader, splitView } from "./ui/panel.js";
 import { VERB } from "./ui/vocabulary.js";
 
@@ -2000,15 +2000,7 @@ function renderDetail(state) {
       );
       if (state.oauth?.extensionId === detail.extension_id) {
         // The backend holds the verifier and state; the operator only carries the code back.
-        let authUrl = null;
-        try {
-          const parsed = new URL(state.oauth.url);
-          if (["http:", "https:"].includes(parsed.protocol) && !parsed.username && !parsed.password) {
-            authUrl = parsed.href;
-          }
-        } catch {
-          authUrl = null;
-        }
+        const authUrl = safeHttpUrl(state.oauth.url);
         if (authUrl) {
           const link = document.createElement("a");
           link.href = authUrl;

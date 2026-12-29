@@ -1,3 +1,12 @@
+import { safeHttpUrl } from "./ui/format.js";
+
+export const SEARCH_STAGE_LABELS = {
+  planning: "Planning web search",
+  searching: "Searching the web",
+  reading: "Reading sources",
+  synthesizing: "Writing reply from sources",
+};
+
 function sourceOrder(source) {
   const match = /\d+/.exec(String(source?.id || ""));
   return match ? Number(match[0]) : Number.MAX_SAFE_INTEGER;
@@ -9,20 +18,15 @@ export function renderSearchEvidence(container, evidence, openSource, onError) {
   sources.className = "search-sources";
   const ordered = [...evidence.sources].sort((a, b) => sourceOrder(a) - sourceOrder(b));
   for (const source of ordered) {
-    let url;
-    try {
-      url = new URL(source.url);
-    } catch {
-      continue;
-    }
-    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) continue;
+    const href = safeHttpUrl(source.url);
+    if (!href) continue;
     const link = document.createElement("a");
-    link.href = url.href;
-    link.textContent = `[${source.id}] ${source.title || url.hostname}`;
+    link.href = href;
+    link.textContent = `[${source.id}] ${source.title || new URL(href).hostname}`;
     link.title = `${source.basis === "page_excerpt" ? "Page excerpt" : "Search excerpt"} · ${source.retrieved_at || ""}`;
     link.addEventListener("click", (event) => {
       event.preventDefault();
-      Promise.resolve(openSource(url.href)).catch(onError);
+      Promise.resolve(openSource(href)).catch(onError);
     });
     sources.appendChild(link);
   }
@@ -61,9 +65,8 @@ export function createSearchStatus({ label, stopButton, cancelSearch, onError })
       }
       const stopping = active.cancel_requested || requested.has(`${active.session_id}:${active.turn_id}`);
       stopButton.disabled = stopping;
-      const stages = { planning: "Preparing search", searching: "Searching", reading: "Reading sources", synthesizing: "Preparing answer" };
       const attempts = (active.attempts || []).map((item) => `${item.provider}: ${item.status}`).join("; ");
-      label.textContent = stopping ? "Stopping search…" : [stages[active.stage] || "Preparing answer", active.current_provider, attempts].filter(Boolean).join(" · ");
+      label.textContent = stopping ? "Stopping search…" : [SEARCH_STAGE_LABELS[active.stage] || SEARCH_STAGE_LABELS.synthesizing, active.current_provider, attempts].filter(Boolean).join(" · ");
     },
   };
 }

@@ -17,7 +17,7 @@ import { createAdvancedPanelCoordinator } from "./components/advanced-panel.js";
 import { createDesktopState } from "./components/desktop-state.js";
 import { renderWakeStatus } from "./components/wake-indicator.js";
 import { createDesktopPolling } from "./components/desktop-polling.js";
-import { createSearchStatus } from "./components/search-evidence.js";
+import { SEARCH_STAGE_LABELS, createSearchStatus } from "./components/search-evidence.js";
 import { createConversation } from "./components/conversation.js";
 import { createConversationList } from "./components/conversation-list.js";
 
@@ -332,7 +332,6 @@ let lastSeenTurnCount = null;
 let shownSessionId = null;
 let loadedContextWindow = null;
 let latestContextUsage = null;
-let modelSelectPendingRestart = false;
 let backendRestarting = false;
 const conversationList = createConversationList({
   listEl: document.querySelector("#conversation-list"),
@@ -367,12 +366,6 @@ function setTextEntryEnabled(enabled) {
   inputEl.disabled = !enabled;
 }
 
-const SEARCH_STAGE_LINES = {
-  planning: "Planning web search…",
-  searching: "Searching the web…",
-  reading: "Reading sources…",
-  synthesizing: "Writing reply from sources…",
-};
 const PRESENCE_LINES = {
   listening: "Listening…",
   transcribing: "Transcribing speech…",
@@ -394,9 +387,9 @@ function presenceLabel(state, activeSearch = null) {
   if (activeSearch && !["complete", "cancelled"].includes(activeSearch.stage)) {
     if (activeSearch.cancel_requested) return "Stopping search…";
     if (activeSearch.stage === "searching" && activeSearch.current_provider) {
-      return `Searching the web (${activeSearch.current_provider})…`;
+      return `${SEARCH_STAGE_LABELS.searching} (${activeSearch.current_provider})…`;
     }
-    if (SEARCH_STAGE_LINES[activeSearch.stage]) return SEARCH_STAGE_LINES[activeSearch.stage];
+    if (SEARCH_STAGE_LABELS[activeSearch.stage]) return `${SEARCH_STAGE_LABELS[activeSearch.stage]}…`;
   }
   const stage = PRESENCE_BY_STATE[state];
   return stage ? PRESENCE_LINES[stage] : "";
@@ -494,7 +487,6 @@ function renderModelSelector(payload) {
       modelSelectEl.replaceChildren(opt);
     }
     modelSelectEl.disabled = true;
-    modelSelectPendingRestart = false;
     if (modelRestartButton) modelRestartButton.hidden = true;
     return;
   }
@@ -517,10 +509,11 @@ function renderModelSelector(payload) {
       : models[0].model_id;
   if (modelSelectEl.value !== selected) modelSelectEl.value = selected;
   modelSelectEl.disabled = false;
-  modelSelectPendingRestart = Boolean(
-    payload.selected_model_id && payload.loaded_model_id && payload.selected_model_id !== payload.loaded_model_id,
-  );
-  if (modelRestartButton) modelRestartButton.hidden = !modelSelectPendingRestart;
+  if (modelRestartButton) {
+    modelRestartButton.hidden = !(
+      payload.selected_model_id && payload.loaded_model_id && payload.selected_model_id !== payload.loaded_model_id
+    );
+  }
 }
 
 async function refreshModelSelector() {
@@ -1015,11 +1008,8 @@ if (modelSelectEl) {
       if (result.restart_required) {
         markRestartRequired("llm");
         updateSettingsRestartRequired(true);
-        modelSelectPendingRestart = true;
-      } else {
-        modelSelectPendingRestart = false;
       }
-      if (modelRestartButton) modelRestartButton.hidden = !modelSelectPendingRestart;
+      if (modelRestartButton) modelRestartButton.hidden = !result.restart_required;
       await refreshModelSelector();
     } catch (error) {
       showError(errorMessage(error));
@@ -1037,7 +1027,6 @@ if (modelRestartButton) {
     modelRestartButton.textContent = "Restarting…";
     try {
       await applySavedChanges();
-      await refreshModelSelector();
     } catch (error) {
       showError(errorMessage(error));
     } finally {

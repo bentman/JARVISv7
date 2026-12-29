@@ -87,3 +87,13 @@ const STATUS_STATE = {
 export function statusState(status) {
   return STATUS_STATE[status] || "idle";
 }
+
+export function safeHttpUrl(raw) {
+  try {
+    const url = new URL(raw);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
