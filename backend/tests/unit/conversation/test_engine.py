@@ -12,48 +12,11 @@ from backend.app.artifacts.storage import read_turn_artifact
 from backend.app.conversation.engine import TurnEngine, TurnResult
 from backend.app.conversation.session_manager import SessionManager
 from backend.app.conversation.states import ConversationState
-from backend.app.runtimes.llm.base import LLMBase
 from backend.app.runtimes.stt.barge_in import BargeInDetector
-from backend.app.runtimes.stt.base import STTBase
-from backend.app.runtimes.tts.base import TTSBase
+from backend.tests.fakes import StubLLM as FakeLLM, StubSTT as FakeSTT, StubTTS as FakeTTS
 
 SILENCE = np.zeros(8, dtype=np.float32)
 SPEECH = np.full(8, 0.1, dtype=np.float32)
-
-
-class FakeSTT(STTBase):
-    def __init__(self, transcript: str = "hello world", error: Exception | None = None) -> None:
-        super().__init__(device="cpu", model_path=Path("unused"))
-        self.transcript = transcript
-        self.error = error
-
-    def transcribe(self, audio: np.ndarray, sample_rate: int) -> str:
-        if self.error is not None:
-            raise self.error
-        return self.transcript
-
-    def is_available(self) -> bool:
-        return True
-
-
-class FakeTTS(TTSBase):
-    def __init__(self, *, available: bool = True, error: Exception | None = None) -> None:
-        super().__init__(device="cpu", model_path=Path("unused"))
-        self.available = available
-        self.error = error
-        self.synthesized_texts: list[str] = []
-
-    def synthesize(self, text: str) -> np.ndarray:
-        self.synthesized_texts.append(text)
-        if self.error is not None:
-            raise self.error
-        return np.array([0.0, 0.1, -0.1], dtype=np.float32)
-
-    def sample_rate(self) -> int:
-        return 24000
-
-    def is_available(self) -> bool:
-        return self.available
 
 
 class StreamingTTS(FakeTTS):
@@ -76,25 +39,6 @@ class StreamingTTS(FakeTTS):
             time.sleep(0.005)
         if self.error is not None:
             raise self.error
-
-
-class FakeLLM(LLMBase):
-    def __init__(self, response: str = "ready", error: Exception | None = None) -> None:
-        self.response = response
-        self.error = error
-        self.prompts: list[str] = []
-
-    def generate(self, prompt: str, **kwargs: object) -> str:
-        self.prompts.append(prompt)
-        if self.error is not None:
-            raise self.error
-        return self.response
-
-    def is_available(self) -> bool:
-        return True
-
-    def runtime_name(self) -> str:
-        return "fake"
 
 
 class FakePlayback:
@@ -387,3 +331,21 @@ def test_a_streamed_reply_is_heard_before_all_of_it_is_synthesized(tmp_path):
     assert (result.final_state, result.tts_output_device) == (ConversationState.IDLE, "7: USB headset")
     assert {"tts_synth_ms", "playback_ms"} <= set(result.phase_durations_ms)
     assert manager.turn_artifacts[0].response_text == "ready"
+
+
+def test_text_turn_records_phase_duration_reasoning_and_context_usage(tmp_path):
+    manager = _manager(tmp_path)
+    llm = FakeLLM()
+    llm.last_reasoning = "Thought carefully."
+    llm.last_usage = {"prompt_tokens": 100, "completion_tokens": 25, "total_tokens": 125}
+
+    result = _engine(llm=llm, session_manager=manager).run_text_turn("hello")
+
+    assert "llm_ms" in result.phase_durations_ms
+    assert "total_voice_turn_ms" not in result.phase_durations_ms
+    assert result.reasoning == "Thought carefully."
+    assert result.context_usage["prompt_tokens"] == 100
+    assert result.context_usage["context_window"] == llm.context_window()
+    artifact = manager.turn_artifacts[0]
+    assert artifact.reasoning_trace_metadata == {"text": "Thought carefully.", "chars": len("Thought carefully.")}
+    assert artifact.runtime_context["context_usage"] == result.context_usage

@@ -134,39 +134,33 @@ test("A timeout or cancellation can leave the backend unable to tell whether a c
   );
 });
 
-test("operation labels must name discover, invoke, read, and get prompt", async () => {
+test("operation labels, kinds, short names, and run timestamps format correctly", async () => {
   assert.equal(operationDisplayName({ name: "discover" }), "Discover tools and resources");
   assert.equal(operationDisplayName({ name: "tool:get_forecast" }), "tool:get_forecast");
   assert.equal(operationSubmitLabel({ name: "discover" }), "Discover");
   assert.equal(operationSubmitLabel({ name: "tool:get_forecast" }), "Invoke");
-  assert.equal(operationSubmitLabel({ name: "resource:file:///notes.txt" }), "Read", "a resource has no arguments to fill in, so it is read, not invoked");
+  assert.equal(operationSubmitLabel({ name: "resource:file:///notes.txt" }), "Read");
   assert.equal(operationSubmitLabel({ name: "prompt:summarize" }), "Get prompt");
-  assert.equal(operationSubmitLabel({ name: "run" }), "Invoke", "a non-MCP operation keeps the generic verb");
-});
+  assert.equal(operationSubmitLabel({ name: "run" }), "Invoke");
 
-test("extension run start times must format for display", async () => {
   assert.equal(formatRunStarted(null), "—");
-  assert.equal(formatRunStarted("not a date"), "not a date", "an unparseable timestamp must still display something rather than \"Invalid Date\"");
+  assert.equal(formatRunStarted("not a date"), "not a date");
   assert.equal(
     formatRunStarted("2026-09-08T10:32:00.000Z"),
     new Date("2026-09-08T10:32:00.000Z").toLocaleTimeString(),
   );
-});
 
-test("a non-MCP operation must not be miscategorized", async () => {
   assert.equal(operationKind({ name: "discover" }), "discover");
   assert.equal(operationKind({ name: "tool:get_forecast" }), "tool");
   assert.equal(operationKind({ name: "resource:file:///notes.txt" }), "resource");
   assert.equal(operationKind({ name: "prompt:summarize" }), "prompt");
-  assert.equal(operationKind({ name: "run" }), "other", "a non-MCP operation must not be miscategorized");
-  assert.equal(operationKind({ name: "prompt" }), "other", "an ACP operation literally named prompt must not collide with the MCP prompt group");
-});
+  assert.equal(operationKind({ name: "run" }), "other");
+  assert.equal(operationKind({ name: "prompt" }), "other");
 
-test("only the first colon marks the group prefix", async () => {
   assert.equal(operationShortLabel({ name: "tool:get_forecast" }), "get_forecast");
-  assert.equal(operationShortLabel({ name: "resource:file:///notes.txt" }), "file:///notes.txt", "only the first colon marks the group prefix");
+  assert.equal(operationShortLabel({ name: "resource:file:///notes.txt" }), "file:///notes.txt");
   assert.equal(operationShortLabel({ name: "prompt:summarize" }), "summarize");
-  assert.equal(operationShortLabel({ name: "run" }), "run", "a non-grouped operation keeps its plain display name");
+  assert.equal(operationShortLabel({ name: "run" }), "run");
 });
 
 test("Discovered tools, resources, and prompts must render as separate labeled groups, not one flat \"Operations\"...", async () => {
@@ -866,40 +860,21 @@ test("a closed session is not shown as ready from the cached discovery health", 
   done();
 });
 
-test("The \"Forget authorization\" control only appears once authorized - there is nothing to forget before then,...", async () => {
-  // The "Forget authorization" control only appears once authorized - there is nothing to
-  // forget before then, and Connect/Reconnect already cover that state.
-  const { container, panel, done } = mountExtensionsPanel({
-    getExtensionDetail: async () => ({ extension_id: "mcp:probe", family: "mcp", state: "enabled" }),
-    getExtensionRuntime: async () => ({ operations: [], snapshot: null }),
-    getExtensionRuns: async () => ({ runs: [] }),
-    getExtensionOauth: async () => ({ configured: true, authorized: true }),
-  });
-  await panel.open();
-  await panel.controller.selectExtension("mcp:probe");
-
-  const authorizedButtons = findElements(container, (node) => node.tagName === "button").map((node) => node.textContent);
-  assert.ok(authorizedButtons.includes("Forget authorization"), "an authorized OAuth connection must offer to forget its authorization");
-  assert.ok(authorizedButtons.includes("Reconnect"), "an authorized connection still offers Reconnect, distinct from forgetting authorization");
-
-  done();
-});
-
-test("an unauthorized OAuth connection has no stored authorization to forget", async () => {
-  const { container, panel, done } = mountExtensionsPanel({
-    getExtensionDetail: async () => ({ extension_id: "mcp:probe", family: "mcp", state: "enabled" }),
-    getExtensionRuntime: async () => ({ operations: [], snapshot: null }),
-    getExtensionRuns: async () => ({ runs: [] }),
-    getExtensionOauth: async () => ({ configured: true, authorized: false }),
-  });
-  await panel.open();
-  await panel.controller.selectExtension("mcp:probe");
-
-  const unauthorizedButtons = findElements(container, (node) => node.tagName === "button").map((node) => node.textContent);
-  assert.ok(!unauthorizedButtons.includes("Forget authorization"), "an unauthorized OAuth connection has no stored authorization to forget");
-  assert.ok(unauthorizedButtons.includes("Connect"));
-
-  done();
+test("Forget authorization appears only when OAuth is authorized", async () => {
+  for (const authorized of [true, false]) {
+    const { container, panel, done } = mountExtensionsPanel({
+      getExtensionDetail: async () => ({ extension_id: "mcp:probe", family: "mcp", state: "enabled" }),
+      getExtensionRuntime: async () => ({ operations: [], snapshot: null }),
+      getExtensionRuns: async () => ({ runs: [] }),
+      getExtensionOauth: async () => ({ configured: true, authorized }),
+    });
+    await panel.open();
+    await panel.controller.selectExtension("mcp:probe");
+    const buttons = findElements(container, (node) => node.tagName === "button").map((node) => node.textContent);
+    assert.equal(buttons.includes("Forget authorization"), authorized);
+    assert.ok(buttons.includes(authorized ? "Reconnect" : "Connect"));
+    done();
+  }
 });
 
 test("Completing without a started flow must not invent a state value", async () => {
@@ -1141,18 +1116,15 @@ test("An operator can scope a new connection to specific tools/resources/prompts
   }, "a blank allowlist field must be omitted, not sent as an empty array");
 });
 
-test("an empty item between commas must be dropped", async () => {
+test("parseAllowlist and parseCommandLines drop empty entries", async () => {
   assert.deepEqual(parseAllowlist("a, b ,  c"), ["a", "b", "c"]);
   assert.deepEqual(parseAllowlist(""), []);
   assert.deepEqual(parseAllowlist(null), []);
-  assert.deepEqual(parseAllowlist("a,,b"), ["a", "b"], "an empty item between commas must be dropped");
-});
-
-test("a blank line between tokens must be dropped", async () => {
+  assert.deepEqual(parseAllowlist("a,,b"), ["a", "b"]);
   assert.deepEqual(parseCommandLines("python3\n-m\nscripts.changelog"), ["python3", "-m", "scripts.changelog"]);
   assert.deepEqual(parseCommandLines(""), []);
   assert.deepEqual(parseCommandLines(null), []);
-  assert.deepEqual(parseCommandLines("python3\n\n-m\n"), ["python3", "-m"], "a blank line between tokens must be dropped");
+  assert.deepEqual(parseCommandLines("python3\n\n-m\n"), ["python3", "-m"]);
 });
 
 test("An operator can add a governed local tool without hand-editing YAML, the same governed capability path...", async () => {

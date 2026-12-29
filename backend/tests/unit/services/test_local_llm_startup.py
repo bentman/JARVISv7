@@ -13,6 +13,7 @@ from backend.app.services import geniex_server, local_llm_startup
 from backend.app.services.local_llm_startup import prepare_managed_local_llm
 from backend.app.services.model_library import ModelLibrary
 from backend.app.services.secret_store import SecretStore
+from backend.tests.fakes import make_sidecar_stub
 from backend.tests.unit.models.test_library import write_gguf
 
 
@@ -142,19 +143,18 @@ def test_prepare_managed_local_llm_falls_back_to_llama_when_geniex_fails(
             served_model="org/model-GGUF:Q4_K_M" if geniex else None,
         )
 
-    class FakeSidecar:
-        def start(self, resolution):
-            running = resolution.server != "geniex"
-            return SimpleNamespace(running=running, degraded_reason=None, last_error=None if running else failure)
-
-        def stop(self):
-            return None
-
-        def status(self):
-            return None
-
     monkeypatch.setattr(local_llm_startup, "resolve_llm_serve_profile", fake_resolve)
-    monkeypatch.setattr(local_llm_startup, "LocalLLMSidecarService", FakeSidecar)
+    monkeypatch.setattr(
+        local_llm_startup,
+        "LocalLLMSidecarService",
+        make_sidecar_stub(
+            lambda resolution: SimpleNamespace(
+                running=resolution.server != "geniex",
+                degraded_reason=None,
+                last_error=None if resolution.server != "geniex" else failure,
+            )
+        ),
+    )
     monkeypatch.setattr(local_llm_startup, "load_llama_model", lambda *_args: (4096, "model loaded"))
 
     startup = prepare_managed_local_llm(
@@ -184,19 +184,17 @@ def test_a_drafter_the_server_cannot_load_leaves_the_model_answering_alone(monke
     )
     started: list[str | None] = []
 
-    class FakeSidecar:
-        def start(self, resolution):
-            started.append(resolution.drafter and resolution.drafter.drafter_id)
-            return SimpleNamespace(running=True, degraded_reason=None, last_error=None, drafter_id=started[-1])
-
-        def stop(self):
-            return None
-
-        def status(self):
-            return None
-
     monkeypatch.setattr(local_llm_startup, "resolve_llm_serve_profile", lambda *_args, **_kwargs: resolution)
-    monkeypatch.setattr(local_llm_startup, "LocalLLMSidecarService", FakeSidecar)
+    monkeypatch.setattr(
+        local_llm_startup,
+        "LocalLLMSidecarService",
+        make_sidecar_stub(
+            lambda resolution: (
+                started.append(resolution.drafter and resolution.drafter.drafter_id)
+                or SimpleNamespace(running=True, degraded_reason=None, last_error=None, drafter_id=started[-1])
+            )
+        ),
+    )
     monkeypatch.setattr(
         local_llm_startup, "load_llama_model", lambda *_args: (None, "bad head") if started[-1] else (8192, "loaded")
     )

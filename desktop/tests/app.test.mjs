@@ -841,3 +841,64 @@ test("Your Jarvis must show the profile, save an edit to its memory, and keep th
     app.close();
   }
 });
+
+test("model selector, context usage, reasoning toggle, and Markdown replies must reflect backend state", async () => {
+  let selected = "m1";
+  let loaded = "m1";
+  const app = await started({
+    responses: {
+      get_local_models: () => ({
+        models: [
+          { model_id: "m1", title: "Granite", quantization: "Q4_K_M" },
+          { model_id: "m2", title: "Qwen", quantization: "Q6_K" },
+        ],
+        selected_model_id: selected,
+        loaded_model_id: loaded,
+        loaded_context: 49152,
+      }),
+      choose_local_model: ({ modelId }) => {
+        selected = modelId;
+        return { restart_required: selected !== loaded };
+      },
+      start_backend: () => {
+        loaded = selected;
+        return { session_id: "session-1", turn_count: 0, diagnostics: {} };
+      },
+      submit_text: {
+        turn_id: "t-md",
+        session_id: "session-1",
+        final_state: "IDLE",
+        reasoning: "Step-by-step thought",
+        context_usage: { prompt_tokens: 1000, completion_tokens: 200, total_tokens: 1200, context_window: 49152 },
+        response_text: "1. **First**\n\n1. **Second**\n\n| Col | Val |\n| :--- | ---: |\n| **Key** | a\\|b |\n\n> Quoted *note*",
+      },
+    },
+  });
+  try {
+    await app.until(() => !app.$("#conversation-model-select").disabled, "model selector loaded");
+    assert.equal(app.$("#conversation-model-select").value, "m1");
+    assert.equal(text(app, "#context-usage"), "0 / 49K");
+    assert.equal(app.$("#conversation-model-restart").hidden, true);
+
+    app.$("#text-input").value = "check";
+    app.$("#text-form").dispatchEvent(new app.window.Event("submit", { cancelable: true }));
+    await app.until(() => text(app, "#context-usage") === "1.2K / 49K (2%)", "context meter updated");
+
+    const reply = app.$("#conversation-log .message.assistant");
+    const reasoning = reply.querySelector("details.turn-reasoning");
+    assert.equal(reasoning.open, false);
+    assert.equal(reasoning.querySelector("pre").textContent, "Step-by-step thought");
+    assert.equal(reply.querySelector("ol").children.length, 2, "loose ordered lists must stay one <ol>");
+    assert.equal(reply.querySelector("table tbody td:nth-child(2)").textContent, "a|b");
+    assert.equal(reply.querySelector("blockquote em").textContent, "note");
+
+    app.$("#conversation-model-select").value = "m2";
+    app.$("#conversation-model-select").dispatchEvent(new app.window.Event("change"));
+    await app.until(() => !app.$("#conversation-model-restart").hidden, "restart button shown");
+    app.$("#conversation-model-restart").click();
+    await app.until(() => loaded === "m2" && app.$("#conversation-model-restart").hidden && text(app, "#startup-state") === "Ready", "smooth restart");
+    assert.ok(app.$("#error-panel").classList.contains("hidden"), "restart must not flash poll errors");
+  } finally {
+    app.close();
+  }
+});

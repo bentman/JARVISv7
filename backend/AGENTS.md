@@ -25,6 +25,7 @@ Behavior belongs to the layer that owns it, never to a script, prompt, route han
 - Put cross-device checks in `tests/runtime/acceleration_matrix/`. Do not repeat per-family assertions there or add per-family device matrices elsewhere.
 - Use only markers declared in `pyproject.toml`; pytest rejects others.
 - Use the skip flags and fixtures in `tests/conftest.py`. Do not detect hardware inside a test.
+- Reuse `tests/fakes.py` (`StubSTT`, `StubTTS`, `StubLLM`, `make_sidecar_stub`) only when injecting runtime boundaries; avoid adding new fake classes unless necessary.
 - `live` tests need `JARVISV7_LIVE_TESTS=true`. Run or repair them only when the task changes runtime or hardware paths.
 
 ## Validation

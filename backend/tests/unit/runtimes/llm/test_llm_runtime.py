@@ -279,3 +279,31 @@ def test_geniex_prompt_that_overflows_the_context_is_an_error():
 
     with pytest.raises(RuntimeError, match="130 tokens but the context holds 100"):
         llm.generate("too long")
+
+
+def test_llama_captures_usage_reasoning_and_scales_timeout_for_max_tokens(server: _Server) -> None:
+    allowed: list[float] = []
+    runtime = LlamaCppLLM(base_url=server.url, timeout=7.0, context_size=8192)
+    runtime.client.event_hooks = {"request": [lambda sent: allowed.append(sent.extensions["timeout"]["read"])]}
+    server.replies[_LLAMA_CHAT] = {
+        "choices": [{"message": {"reasoning_content": "plan", "content": "answer"}}],
+        "usage": {"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150},
+    }
+    assert runtime.generate("hi", max_tokens=2048) == "answer"
+    assert runtime.last_reasoning == "plan"
+    assert runtime.last_usage == {"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150}
+    assert allowed[0] >= 204.8
+
+    server.replies[_LLAMA_CHAT] = {
+        "choices": [{"message": {"content": "<think>inline thought</think>\nvisible"}}],
+        "usage": {"prompt_tokens": 50, "completion_tokens": 10},
+    }
+    assert runtime.generate("hi") == "visible"
+    assert runtime.last_reasoning == "inline thought"
+    assert runtime.last_usage["total_tokens"] == 60
+
+
+def test_geniex_streamed_reasoning_is_captured():
+    llm, _sent = _geniex_reply({"reasoning_content": "step "}, {"reasoning_content": "1"}, {"content": "done"})
+    assert llm.generate("think?") == "done"
+    assert llm.last_reasoning == "step 1"

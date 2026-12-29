@@ -1,13 +1,6 @@
 from __future__ import annotations
 
-import importlib
-
-
-def _load_psutil():
-    try:
-        return importlib.import_module("psutil")
-    except Exception:
-        return None
+from backend.app.hardware.detectors import _load_psutil
 
 
 def _bytes_to_gb(value: int | float | None) -> float | None:

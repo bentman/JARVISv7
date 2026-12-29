@@ -1,15 +1,9 @@
 from __future__ import annotations
 
-import importlib
 import os
 import platform
 
-
-def _load_psutil():
-    try:
-        return importlib.import_module("psutil")
-    except Exception:
-        return None
+from backend.app.hardware.detectors import _load_psutil
 
 
 def normalize_arch(machine: str | None) -> str:

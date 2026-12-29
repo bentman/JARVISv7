@@ -29,22 +29,7 @@ class _TTS:
         return False
 
 
-class _LLM(LLMBase):
-    device = "cpu"
-    reason = "server refused the connection"
-    available = True
-    answers = True
-
-    def runtime_name(self) -> str:
-        return "small-llm"
-
-    def is_available(self) -> bool:
-        return self.available
-
-    def generate(self, prompt: str, **kwargs: object) -> str:
-        if not self.answers:
-            raise RuntimeError("the model stopped")
-        return "a short answer"
+from backend.tests.fakes import StubLLM
 
 
 class _Sidecar:
@@ -56,7 +41,7 @@ class _Sidecar:
 
 @pytest.fixture
 def llm() -> _LLM:
-    return _LLM()
+    return StubLLM("a short answer", name="small-llm", device="cpu", reason="server refused the connection", answers=True)
 
 
 @pytest.fixture

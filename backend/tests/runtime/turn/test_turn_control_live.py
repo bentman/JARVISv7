@@ -8,7 +8,7 @@ import pytest
 from backend.app.conversation.engine import TurnEngine
 from backend.app.conversation.states import ConversationState
 from backend.app.runtimes.llm.local_runtime import LlamaCppLLM
-from backend.app.runtimes.stt.base import STTBase
+from backend.tests.fakes import StubSTT
 from backend.app.runtimes.stt.onnx_whisper_runtime import OnnxWhisperRuntime
 from backend.app.runtimes.tts.tts_runtime import NullTTSRuntime
 from backend.tests.conftest import (
@@ -18,17 +18,6 @@ from backend.tests.conftest import (
 )
 
 FIXTURE_PATH = Path(__file__).resolve().parents[2] / "fixtures" / "hello_world.wav"
-
-
-class UnusedSTT(STTBase):
-    def __init__(self) -> None:
-        super().__init__(device="cpu", model_path=Path("unused"))
-
-    def transcribe(self, audio: np.ndarray, sample_rate: int) -> str:
-        raise AssertionError("text turn must not call STT")
-
-    def is_available(self) -> bool:
-        return False
 
 
 def _load_mono_pcm16_wav(path: Path) -> tuple[np.ndarray, int]:
@@ -65,7 +54,7 @@ def _live_llama_cpp_runtime(live_llama_cpp_sidecar) -> LlamaCppLLM:
 
 def _text_engine(llm: LlamaCppLLM) -> TurnEngine:
     return TurnEngine(
-        stt=UnusedSTT(),
+        stt=StubSTT(error=AssertionError("text turn must not call STT"), available=False),
         tts=NullTTSRuntime(reason="not used by text turn"),
         llm=llm,
     )

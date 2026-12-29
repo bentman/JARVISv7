@@ -1,25 +1,11 @@
 from __future__ import annotations
 
-import importlib
 import platform
-import subprocess
 from pathlib import Path
 
+from backend.app.hardware.detectors import _load_psutil, _run_command
+
 _LAPTOP_CHASSIS_TYPES = {8, 9, 10, 11, 12, 14, 18, 21, 30, 31, 32}
-
-
-def _load_psutil():
-    try:
-        return importlib.import_module("psutil")
-    except Exception:
-        return None
-
-
-def _run_command(command: list[str]) -> str:
-    completed = subprocess.run(command, capture_output=True, text=True, check=False)
-    if completed.returncode != 0:
-        return ""
-    return (completed.stdout or completed.stderr or "").strip()
 
 
 def _detect_device_class(os_name: str) -> str:

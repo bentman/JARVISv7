@@ -9,21 +9,10 @@ from backend.app.actions.contracts import CapabilityDescriptor
 from backend.app.api.routes.agents import router
 from backend.app.conversation.engine import TurnEngine
 from backend.app.conversation.session_manager import SessionManager
-from backend.app.runtimes.llm.base import LLMBase
 from backend.app.services.capability_service import CapabilityService, build_agent_handlers
+from backend.tests.fakes import StubLLM
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-
-
-class FailingModel(LLMBase):
-    def generate(self, prompt: str, **kwargs: object) -> str:
-        raise RuntimeError("provider unavailable")
-
-    def is_available(self) -> bool:
-        return True
-
-    def runtime_name(self) -> str:
-        return "failing-model"
 
 
 @pytest.mark.parametrize(
@@ -42,7 +31,7 @@ def test_a_prompt_the_agent_could_not_answer_says_why(
         observe=lambda: CapabilityObservation(agents=tuple(registry.to_capability_records()))
     )
     engine = TurnEngine(
-        stt=None, tts=None, llm=FailingModel(),
+        stt=None, tts=None, llm=StubLLM(name="failing-model", error=RuntimeError("provider unavailable")),
         session_manager=SessionManager(
             turns_base_dir=tmp_path / "turns", sessions_base_dir=tmp_path / "sessions"
         ),

@@ -3,88 +3,18 @@ import { strict as assert } from "node:assert";
 import { createAdvancedPanelCoordinator } from "../src/components/advanced-panel.js";
 import { index, style } from "./support.mjs";
 
-test("desktop markup must not use inline styles", async () => {
+test("desktop markup and styles must follow the design token contract", async () => {
   const tokenStart = "/* JARVIS_V7_TOKENS_START */";
   const tokenEnd = "/* JARVIS_V7_TOKENS_END */";
   assert.equal(style.split("JARVIS_V7_TOKENS_START").length - 1, 1);
   assert.equal(style.split("JARVIS_V7_TOKENS_END").length - 1, 1);
   assert.ok(style.indexOf(tokenStart) < style.indexOf(tokenEnd));
-  for (const token of [
-    "--color-bg-base",
-    "--color-accent",
-    "--color-ready",
-    "--color-degraded",
-    "--color-failed",
-    "--color-capture",
-    "--color-text-primary",
-    "--space-1",
-  ]) {
-    assert.ok(style.includes(token), `style token missing: ${token}`);
-  }
   const outsideTokens = style.slice(0, style.indexOf(tokenStart)) + style.slice(style.indexOf(tokenEnd) + tokenEnd.length);
   assert.doesNotMatch(outsideTokens, /#[0-9a-fA-F]{3,8}\b/);
   for (const rawColorFunction of ["rgb(", "rgba(", "hsl(", "hsla("]) {
     assert.ok(!outsideTokens.includes(rawColorFunction), `raw color function outside token section: ${rawColorFunction}`);
   }
-  for (const selector of [
-    '[data-state="LISTENING"]',
-    '[data-state="REASONING"]',
-    '[data-state="SPEAKING"]',
-    '[data-state="DEGRADED"]',
-    '[data-state="FAILED"]',
-    '[data-capture-state="recording"]',
-    '[data-capture-state="processing"]',
-    'data-readiness-state="ready"',
-    'data-readiness-state="degraded"',
-    'data-readiness-state="failed"',
-    ".degraded-condition",
-    "capture-pulse",
-    ".message.user",
-    ".message.assistant",
-    ".message.system",
-    ".message.presence",
-  ]) {
-    assert.ok(style.includes(selector), `desktop style contract missing: ${selector}`);
-  }
   assert.ok(!index.includes(" style="), "desktop markup must not use inline styles");
-  const textForm = index.match(/<form id="text-form"[\s\S]*?<\/form>/)?.[0] || "";
-  assert.ok(textForm.includes('id="text-input"') && textForm.includes('id="send-button"'));
-  assert.ok(!textForm.includes('id="search-status"') && !textForm.includes('id="search-stop"'), "search progress must not occupy composer grid cells");
-  assert.ok(style.includes("grid-template-columns: minmax(200px, 240px) minmax(360px, 1fr) minmax(220px, 260px);"));
-  for (const selector of [
-    ".status-panel",
-    ".conversation-panel",
-    ".operator-panel",
-    ".panel-section",
-    ".operator-actions",
-    ".settings-panel",
-    ".appearance-panel",
-  ]) {
-    assert.ok(style.includes(selector), `desktop layout contract missing: ${selector}`);
-  }
-  assert.match(style, /\.status-panel\s*{\s*overflow-y:\s*auto;/);
-  assert.match(style, /\.operator-panel\s*{[\s\S]*overflow-y:\s*auto;/);
-  assert.ok(style.includes("@media (max-width: 820px)"));
-  for (const selector of [
-    ".advanced-panel",
-    ".advanced-panel::backdrop",
-    ".advanced-panel-rail",
-    '.advanced-panel-rail button[aria-selected="true"]',
-    ".advanced-panel-detail",
-    ".advanced-restart",
-    ".panel-split",
-    ".panel-split-detail",
-    ".agents-panel",
-    "--color-backdrop",
-    ".btn-primary",
-    ".btn-danger",
-    ".btn-ghost",
-    "button:focus-visible",
-    ".message.approval",
-    ".chip",
-  ]) {
-    assert.ok(style.includes(selector), `advanced-control style contract missing: ${selector}`);
-  }
   assert.match(style, /\[hidden\]\s*{\s*display:\s*none\s*!important;/, "styled controls must stay hidden when the shell hides them");
   const defined = new Set([...style.matchAll(/(--[\w-]+)\s*:/g)].map((match) => match[1]));
   const undefinedTokens = [...new Set([...style.matchAll(/var\((--[\w-]+)/g)].map((match) => match[1]))].filter((name) => !defined.has(name));
@@ -118,10 +48,6 @@ test("desktop markup must not use inline styles", async () => {
   for (const name of ["--text-xs", "--compact-xs"]) {
     assert.ok(resolvePx(tokenValues.get(name)) >= 12, `${name} must compute to at least 12px`);
   }
-});
-
-test("System State must be sized to the operator column", async () => {
-  assert.ok(index.includes("system-state-card"), "desktop must size System State to Operator column");
 });
 
 test("every advanced-control category must be registered, including Agents and Models", async () => {

@@ -1,16 +1,9 @@
 from __future__ import annotations
 
 import platform
-import subprocess
 
+from backend.app.hardware.detectors import _run_command
 from backend.app.hardware.detectors.cpu_detector import normalize_arch
-
-
-def _run_command(command: list[str]) -> str:
-    completed = subprocess.run(command, capture_output=True, text=True, check=False)
-    if completed.returncode != 0:
-        return ""
-    return (completed.stdout or completed.stderr or "").strip()
 
 
 def _match_vendor(arch: str, *texts: str) -> str | None:

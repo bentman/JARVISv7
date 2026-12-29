@@ -14,7 +14,7 @@ from backend.app.conversation.session_manager import SessionManager
 from backend.app.conversation.states import ConversationState
 from backend.app.memory.index import ConversationIndex
 from backend.app.runtimes.llm.local_runtime import LlamaCppLLM
-from backend.app.runtimes.stt.base import STTBase
+from backend.tests.fakes import StubSTT
 from backend.app.runtimes.tts.tts_runtime import NullTTSRuntime
 from backend.app.services.capability_service import CapabilityService, build_capability_handlers
 from backend.tests.conftest import (
@@ -24,17 +24,6 @@ from backend.tests.conftest import (
 )
 
 FIXTURE_PATH = Path(__file__).resolve().parents[2] / "fixtures" / "hello_world.wav"
-
-
-class UnusedSTT(STTBase):
-    def __init__(self) -> None:
-        super().__init__(device="cpu", model_path=Path("unused"))
-
-    def transcribe(self, audio: np.ndarray, sample_rate: int) -> str:
-        raise AssertionError("text turn must not call STT")
-
-    def is_available(self) -> bool:
-        return False
 
 
 def _load_mono_pcm16_wav(path: Path) -> tuple[np.ndarray, int]:
@@ -71,7 +60,7 @@ def _live_llama_cpp_runtime(live_llama_cpp_sidecar, max_tokens: int = 24) -> Lla
 
 def _text_engine(llm: LlamaCppLLM, *, session_manager: SessionManager | None = None) -> TurnEngine:
     return TurnEngine(
-        stt=UnusedSTT(),
+        stt=StubSTT(error=AssertionError("text turn must not call STT"), available=False),
         tts=NullTTSRuntime(reason="not used by text turn"),
         llm=llm,
         session_manager=session_manager,
@@ -192,7 +181,7 @@ def test_the_model_answers_from_an_earlier_conversation(live_llama_cpp_sidecar, 
     runtime = _live_llama_cpp_runtime(live_llama_cpp_sidecar, max_tokens=256)
     manager = SessionManager(session_id="now", turns_base_dir=turns, sessions_base_dir=tmp_path / "sessions")
     engine = TurnEngine(
-        stt=UnusedSTT(), tts=NullTTSRuntime(reason="not used"), llm=runtime,
+        stt=StubSTT(error=AssertionError("text turn must not call STT"), available=False), tts=NullTTSRuntime(reason="not used"), llm=runtime,
         session_manager=manager, capability_service=capabilities,
     )
 

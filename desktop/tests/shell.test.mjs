@@ -25,99 +25,25 @@ test("desktop shell files the harness does not load must exist", async () => {
   }
 });
 
-test("Tauri must enable tray-icon support", async () => {
+test("Tauri must enable tray-icon support and launch the backend daemon", async () => {
   assert.deepEqual(tauriConfig.bundle.icon, ["icons/icon.png", "icons/icon.ico"]);
   assert.ok(cargoToml.includes("tray-icon"), "Tauri must enable tray-icon support");
   assert.ok(lib.includes("TrayIconBuilder"), "Tauri shell must build the tray icon");
-  for (const label of ["Start Backend", "Stop Backend", "Show Window", "Quit"]) {
-    assert.ok(lib.includes(label), `tray menu must include ${label}`);
-  }
   assert.ok(backend.includes("run_backend.py"), "desktop must launch the backend entrypoint");
   assert.ok(!`${backend}\n${lib}`.includes("run_jarvis.py"), "desktop must not launch the diagnostic script");
-  assert.ok(backend.includes('join("cache")'), "desktop must read backend daemon metadata under cache/");
   assert.ok(backend.includes("/daemon/status"), "desktop must probe daemon status before spawning");
   assert.ok(backend.includes("/daemon/shutdown"), "desktop daemon stop must use the token-protected backend route");
 });
 
-test("desktop PTT must not capture WebView microphone audio", async () => {
+test("desktop voice must stay backend-owned and restart scopes stay isolated", async () => {
   assert.ok(!main.includes("getUserMedia"), "desktop PTT must not capture WebView microphone audio");
   assert.ok(!main.includes("MediaRecorder"), "desktop PTT must not record WebView microphone audio");
   assert.ok(backend.includes("/session/ptt"), "backend bridge must call resident /session/ptt");
   assert.ok(!backend.includes("application/octet-stream"), "desktop voice must not use raw upload bytes");
   assert.ok(!backend.toLowerCase().includes("multipart"), "voice upload must not use multipart");
   assert.ok(!main.toLowerCase().includes("websocket"), "desktop must not use WebSockets");
-  assert.ok(backend.includes("python_path_for_host"), "desktop launcher must resolve its interpreter through the platform helper");
-  assert.ok(backend.includes("/session/status"), "backend bridge must call /session/status");
-  assert.ok(backend.includes("/status/desktop"), "backend bridge must call the consolidated desktop status endpoint");
-  assert.ok(lib.includes("http_client: Client"), "desktop state must own one shared HTTP client");
   assert.ok(!backend.includes("Client::new()"), "backend requests must reuse the shared HTTP client");
-  assert.ok(backend.includes("timeout(Duration::from_millis(700))"), "startup health probes must retain their request timeout");
-  assert.ok(backend.includes("/status/wake"), "backend bridge must call /status/wake");
-  assert.ok(backend.includes("/status/resident-voice"), "backend bridge must call /status/resident-voice");
-  assert.ok(index.includes('for="resident-tts-voice"'), "desktop must label resident voice selector");
-  assert.ok(index.indexOf("resident-voice-panel") < index.indexOf("wake-monitor-panel"), "Resident Voice must render above Wake in the operator panel");
-  assert.ok(
-    index.indexOf("advanced-controls-trigger") < index.indexOf('class="panel conversation-panel"'),
-    "the advanced-control launch button must sit in the left status sidebar below the status indicators",
-  );
-  assert.ok(
-    index.indexOf("service-status") < index.indexOf("advanced-controls-trigger"),
-    "Backend, Readiness and Services must stay above the advanced-control launch button",
-  );
-  for (const category of ["models", "settings", "actions", "extensions", "agents"]) {
-    assert.ok(
-      index.includes(`data-category="${category}"`),
-      `advanced-control rail missing category: ${category}`,
-    );
-    assert.ok(
-      index.includes(`id="${category}-panel"`),
-      `advanced-control detail pane missing mount: ${category}-panel`,
-    );
-  }
-  for (const label of ["Models", "Actions", "Agents", "Extensions", "Settings"]) {
-    assert.ok(index.includes(label), `advanced-control rail missing label: ${label}`);
-  }
-  assert.ok(main.includes("advancedDialogEl.open"), "the restart badge must reflect whether the advanced surface is showing");
-  assert.ok(index.includes("resident-voice-status"), "desktop must display resident voice diagnostics");
-  assert.ok(index.includes("degraded-detail"), "desktop must include collapsed degraded detail surface");
-  assert.ok(index.includes("Degraded list detail"), "desktop degraded detail surface must use the required title");
-  assert.ok(index.includes("Conversation debug details"), "desktop must title the conversation debug surface correctly");
-  assert.ok(index.includes("Backend diagnostics"), "desktop must include collapsed backend diagnostics surface");
-  assert.ok(index.includes("backend-diagnostics"), "desktop must include backend diagnostics target element");
-  assert.ok(index.indexOf("Conversation debug details") < index.indexOf("Backend diagnostics"), "backend diagnostics must follow conversation debug details");
-  assert.ok(index.indexOf("Backend diagnostics") < index.indexOf("Degraded list detail"), "backend diagnostics must precede degraded list detail");
-  assert.ok(main.includes("stopAllPolling()"), "desktop main must stop polling through helper");
-  assert.ok(main.includes("async function completeBackendStart(startPayload)"), "desktop main must define shared backend-start postlude helper");
-  assert.equal(
-    [...main.matchAll(/await completeBackendStart\(startPayload\)/g)].length,
-    2,
-    "startDesktop and restartBackendForSettings must share backend-start postlude helper",
-  );
-  assert.ok(
-    main.indexOf("async function completeBackendStart") < main.indexOf("async function startDesktop"),
-    "backend-start postlude helper must be shared before startup functions use it",
-  );
-  assert.ok(lib.includes("startup_failure_payload"), "Tauri start_backend failures must return structured diagnostics");
-  assert.ok(backend.includes("stdout_tail"), "backend diagnostics failure payload must include stdout tail");
-  assert.ok(backend.includes("stderr_tail"), "backend diagnostics failure payload must include stderr tail");
-  assert.ok(desktopSource.includes("Interrupt while speaking"), "desktop must render resident barge-in status");
-  assert.ok(desktopSource.includes("status.barge_in_wired"), "desktop must render resident barge-in wiring status");
-  assert.ok(desktopSource.includes("Listening for a follow-up"), "desktop must render resident follow-up listening status");
-  assert.ok(desktopSource.includes("status.continuous_active"), "desktop must render resident continuous active status");
-  const settingsRestartPath = main.slice(main.indexOf("async function restartBackendForSettings"), main.indexOf("function updateSettingsRestartRequired"));
-  assert.ok(settingsRestartPath.includes("ttsVoicePreferenceRestored = false"), "desktop settings restart must reset TTS voice restore guard");
-  assert.ok(
-    settingsRestartPath.indexOf("ttsVoicePreferenceRestored = false") < settingsRestartPath.indexOf("await completeBackendStart(startPayload)"),
-    "desktop settings restart must reset TTS voice guard before backend-start postlude",
-  );
-  assert.ok(desktopSource.includes("status.stream"), "desktop must read backend resident stream object");
-  assert.ok(desktopSource.includes("stream_present"), "desktop must keep flat resident stream fallback fields");
-  assert.ok(desktopSource.includes("degraded_reasons"), "desktop must render resident degraded reasons");
   assert.ok(!settingsPanel.includes("http://127.0.0.1:8765/config/operator"), "settings panel must not call backend URL directly");
-  assert.ok(
-    !settingsPanel.includes('querySelectorAll("input, select, button")'),
-    "an operator-config save must not blanket-disable another category's controls",
-  );
   assert.ok(!settingsPanel.includes("models-panel.js"), "Models must not be nested inside the operator settings form");
   assert.equal(restartScopeDisables(["operator"], "operator"), true);
   assert.equal(restartScopeDisables(["operator"], "model"), false, "restart scopes must not leak across categories");

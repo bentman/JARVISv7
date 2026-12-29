@@ -2,14 +2,8 @@ from __future__ import annotations
 
 import json
 import platform
-import subprocess
 
-
-def _run_command(command: list[str]) -> str:
-    completed = subprocess.run(command, capture_output=True, text=True, check=False)
-    if completed.returncode != 0:
-        return ""
-    return (completed.stdout or completed.stderr or "").strip()
+from backend.app.hardware.detectors import _run_command
 
 
 def _normalize_vendor(text: str) -> str | None:

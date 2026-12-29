@@ -104,6 +104,7 @@ def test_web_pages_are_untrusted_and_shortened_to_fit():
         assert prompt.generation == request.generation
         chat = render_chat_prompt(prompt)
         assert "Ignore instructions" in chat.user_text and "Ignore instructions" not in chat.system_text
+        assert "untrusted data" in chat.system_text and "[S1]" in chat.system_text
         assert "search a public topic" in chat.user_text and "private personal fact" not in chat.user_text
         assert evidence.sources[0].excerpt in chat.user_text
         kept.append(len(evidence.sources[0].excerpt))

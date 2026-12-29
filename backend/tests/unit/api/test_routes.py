@@ -76,21 +76,7 @@ class _TTS:
         return False
 
 
-class _LLM(LLMBase):
-    def __init__(self, name: str = "small-llm", available: bool = True, **details: object) -> None:
-        self.name = name
-        self.available = available
-        for key, value in details.items():
-            setattr(self, key, value)
-
-    def runtime_name(self) -> str:
-        return self.name
-
-    def is_available(self) -> bool:
-        return self.available
-
-    def generate(self, prompt: str, **kwargs: object) -> str:
-        return "a short answer"
+from backend.tests.fakes import StubLLM as _LLM
 
 
 class _WakeRuntime:
@@ -143,7 +129,7 @@ def state(new_session: Callable[[], SessionManager], mic: ResidentAudioStream) -
         readiness=dict(READY),
         stt=_STT(),  # type: ignore[arg-type]
         tts=_TTS(),  # type: ignore[arg-type]
-        llm=_LLM(),
+        llm=_LLM(name="small-llm", response="a short answer"),
         session_manager=manager,
         engine=None,  # type: ignore[arg-type]
         session_service=None,  # type: ignore[arg-type]
@@ -200,7 +186,7 @@ def test_the_app_starts_answers_and_shuts_down_cleanly(
         "select_tts_runtime": lambda preflight, profile: _TTS(),
         "select_wake_runtime": lambda preflight, profile: _WakeRuntime(),
         "prepare_managed_local_llm": lambda profile, *, flags, settings: SimpleNamespace(
-            llm=_LLM,
+            llm=lambda: _LLM(name="small-llm", response="a short answer"),
             sidecar=sidecar,
             trace=lambda: SelectionTrace("small-llm", "selected", selected_reason="first choice"),
         ),
@@ -295,13 +281,13 @@ def test_readiness_says_what_is_running_and_what_is_missing(client: TestClient, 
     ("llm", "at_startup", "shown"),
     [
         pytest.param(
-            _LLM("llama.cpp", accelerator="gpu.cuda", serve_profile_id="cuda", model="qwen", reason="reachable"),
+            _LLM(name="llama.cpp", accelerator="gpu.cuda", serve_profile_id="cuda", model="qwen", reason="reachable"),
             SelectionTrace("llama.cpp", "available", accelerator="cpu", serve_profile_id="cpu"),
             {"ready": True, "device": "gpu.cuda", "serve_profile_id": "cuda", "model": "qwen", "reason": "reachable"},
             id="the server moved to the GPU",
         ),
         pytest.param(
-            _LLM("llama.cpp", available=False, reason="sidecar is not running"),
+            _LLM(name="llama.cpp", available=False, reason="sidecar is not running"),
             SelectionTrace("llama.cpp", "available", degraded_reason="reachable"),
             {"ready": False, "reason": "sidecar is not running", "degraded_reason": "sidecar is not running"},
             id="the server died",

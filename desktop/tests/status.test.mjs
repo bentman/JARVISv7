@@ -169,12 +169,15 @@ test("search evidence must render source titles as text and refuse unsafe links"
     const searchContainer = createElement("div");
     const openedSources = [];
     renderSearchEvidence(searchContainer, { sources: [
+      { id: "S3", title: "third", url: "https://example.com/3" },
       { id: "S1", title: "<img onerror=evil()>", url: "https://example.com/?v=2", basis: "page_excerpt", retrieved_at: "now" },
       { id: "S2", title: "bad", url: "javascript:evil()" },
-    ] }, (url) => openedSources.push(url), assert.fail);
+    ], limitations: ["Bounded excerpts."] }, (url) => openedSources.push(url), assert.fail);
     const sourceLink = searchContainer.children[0].children[0];
     assert.equal(sourceLink.textContent, "[S1] <img onerror=evil()>");
-    assert.equal(searchContainer.children[0].children.length, 1);
+    assert.equal(searchContainer.children[0].children[1].textContent, "[S3] third");
+    assert.equal(searchContainer.children[0].title, "Bounded excerpts.");
+    assert.equal(searchContainer.children[0].children.length, 2);
     let prevented = false;
     sourceLink.listeners.click({ preventDefault() { prevented = true; } });
     assert.ok(prevented);
