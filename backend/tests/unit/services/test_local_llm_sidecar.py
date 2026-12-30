@@ -72,7 +72,7 @@ def _resolution(
     model_exists: bool = True,
     launch: dict[str, object] | None = None,
 ) -> LLMServeProfileResolution:
-    binary_path = tmp_path / "bin" / profile_id / "llama-server.exe"
+    binary_path = tmp_path / "bin" / profile_id / "llama.exe"
     model_path = tmp_path / "models" / "assistant-qwen3-4b-q4-portable" / "model.gguf"
     if binary_exists:
         _write_file(binary_path, b"exe")
@@ -398,3 +398,30 @@ def test_owned_server_and_its_model_process_stop_with_a_killed_backend() -> None
         for process in owned:
             if process.is_running():
                 process.kill()
+
+
+def test_standalone_llama_server_omits_serve_subcommand_and_keeps_opencl_launch(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(local_llm_sidecar, "fitted_context", lambda *_args, **_kwargs: None)
+    calls: list[list[str]] = []
+    service = LocalLLMSidecarService(process_factory=lambda argv: calls.append(argv) or _FakeProcess())
+    llama_server = tmp_path / "llama-server.exe"
+    llama_server.write_bytes(b"mz")
+    res = replace(
+        _resolution(
+            tmp_path,
+            accelerator="gpu.opencl",
+            launch={"device": "GPUOpenCL", "ctx_size": 8192, "gpu_layers": "all"},
+        ),
+        binary_path=llama_server,
+    )
+
+    started = service.start(res)
+
+    assert started.running
+    assert calls[0][0] == str(llama_server)
+    assert "serve" not in calls[0]
+    preset = (tmp_path / "preset.ini").read_text(encoding="utf-8").splitlines()
+    assert "device = GPUOpenCL" in preset
+    assert "ctx-size = 8192" in preset

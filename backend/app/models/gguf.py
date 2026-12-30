@@ -23,21 +23,57 @@ _SAMPLING_KEYS = {
 }
 
 
+_NON_CHAT_ARCHITECTURES = frozenset({
+    "bert",
+    "nomic-bert",
+    "nomic-bert-moe",
+    "jina-bert-v2",
+    "roberta",
+    "xlm-roberta",
+    "neo-bert",
+    "modern-bert",
+    "eurobert",
+    "t5",
+    "t5encoder",
+    "clip",
+    "whisper",
+    "wav2vec2",
+    "encodec",
+    "dac",
+})
+
+
 @dataclass(frozen=True, slots=True)
 class GgufDetails:
     architecture: str = ""
+    general_type: str = ""
     name: str = ""
     size_label: str = ""
     license: str = ""
     context_length: int | None = None
     layer_count: int | None = None
     expert_count: int | None = None
+    pooling_type: int | None = None
     base_models: tuple[str, ...] = ()
     base_repositories: tuple[str, ...] = ()
     # Layers that guess ahead, when the model has its own drafter inside.
     draft_layers: int | None = None
     sampling: dict[str, float | int] = field(default_factory=dict)
     has_chat_template: bool = False
+
+
+def is_chat_compatible(details: GgufDetails | None) -> bool:
+    """True only for causal text/vision chat models (excludes embeddings, rerankers, and audio)."""
+    if details is None:
+        return False
+    if details.pooling_type is not None:
+        return False
+    general_type = details.general_type.strip().lower()
+    if general_type and general_type != "model":
+        return False
+    if details.architecture.strip().lower() in _NON_CHAT_ARCHITECTURES:
+        return False
+    return details.has_chat_template
 
 
 def read_gguf_details(path: Path) -> GgufDetails | None:
@@ -82,14 +118,18 @@ def _read_values(stream: BinaryIO, file_size: int, values: dict[str, Any]) -> No
 
 def _details(values: dict[str, Any]) -> GgufDetails:
     architecture = str(values.get("general.architecture") or "")
+    raw_pooling = values.get(f"{architecture}.pooling_type")
+    pooling_type = int(raw_pooling) if isinstance(raw_pooling, int) and not isinstance(raw_pooling, bool) else None
     return GgufDetails(
         architecture=architecture,
+        general_type=str(values.get("general.type") or ""),
         name=str(values.get("general.name") or ""),
         size_label=str(values.get("general.size_label") or ""),
         license=str(values.get("general.license") or ""),
         context_length=_positive_int(values.get(f"{architecture}.context_length")),
         layer_count=_positive_int(values.get(f"{architecture}.block_count")),
         expert_count=_positive_int(values.get(f"{architecture}.expert_count")),
+        pooling_type=pooling_type,
         base_models=_base_models(values, "name"),
         base_repositories=tuple(
             url.removeprefix("https://huggingface.co/").strip("/")

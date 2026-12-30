@@ -34,6 +34,16 @@ _CUDA_LAUNCH: dict[str, Any] = {
     "cache_type_k": "q8_0",
     "cache_type_v": "q8_0",
 }
+_OPENCL_LAUNCH: dict[str, Any] = {
+    "device": "GPUOpenCL",
+    "ctx_size": 8192,
+    "gpu_layers": "all",
+    "flash_attn": "on",
+    "batch_size": 2048,
+    "ubatch_size": 512,
+    "cache_type_k": "q8_0",
+    "cache_type_v": "q8_0",
+}
 _NPU_LAUNCH: dict[str, Any] = {"device": "npu", "ctx_size": 8192}
 _CPU_LAUNCH: dict[str, Any] = {
     "device": "none",
@@ -47,13 +57,15 @@ _CPU_LAUNCH: dict[str, Any] = {
     "cache_type_v": "q8_0",
     "warmup": True,
 }
-_ACCELERATORS = {"cuda": "gpu.cuda", "npu": "npu.hexagon", "cpu": "cpu"}
+_ACCELERATORS = {"cuda": "gpu.cuda", "opencl": "gpu.opencl", "npu": "npu.hexagon", "cpu": "cpu"}
 
 
 def launch_options(device: str, profile: HardwareProfile) -> dict[str, Any]:
-    """The launch options for "cuda", "npu", or "cpu" on this computer."""
+    """The launch options for "cuda", "opencl", "npu", or "cpu" on this computer."""
     if device == "cuda":
         return dict(_CUDA_LAUNCH)
+    if device == "opencl":
+        return dict(_OPENCL_LAUNCH)
     if device == "npu":
         return dict(_NPU_LAUNCH)
     launch = dict(_CPU_LAUNCH)
@@ -107,14 +119,15 @@ def resolve_llm_serve_profile(
     settings: Settings | None = None,
     flags: CapabilityFlags | None = None,
     geniex_unavailable: str | None = None,
+    preferred_runtime: str | None = None,
 ) -> LLMServeProfileResolution:
-    """Pick the first of CUDA, the Qualcomm NPU, and the CPU that has its hardware and server."""
+    """Pick the first of CUDA, the Qualcomm NPU, Adreno OpenCL, and the CPU that has its hardware and server."""
     resolved_settings = settings or load_settings()
     geniex_model = stored_model(entry)
     geniex_unavailable = geniex_unavailable or _geniex_model_unavailable(entry, geniex_model)
 
     skipped: list[str] = []
-    for server, device in _candidates(profile, flags):
+    for server, device in _candidates(profile, flags, preferred_runtime=preferred_runtime):
         try:
             binary_path, version = _find_server(server, device, geniex_unavailable)
             break
@@ -154,13 +167,29 @@ def resolve_llm_serve_profile(
     )
 
 
-def _candidates(profile: HardwareProfile, flags: CapabilityFlags | None) -> list[tuple[str, str]]:
+def _candidates(
+    profile: HardwareProfile,
+    flags: CapabilityFlags | None,
+    *,
+    preferred_runtime: str | None = None,
+) -> list[tuple[str, str]]:
     """The servers and devices to try here, best first, ending at the CPU."""
+    explicit = {
+        "geniex": [("geniex", "npu")],
+        "geniex-npu": [("geniex", "npu")],
+        "llama-cuda": [("llama", "cuda")],
+        "llama-opencl": [("llama", "opencl")],
+        "llama-cpu": [("llama", "cpu")],
+    }.get((preferred_runtime or "").strip().lower())
+    if explicit is not None:
+        return explicit
     candidates: list[tuple[str, str]] = []
     if uses_cuda(profile) and profile.cuda_available and (flags is None or flags.supports_cuda_llm):
         candidates.append(("llama", "cuda"))
     if "geniex" in host_servers(profile):
         candidates.append(("geniex", "npu"))
+    if (profile.os_name, profile.arch) == ("windows", "arm64"):
+        candidates.append(("llama", "opencl"))
     return [*candidates, ("llama", "cpu")]
 
 
@@ -171,7 +200,8 @@ def _find_server(server: str, device: str, geniex_unavailable: str | None) -> tu
         if geniex_unavailable:
             raise LlamaRuntimeError(geniex_unavailable)
         return geniex.path, f"installed GenieX {geniex.version} on {device}"
-    llama = require_installed_llama(device="CUDA" if device == "cuda" else None)
+    llama_device = "CUDA" if device == "cuda" else ("GPUOpenCL" if device == "opencl" else None)
+    llama = require_installed_llama(device=llama_device)
     return llama.path, f"installed llama.cpp b{llama.build}"
 
 

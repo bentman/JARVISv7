@@ -12,7 +12,7 @@ from typing import Any, TypeVar
 
 from backend.app.models.catalog import ModelEntry, load_catalog
 from backend.app.models.geniex_store import geniex_store
-from backend.app.models.gguf import GgufDetails, read_gguf_details
+from backend.app.models.gguf import GgufDetails, is_chat_compatible, read_gguf_details
 
 _SPLIT = re.compile(r"-(\d{5})-of-(\d{5})$", re.IGNORECASE)
 _AnyPath = TypeVar("_AnyPath", bound=PurePath)
@@ -267,8 +267,8 @@ def _repository_models(repository: str, weights: list[Path], store: str) -> list
         path = parts[0]
         split = _SPLIT.search(path.stem)
         details = read_gguf_details(path)
-        # Speech and embedding models have no chat template and cannot hold a conversation.
-        if (split and len(parts) != int(split.group(2))) or details is None or not details.has_chat_template:
+        # Speech and embedding models cannot hold a conversation.
+        if (split and len(parts) != int(split.group(2))) or not is_chat_compatible(details):
             continue
         size_bytes = sum(part.stat().st_size for part in parts)
         if is_drafter(details, size_bytes):

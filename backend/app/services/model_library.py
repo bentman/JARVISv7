@@ -141,7 +141,7 @@ class ModelLibrary:
             resolution,
             launch=launch_settings(model, settings, resolution.launch),
             generation_defaults=generation_settings(model, settings),
-            drafter=self.drafter(model) if resolution.accelerator == "gpu.cuda" and resolution.server == "llama" else None,
+            drafter=self.drafter(model) if resolution.accelerator in {"gpu.cuda", "gpu.opencl"} and resolution.server == "llama" else None,
             fixed_launch=frozenset(
                 option for key, option in _LAUNCH_SETTINGS.items() if key in settings.overrides
             ),

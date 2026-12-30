@@ -164,3 +164,19 @@ def test_the_start_of_a_file_is_enough_to_describe_it(tmp_path: Path) -> None:
     assert details is not None
     assert details.architecture == "test"
     assert parse_gguf_header(b"not a model") is None
+
+
+def test_non_chat_ggufs_are_excluded(cache: Path) -> None:
+    from backend.app.models.gguf import GgufDetails, is_chat_compatible
+
+    assert is_chat_compatible(GgufDetails(architecture="qwen35", has_chat_template=True))
+    assert not is_chat_compatible(GgufDetails(architecture="bert", has_chat_template=True))
+    assert not is_chat_compatible(GgufDetails(architecture="whisper", has_chat_template=True))
+    assert not is_chat_compatible(GgufDetails(architecture="qwen2", pooling_type=1, has_chat_template=True))
+    assert not is_chat_compatible(GgufDetails(architecture="llama", general_type="embedding", has_chat_template=True))
+
+    write_gguf(_snapshot(cache, "org/Chat") / "Chat-Q4_K_M.gguf")
+    write_gguf(_snapshot(cache, "org/Embed") / "Embed-Q4_K_M.gguf", general__architecture="bert")
+    write_gguf(_snapshot(cache, "org/Audio") / "Audio-Q4_K_M.gguf", general__architecture="whisper")
+
+    assert set(_cached(cache)) == {"org/Chat:Q4_K_M"}

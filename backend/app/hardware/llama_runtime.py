@@ -66,19 +66,54 @@ class InstalledGeniex:
     version: str
 
 
+def is_standalone_llama_server(path: Path) -> bool:
+    """True when `path` is standalone `llama-server` rather than `llama.app`'s `llama` CLI."""
+    return path.name.casefold() in {"llama-server.exe", "llama-server"}
+
+
+def llama_server_prefix(path: Path) -> list[str]:
+    """Command prefix for server mode (`llama-server` or `llama serve`)."""
+    return [str(path)] if is_standalone_llama_server(path) else [str(path), "serve"]
+
+
+def _fit_params_binary(binary: Path) -> Path | None:
+    if not is_standalone_llama_server(binary):
+        return binary
+    name = "llama-fit-params.exe" if sys.platform == "win32" else "llama-fit-params"
+    sibling = binary.with_name(name)
+    return sibling if sibling.is_file() else None
+
+
 def find_installed_llama() -> Path | None:
-    """Locate the operator's `llama` command, including the installer's folder when PATH omits it."""
-    found = shutil.which("llama")
-    if found:
-        return Path(found)
+    """Locate `llama` or standalone `llama-server`, including WinGet/WindowsApps folders."""
+    names = ("llama-server", "llama") if os.environ.get("PROCESSOR_ARCHITECTURE", "").upper() == "ARM64" else ("llama", "llama-server")
+    for cmd in names:
+        found = shutil.which(cmd)
+        if found:
+            return Path(found)
     if sys.platform == "linux":
-        candidate = Path.home() / ".local" / "bin" / "llama"
-        return candidate if os.access(candidate, os.X_OK) and candidate.is_file() else None
+        for cmd in names:
+            candidate = Path.home() / ".local" / "bin" / cmd
+            if os.access(candidate, os.X_OK) and candidate.is_file():
+                return candidate
+        return None
     local_app_data = os.environ.get("LOCALAPPDATA")
     if local_app_data:
-        candidate = Path(local_app_data) / "Microsoft" / "WindowsApps" / "llama.exe"
-        if candidate.is_file():
-            return candidate
+        local_path = Path(local_app_data)
+        exe_names = ("llama-server.exe", "llama.exe") if names[0] == "llama-server" else ("llama.exe", "llama-server.exe")
+        for exe in exe_names:
+            for candidate in (
+                local_path / "Microsoft" / "WinGet" / "Links" / exe,
+                local_path / "Microsoft" / "WindowsApps" / exe,
+            ):
+                if candidate.is_file():
+                    return candidate
+        winget_pkgs = local_path / "Microsoft" / "WinGet" / "Packages"
+        if winget_pkgs.is_dir():
+            for pkg_dir in sorted(winget_pkgs.glob("ggml.llamacpp*")):
+                for found_exe in sorted(pkg_dir.rglob("llama-server.exe")):
+                    if found_exe.is_file():
+                        return found_exe
     return None
 
 
@@ -89,7 +124,7 @@ def require_installed_llama(*, device: str | None = None) -> InstalledLlama:
         raise LlamaRuntimeError(f"llama.cpp is not installed; {_INSTALL_HINT}")
     stat = selected.stat()
     installed = _probe(selected, stat.st_mtime_ns, stat.st_size)
-    if device and not re.search(rf"^\s*{re.escape(device)}\d+:", installed.devices, re.MULTILINE):
+    if device and not re.search(rf"^\s*{re.escape(device)}\d*:", installed.devices, re.MULTILINE):
         raise LlamaRuntimeError(f"installed llama.cpp b{installed.build} reports no {device} device")
     return installed
 
@@ -263,10 +298,14 @@ def fitted_context(
     binary: Path, model: Path, options: list[str], longest: int, *, extra_gpu_bytes: int = 0
 ) -> int | None:
     """Largest context, up to `longest`, that keeps the whole model on the GPU now, or None when none does."""
+    fit_bin = _fit_params_binary(binary)
+    if fit_bin is None:
+        return None
+
     def fit(margin_bytes: int) -> int | None:
         target = str((margin_bytes + extra_gpu_bytes) // 1024**2)
         try:
-            output = _run(binary, "fit-params", "--model", str(model), "--fit-target", target, *options)
+            output = _run(fit_bin, "fit-params", "--model", str(model), "--fit-target", target, *options)
         except LlamaRuntimeError:
             return None
         match = _FITTED.search(output)
@@ -282,20 +321,21 @@ def fitted_context(
 
 @lru_cache(maxsize=4)
 def _probe(path: Path, _modified_ns: int, _size: int) -> InstalledLlama:
-    match = _BUILD.search(_run(path, "version"))
+    version_out = _run(path, "--version") if is_standalone_llama_server(path) else _run(path, "version")
+    match = _BUILD.search(version_out)
     if match is None:
         raise LlamaRuntimeError(f"{path} did not report a llama.cpp build")
     return InstalledLlama(
         path=path,
         build=match.group(1),
-        devices=_run(path, "serve", "--list-devices"),
+        devices=_run(*llama_server_prefix(path), "--list-devices"),
     )
 
 
 @lru_cache(maxsize=4)
 def _probe_draft_methods(path: Path, _modified_ns: int, _size: int) -> frozenset[str]:
     try:
-        return frozenset(_DRAFT_METHOD.findall(_run(path, "serve", "--help")))
+        return frozenset(_DRAFT_METHOD.findall(_run(*llama_server_prefix(path), "--help")))
     except LlamaRuntimeError:
         return frozenset()
 
@@ -303,9 +343,12 @@ def _probe_draft_methods(path: Path, _modified_ns: int, _size: int) -> frozenset
 @lru_cache(maxsize=64)
 def _memory_use(binary: Path, model: Path, options: tuple[str, ...], context: int) -> tuple[int, int] | None:
     """The GPU and system memory bytes the model takes at this context."""
+    fit_bin = _fit_params_binary(binary)
+    if fit_bin is None:
+        return None
     try:
         output = _run(
-            binary, "fit-params", "--model", str(model), "--fit-print", "on",
+            fit_bin, "fit-params", "--model", str(model), "--fit-print", "on",
             "--ctx-size", str(context), *options,
         )
     except LlamaRuntimeError:

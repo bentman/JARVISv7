@@ -4,6 +4,7 @@ Works across Windows/Linux x64 (CUDA/CPU llama.cpp) and Windows ARM64 (GenieX NP
 
 Usage (from JARVISv7 repo root):
     Windows: backend\\.venv\\Scripts\\python.exe -B backend\\tests-alt\\bench_models.py --skip nemotron --limit 3
+    ARM64:   backend\\.venv\\Scripts\\python.exe -B backend\\tests-alt\\bench_models.py --runtime geniex-npu,llama.cpp-gpu
     Linux:   backend/.venv/bin/python -B backend/tests-alt/bench_models.py --skip nemotron --limit 3
 
 Writes stdout and `reports/benchmarks/<YYYYMMDD_HHMMSS>_bench.log`.
@@ -142,6 +143,38 @@ def free_port() -> int:
         return int(sock.getsockname()[1])
 
 
+def _resolve_requested_runtimes(raw: str | None, profile: HardwareProfile) -> list[str | None]:
+    """Resolve CLI --runtime / --runtimes aliases; None means auto host default."""
+    if not raw or not raw.strip():
+        return [None]
+    tokens = [t.strip().lower() for t in raw.split(",") if t.strip()]
+    is_arm64_win = (profile.os_name, profile.arch) == ("windows", "arm64")
+    if "all" in tokens:
+        return ["geniex", "llama-opencl", "llama-cpu"] if is_arm64_win else ["llama-cuda", "llama-cpu"]
+    gpu_rt = "llama-opencl" if is_arm64_win else "llama-cuda"
+    aliases = {
+        "geniex-npu": "geniex",
+        "geniex": "geniex",
+        "llama.cpp-gpu": gpu_rt,
+        "llama-gpu": gpu_rt,
+        "llama-opencl": "llama-opencl",
+        "llama-cuda": "llama-cuda",
+        "llama.cpp-cpu": "llama-cpu",
+        "llama-cpu": "llama-cpu",
+    }
+    resolved: list[str | None] = []
+    for tok in tokens:
+        rt_id = aliases.get(tok)
+        if not rt_id:
+            raise ValueError(
+                f"Unknown runtime '{tok}'. Choose from: geniex-npu, llama.cpp-gpu, llama.cpp-cpu, "
+                "geniex, llama-opencl, llama-cuda, llama-cpu, all."
+            )
+        if rt_id not in resolved:
+            resolved.append(rt_id)
+    return resolved
+
+
 def start_model_server(
     model_entry: object,
     profile: HardwareProfile,
@@ -151,6 +184,7 @@ def start_model_server(
     base_url: str,
     *,
     geniex_unavailable: str | None = None,
+    preferred_runtime: str | None = None,
 ) -> tuple[LocalLLMSidecarService | None, object | None, int | None, str | None]:
     resolution = library.configure(
         resolve_llm_serve_profile(
@@ -160,6 +194,7 @@ def start_model_server(
             settings=settings,
             flags=flags,
             geniex_unavailable=geniex_unavailable,
+            preferred_runtime=preferred_runtime,
         )
     )
     resolution = replace(resolution, base_url=base_url)
@@ -170,7 +205,7 @@ def start_model_server(
     status = sidecar.start(resolution)
     if not status.running:
         reason = status.last_error or status.degraded_reason or "sidecar failed to start"
-        if resolution.server == "geniex":
+        if resolution.server == "geniex" and preferred_runtime is None:
             sidecar.stop()
             return start_model_server(
                 model_entry, profile, flags, settings, library, base_url, geniex_unavailable=reason
@@ -184,7 +219,7 @@ def start_model_server(
         ready = served_context is not None
     if not ready:
         sidecar.stop()
-        if resolution.server == "geniex":
+        if resolution.server == "geniex" and preferred_runtime is None:
             return start_model_server(
                 model_entry, profile, flags, settings, library, base_url, geniex_unavailable=reason
             )
@@ -264,6 +299,12 @@ def run_model_suite(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Benchmark cached models through JARVISv7 TurnEngine.")
+    parser.add_argument(
+        "--runtime",
+        "--runtimes",
+        dest="runtime",
+        help="Comma-separated runtimes: geniex-npu, llama.cpp-gpu, llama.cpp-cpu, geniex, llama-opencl, llama-cuda, llama-cpu, or 'all'.",
+    )
     parser.add_argument("--model", help="Optional substring filter.")
     parser.add_argument("--skip", help="Optional comma-separated substrings to skip.")
     parser.add_argument("--limit", type=int, default=0, help="Max number of models to benchmark (0 = all).")
@@ -292,9 +333,13 @@ def main() -> int:
     if args.limit > 0:
         models = models[: args.limit]
 
+    target_runtimes = _resolve_requested_runtimes(args.runtime, profile)
     accel = profile.gpu_name or getattr(profile, "npu_name", None) or "CPU"
     log(f"=== JARVISv7 Model Benchmark ({stamp}) ===")
-    log(f"Host: {platform.system().lower()}/{profile.arch} | Accel: {accel} | Suite: {args.suite}")
+    log(
+        f"Host: {platform.system().lower()}/{profile.arch} | Accel: {accel} | Suite: {args.suite} "
+        f"| Runtimes: {', '.join(rt or 'auto' for rt in target_runtimes)}"
+    )
     log(f"Models ({len(models)}): {', '.join(m.model_id for m in models)}")
     log()
 
@@ -303,65 +348,67 @@ def main() -> int:
         return 1
 
     rows: list[dict[str, object]] = []
-    for model in models:
-        log(f"--- {model.model_id} ---")
-        port = free_port()
-        base_url = f"http://127.0.0.1:{port}"
-        t_start = time.perf_counter()
-        sidecar, resolution, served_ctx, err = start_model_server(
-            model.entry, profile, report.flags, settings, library, base_url
-        )
-        load_s = round(time.perf_counter() - t_start, 2)
-        if err or sidecar is None or resolution is None:
-            if sidecar is not None:
-                sidecar.stop()
-            log(f"  {err or 'LOAD FAILED'} ({load_s}s)")
-            continue
+    for preferred_rt in target_runtimes:
+        for model in models:
+            rt_tag = preferred_rt or "auto"
+            log(f"--- [{rt_tag}] {model.model_id} ---")
+            port = free_port()
+            base_url = f"http://127.0.0.1:{port}"
+            t_start = time.perf_counter()
+            sidecar, resolution, served_ctx, err = start_model_server(
+                model.entry, profile, report.flags, settings, library, base_url, preferred_runtime=preferred_rt
+            )
+            load_s = round(time.perf_counter() - t_start, 2)
+            if err or sidecar is None or resolution is None:
+                if sidecar is not None:
+                    sidecar.stop()
+                log(f"  {err or 'LOAD FAILED'} ({load_s}s)")
+                continue
 
-        try:
-            status = sidecar.status()
-            ctx_size = served_ctx or int(resolution.launch.get("ctx_size") or 2048)
-            log(
-                f"  ready in {load_s}s | server={resolution.server} | accel={resolution.accelerator} "
-                f"| ctx={ctx_size} | drafter={status.drafter_id or 'none'} "
-                f"| moe_split={status.moe_split} (cache={status.moe_cache_mib} MiB)"
-            )
-            generation = library.generation(model.model_id)
-            client_cls = GenieXLLM if resolution.server == "geniex" else LlamaCppLLM
-            llm = client_cls(
-                base_url=base_url,
-                model=resolution.server_model,
-                generation_defaults=generation,
-                timeout=max(180.0, reply_timeout(generation)),
-                context_size=ctx_size,
-            )
             try:
-                for res in run_model_suite(llm, settings, profile, report.flags, args.suite):
-                    rows.append({"model": model.model_id, **res})
-                    mark = "PASS" if res["passed"] else "FAIL"
-                    preview = str(res["reply"]).replace("\n", " ")[:140]
-                    cfg = f"T={'on' if res['cfg_think'] else 'off'},S={'on' if res['cfg_search'] else 'off'}"
-                    log(
-                        f"  [{res['test']:<13}] {mark} | {res['elapsed_s']:>6}s "
-                        f"({cfg} -> think={res['think_ch']}ch, src={res['sources']})"
-                    )
-                    if res["error"]:
-                        log(f"    ERROR: {res['error']}")
-                    else:
-                        log(f"    reply: {preview}")
+                status = sidecar.status()
+                ctx_size = served_ctx or int(resolution.launch.get("ctx_size") or 2048)
+                log(
+                    f"  ready in {load_s}s | server={resolution.server} | accel={resolution.accelerator} "
+                    f"| ctx={ctx_size} | drafter={status.drafter_id or 'none'} "
+                    f"| moe_split={status.moe_split} (cache={status.moe_cache_mib} MiB)"
+                )
+                generation = library.generation(model.model_id)
+                client_cls = GenieXLLM if resolution.server == "geniex" else LlamaCppLLM
+                llm = client_cls(
+                    base_url=base_url,
+                    model=resolution.server_model,
+                    generation_defaults=generation,
+                    timeout=max(180.0, reply_timeout(generation)),
+                    context_size=ctx_size,
+                )
+                try:
+                    for res in run_model_suite(llm, settings, profile, report.flags, args.suite):
+                        rows.append({"runtime": resolution.serve_profile_id, "model": model.model_id, **res})
+                        mark = "PASS" if res["passed"] else "FAIL"
+                        preview = str(res["reply"]).replace("\n", " ")[:140]
+                        cfg = f"T={'on' if res['cfg_think'] else 'off'},S={'on' if res['cfg_search'] else 'off'}"
+                        log(
+                            f"  [{res['test']:<13}] {mark} | {res['elapsed_s']:>6}s "
+                            f"({cfg} -> think={res['think_ch']}ch, src={res['sources']})"
+                        )
+                        if res["error"]:
+                            log(f"    ERROR: {res['error']}")
+                        else:
+                            log(f"    reply: {preview}")
+                finally:
+                    llm.close()
             finally:
-                llm.close()
-        finally:
-            sidecar.stop()
-        log()
+                sidecar.stop()
+            log()
 
     log("=== Summary ===")
-    log(f"{'Model':<48} {'Test':<14} {'Pass':<6} {'Time':>7} {'Think':>7} {'Src':>4}")
-    log("-" * 92)
+    log(f"{'Runtime':<14} {'Model':<44} {'Test':<14} {'Pass':<6} {'Time':>7} {'Think':>7} {'Src':>4}")
+    log("-" * 102)
     for r in rows:
         t_s = f"{r['elapsed_s']}s" if r["elapsed_s"] is not None else "-"
         log(
-            f"{str(r['model']):<48} {str(r['test']):<14} "
+            f"{str(r['runtime']):<14} {str(r['model']):<44} {str(r['test']):<14} "
             f"{('PASS' if r['passed'] else 'FAIL'):<6} {t_s:>7} {str(r['think_ch']) + 'c':>7} {r['sources']:>4}"
         )
     log(f"\nLog written to: {log_path}")

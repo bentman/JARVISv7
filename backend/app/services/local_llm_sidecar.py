@@ -18,6 +18,7 @@ from backend.app.core.paths import REPO_ROOT
 from backend.app.hardware.llama_runtime import (
     fitted_context,
     fitted_gpu_bytes,
+    llama_server_prefix,
     moe_cache_budget_mib,
     split_context,
 )
@@ -306,7 +307,6 @@ def _endpoint_listener_available(base_url: str) -> bool:
 
 def build_server_command(resolution: LLMServeProfileResolution) -> LocalLLMSidecarCommand:
     host, port = _host_port(resolution.base_url)
-    binary = str(resolution.binary_path)
     if resolution.server == "geniex":
         return LocalLLMSidecarCommand(server_argv(resolution.binary_path, host, port, resolution.launch))
     options = {
@@ -318,7 +318,7 @@ def build_server_command(resolution: LLMServeProfileResolution) -> LocalLLMSidec
     # `llama serve` with a model argument hands the model to a shared per-user service that
     # outlives JARVIS. A preset file keeps the server a child process JARVIS owns.
     preset = ["--models-preset", str(_preset_path(resolution.base_url)), "--models-max", "1", "--offline"]
-    return LocalLLMSidecarCommand([binary, "serve", *endpoint, *preset], _preset_text(resolution, options))
+    return LocalLLMSidecarCommand([*llama_server_prefix(resolution.binary_path), *endpoint, *preset], _preset_text(resolution, options))
 
 
 def _option_flags(options: dict[str, Any]) -> list[str]:
@@ -383,6 +383,10 @@ def _fit_installed_launch(resolution: LLMServeProfileResolution) -> LLMServeProf
                     return with_moe_drafter
         resolution = replace(resolution, drafter=None)
     if resolution.accelerator == "cpu" or "ctx_size" not in launch or "gpu_layers" in fixed:
+        return resolution
+    if resolution.accelerator == "gpu.opencl" and fitted_context(
+        resolution.binary_path, resolution.local_model_path, fit_flags(launch), int(launch["ctx_size"])
+    ) is None:
         return resolution
     if explicit_moe:
         return _fitted_explicit_moe(resolution)
