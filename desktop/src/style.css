@@ -45,6 +45,7 @@
   --border-accent-width: 3px;
 
   --control-height: 32px;
+  --reading-width: 52rem;
   --dialog-width: min(1100px, 92vw);
   --dialog-height: min(760px, 88vh);
 
@@ -429,6 +430,16 @@ textarea:disabled {
   min-height: 0;
 }
 
+.status-panel .panel-section {
+  padding-bottom: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.status-panel .panel-section:last-child {
+  padding-bottom: 0;
+  margin-bottom: 0;
+}
+
 .compact {
   --text-xs: var(--compact-xs);
   --text-sm: var(--compact-sm);
@@ -457,18 +468,23 @@ textarea:disabled {
 
 .operator-actions {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   gap: var(--space-2);
+}
+
+#settings-restart-required {
+  text-align: center;
 }
 
 .system-state-card {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-self: end;
   gap: var(--space-2);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-3);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-pill);
   cursor: pointer;
   transition: background-color var(--motion-fast);
 }
@@ -477,7 +493,10 @@ textarea:disabled {
   background: var(--color-bg-hover);
 }
 
-.system-state-card:focus-visible,
+.system-state-card .label {
+  font-weight: var(--weight-regular);
+}
+
 .voice-debug > summary:focus-visible {
   outline: var(--focus-ring);
   outline-offset: calc(var(--focus-offset) * -1);
@@ -509,7 +528,7 @@ textarea:disabled {
   transition: background-color var(--motion-fast), border-color var(--motion-fast), color var(--motion-fast);
 }
 
-.btn-restart-compact:hover {
+.btn-restart-compact:hover:not(:disabled) {
   background: var(--color-bg-hover);
   border-color: var(--color-accent);
   color: var(--color-text-primary);
@@ -525,9 +544,47 @@ textarea:disabled {
 }
 
 .conversation-list li {
+  position: relative;
   display: flex;
-  align-items: center;
-  gap: var(--space-1);
+  margin-bottom: 2px;
+}
+
+.conversation-list li > button:last-child:not(.conversation-open) {
+  position: absolute;
+  top: 50%;
+  right: var(--space-1);
+  transform: translateY(-50%);
+  min-height: 0;
+  padding: 2px var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  background: var(--color-bg-elevated);
+  opacity: 0;
+}
+
+.conversation-list li:hover > button:last-child,
+.conversation-list li:focus-within > button:last-child {
+  opacity: 1;
+}
+
+.conversation-list li > button:last-child:not(.conversation-open):hover {
+  color: var(--color-text-primary);
+  background: var(--color-danger);
+}
+
+.conversation-list li:hover > .conversation-open,
+.conversation-list li:focus-within > .conversation-open {
+  padding-right: 4.5rem;
+}
+
+@media (hover: none) {
+  .conversation-list li > button:last-child:not(.conversation-open) {
+    opacity: 1;
+  }
+
+  .conversation-list li > .conversation-open {
+    padding-right: 4.5rem;
+  }
 }
 
 .conversation-list .conversation-open {
@@ -540,6 +597,8 @@ textarea:disabled {
   overflow: hidden;
   text-align: left;
   padding-block: var(--space-1);
+  color: var(--color-text-primary);
+  font-weight: var(--weight-medium);
 }
 
 .conversation-title {
@@ -557,6 +616,7 @@ textarea:disabled {
 }
 
 .conversation-list .conversation-open[aria-current="true"] {
+  background: var(--color-accent-soft);
   border-color: var(--color-accent);
 }
 
@@ -773,7 +833,7 @@ dd {
   position: relative;
   display: grid;
   gap: 0 var(--space-2);
-  padding: var(--space-1) 0 var(--space-1) var(--space-5);
+  padding: 2px 0 2px var(--space-5);
   line-height: var(--leading-tight);
 }
 
@@ -784,7 +844,7 @@ dd {
 .readiness-family::before {
   position: absolute;
   left: 0;
-  top: var(--space-1);
+  top: 2px;
   font-weight: var(--weight-bold);
 }
 
@@ -824,7 +884,7 @@ dd {
   grid-template-columns: auto 1fr auto;
   align-items: center;
   gap: 0 var(--space-2);
-  padding: var(--space-1) 0;
+  padding: 2px 0;
   line-height: var(--leading-tight);
 }
 
@@ -976,6 +1036,11 @@ dd {
   border-radius: var(--radius-lg);
 }
 
+.conversation-header {
+  padding-bottom: var(--space-2);
+  border-bottom: var(--border-width) solid var(--color-border);
+}
+
 .conversation-header h2 {
   margin-bottom: 0;
 }
@@ -1014,8 +1079,17 @@ dd {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  padding: var(--space-2) var(--space-2) var(--space-2) 0;
+  padding-block: var(--space-2);
+  padding-inline: max(var(--space-1), (100% - var(--reading-width)) / 2);
   font-size: var(--text-md);
+}
+
+.search-controls,
+.text-form,
+.diagnostics {
+  box-sizing: border-box;
+  width: min(100%, var(--reading-width));
+  margin-inline: auto;
 }
 
 .conversation-empty {
@@ -1040,7 +1114,7 @@ dd {
 
 /* Each side speaks from its own edge, in its own shade, across most of the pane. */
 .message {
-  max-width: 90%;
+  max-width: min(90%, 44rem);
   overflow-wrap: anywhere;
 }
 
@@ -1148,6 +1222,7 @@ dd {
 .message.approval {
   width: 100%;
   max-width: 100%;
+  flex-shrink: 0;
   box-sizing: border-box;
   padding: var(--space-3);
   border: var(--border-width) solid var(--color-degraded);
@@ -1376,8 +1451,13 @@ button.chip:hover:not(:disabled) {
 
 .composer-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2);
+}
+
+#think-toggle {
+  margin-left: var(--space-3);
 }
 
 .composer-actions button {
@@ -1391,6 +1471,19 @@ button.chip:hover:not(:disabled) {
   color: var(--color-text-muted);
   border: var(--border-width) solid var(--color-border);
   background: transparent;
+}
+
+/* A hollow or filled dot says whether the option is on without relying on color. */
+.composer-toggle::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border: var(--border-width) solid currentColor;
+  border-radius: var(--radius-pill);
+}
+
+.composer-toggle[aria-pressed="true"]::before {
+  background: currentColor;
 }
 
 .composer-actions .composer-toggle[aria-pressed="true"] {
@@ -1476,6 +1569,13 @@ button.chip:hover:not(:disabled) {
   display: grid;
   gap: var(--space-1);
   font-size: var(--text-sm);
+}
+
+.search-sources {
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: var(--border-width) solid var(--color-border);
+  font-size: var(--text-xs);
 }
 
 .search-sources a {
@@ -2537,9 +2637,17 @@ legend {
 
 /* ---------- Narrow windows ---------- */
 
-/* Between the stacked and full-width layouts the track is too narrow for its words; the state word
-   beside it still names the step. */
-@media (min-width: 821px) and (max-width: 1080px) {
+/* Below the full width the track is too narrow for its words; the state word beside it still names
+   the step. The Talk button's tooltip still gives its shortcut. */
+@media (max-width: 1080px) {
+  .shortcut-hint {
+    display: none;
+  }
+
+  #think-toggle {
+    margin-left: 0;
+  }
+
   .turn-status-rail {
     gap: var(--space-3);
   }
@@ -2573,8 +2681,7 @@ legend {
   }
 
   .system-state-card {
-    justify-content: flex-start;
-    padding-left: 0;
+    justify-self: start;
   }
 
   .panel {

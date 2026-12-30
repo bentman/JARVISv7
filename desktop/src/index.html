@@ -59,7 +59,7 @@
             <ul id="conversation-list" class="conversation-list" aria-label="Conversations"></ul>
           </section>
           <section class="panel-section operator-actions">
-            <button id="advanced-controls-trigger" type="button" aria-haspopup="dialog">⚙️ Settings</button>
+            <button id="advanced-controls-trigger" type="button" aria-haspopup="dialog">Settings</button>
             <span id="settings-restart-required" hidden></span>
           </section>
         </aside>
@@ -91,10 +91,10 @@
             <textarea id="text-input" rows="1" autocomplete="off" aria-label="Message" placeholder="Message JARVIS. Shift+Enter for a new line."></textarea>
             <div class="composer-actions">
               <button id="ptt-button" type="button" aria-pressed="false" data-capture-state="idle">Talk</button>
-              <button id="think-toggle" type="button" class="composer-toggle" aria-pressed="false" title="Enable reasoning mode for typed replies (slower)">Think</button>
-              <button id="search-toggle" type="button" class="composer-toggle" aria-pressed="false" title="Allow web search tools for typed replies">Web Search</button>
               <span id="voice-status" role="status"></span>
               <span class="shortcut-hint">Ctrl+Space</span>
+              <button id="think-toggle" type="button" class="composer-toggle" aria-pressed="false" title="Enable reasoning mode for typed replies (slower)">Think</button>
+              <button id="search-toggle" type="button" class="composer-toggle" aria-pressed="false" title="Allow web search tools for typed replies">Web Search</button>
               <div class="composer-right">
                 <span id="context-usage" class="context-usage" aria-live="polite" title="Context window usage"></span>
                 <button id="send-button" type="submit">Send</button>
@@ -142,7 +142,7 @@
           <section class="panel-section wake-monitor-panel">
             <div class="wake-monitor-heading">
               <h2>Wake</h2>
-              <button id="wake-toggle" type="button">Start</button>
+              <button id="wake-toggle" type="button" class="btn-restart-compact">Start</button>
             </div>
             <div id="wake-indicator" class="wake-indicator">Waiting for wake status…</div>
             <details class="voice-debug">
