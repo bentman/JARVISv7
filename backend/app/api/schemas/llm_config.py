@@ -52,6 +52,7 @@ class MemoryEstimateResponse(BaseModel):
     moe_cache_mib: int = 0
     auto_context: int | None = None
     drafter_bytes: int = 0
+    kv_bytes: int = 0
 
 
 class DrafterChoiceResponse(BaseModel):

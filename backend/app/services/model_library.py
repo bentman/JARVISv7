@@ -185,21 +185,27 @@ class ModelLibrary:
             arch = (model.details.architecture if model.details else "").lower()
             kv_per_tok = 40 * 1024 if any(a in arch for a in ("qwen35", "gemma4")) else 160 * 1024
             base_bytes = int(model.size_bytes * 1.15)
+            extra_gpu_bytes = drafter.memory_bytes if drafter else 0
             candidates = sorted(set(context_sizes(model_max)) | {4096}, reverse=True)
             auto_ctx = candidates[-1]
             for ctx in candidates:
-                if base_bytes + ctx * kv_per_tok <= ram_budget:
+                if base_bytes + ctx * kv_per_tok + extra_gpu_bytes <= ram_budget:
                     auto_ctx = ctx
                     break
             fixed_ctx = settings.overrides.get("context_size")
             chosen = int(fixed_ctx) if isinstance(fixed_ctx, int) and fixed_ctx > 0 else auto_ctx
-            need = base_bytes + chosen * kv_per_tok
+            kv_bytes = chosen * kv_per_tok
+            need = base_bytes + kv_bytes + extra_gpu_bytes
+            fits = need <= ram_budget
+            shared_accel = (profile.opencl_available or profile.npu_available) and fits
             return MemoryEstimate(
-                gpu_bytes=0,
-                ram_bytes=need,
+                gpu_bytes=need if shared_accel else 0,
+                ram_bytes=0 if shared_accel else need,
                 context=chosen,
-                fits=need <= ram_budget,
+                fits=fits,
                 auto_context=auto_ctx,
+                drafter_bytes=extra_gpu_bytes,
+                kv_bytes=kv_bytes,
             )
         launch = launch_settings(model, settings, launch_options("cuda", profile))
         context = int(launch["ctx_size"])

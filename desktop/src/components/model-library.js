@@ -289,28 +289,31 @@ function createMemoryBar(model) {
 
   const update = (estimate) => {
     const mem = estimate || model.memory;
-    if (!mem || (!mem.vram_bytes && !mem.ram_bytes && !mem.kv_bytes)) {
+    const totalGpu = Number(mem?.gpu_bytes ?? mem?.vram_bytes ?? 0);
+    const ram = Number(mem?.ram_bytes || 0);
+    const kv = Number(mem?.kv_bytes || 0);
+    if (!mem || (!totalGpu && !ram && !kv)) {
       box.hidden = true;
       return;
     }
     box.hidden = false;
     const drafter = Number(mem.drafter_bytes || 0);
-    const kv = Number(mem.kv_bytes || 0);
-    const ram = Number(mem.ram_bytes || 0);
-    const totalVram = Number(mem.vram_bytes || 0);
-    const modelVram = Math.max(0, totalVram - drafter - (ram > 0 ? 0 : kv));
-    const kvVram = ram > 0 ? 0 : kv;
-    const total = Math.max(modelVram + drafter + kvVram + ram, 1);
-    const pct = (bytes) => `${((bytes / total) * 100).toFixed(1)}%`;
+    const kvGpu = ram > 0 && totalGpu === 0 ? 0 : kv;
+    const modelGpu = Math.max(0, totalGpu - drafter - kvGpu);
+    const budget = Number(mem.gpu_total_bytes || 0);
+    const used = modelGpu + drafter + kvGpu + ram;
+    const scale = Math.max(budget, used, 1);
+    const pct = (bytes) => `${((bytes / scale) * 100).toFixed(1)}%`;
 
-    vramSeg.style.width = pct(modelVram);
+    vramSeg.style.width = pct(modelGpu);
     drafterSeg.style.width = pct(drafter);
-    kvSeg.style.width = pct(kvVram);
+    kvSeg.style.width = pct(kvGpu);
     ramSeg.style.width = pct(ram);
 
-    const items = [legendItem("vram", `${formatGiB(modelVram)} Model VRAM`)];
+    const items = [];
+    if (modelGpu > 0) items.push(legendItem("vram", `${formatGiB(modelGpu)} Model GPU`));
     if (drafter > 0) items.push(legendItem("drafter", `${formatGiB(drafter)} Drafter`));
-    if (kvVram > 0) items.push(legendItem("kv", `${formatGiB(kvVram)} Context`));
+    if (kvGpu > 0) items.push(legendItem("kv", `${formatGiB(kvGpu)} Context`));
     if (ram > 0) items.push(legendItem("ram", `${formatGiB(ram)} System RAM`));
     legend.replaceChildren(...items);
   };
