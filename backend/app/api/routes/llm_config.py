@@ -152,7 +152,15 @@ def get_model_drafters(model_id: str, state: ApiState = Depends(get_api_state)) 
     status = state.local_llm_sidecar.status() if state.local_llm_sidecar else None
     active = next((choice for choice in choices if choice.active), None)
     active_id = active.drafter.drafter_id if active and active.drafter else None
-    total = int((state.profile.gpu_vram_gb or 0) * 1024**3)
+    total = (
+        int((state.profile.gpu_vram_gb or 0) * 1024**3)
+        if state.profile.gpu_vram_gb
+        else (
+            int((state.profile.memory_total_gb or 16) * 0.75 * 1024**3)
+            if (state.profile.gpu_available or state.profile.npu_available)
+            else 0
+        )
+    )
     return DrafterChoicesResponse(
         choices=[_drafter_response(choice, total) for choice in choices],
         restart_required=bool(

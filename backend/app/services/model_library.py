@@ -181,7 +181,7 @@ class ModelLibrary:
         settings = resolve_settings(model, self.overrides(model.model_id))
         if not uses_cuda(profile):
             model_max = (model.details.context_length if model.details else None) or 8192
-            ram_budget = int((profile.memory_gb or 16) * 0.75 * 1024**3)
+            ram_budget = int((profile.memory_total_gb or 16) * 0.75 * 1024**3)
             arch = (model.details.architecture if model.details else "").lower()
             kv_per_tok = 40 * 1024 if any(a in arch for a in ("qwen35", "gemma4")) else 160 * 1024
             base_bytes = int(model.size_bytes * 1.15)
@@ -197,7 +197,7 @@ class ModelLibrary:
             kv_bytes = chosen * kv_per_tok
             need = base_bytes + kv_bytes + extra_gpu_bytes
             fits = need <= ram_budget
-            shared_accel = (profile.opencl_available or profile.npu_available) and fits
+            shared_accel = (profile.gpu_available or profile.npu_available) and fits
             return MemoryEstimate(
                 gpu_bytes=need if shared_accel else 0,
                 ram_bytes=0 if shared_accel else need,

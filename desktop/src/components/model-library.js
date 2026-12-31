@@ -211,14 +211,21 @@ function settingsForm(initial, handlers, callbacks) {
     const k = size / 1024;
     return Number.isInteger(k) ? `${k}k` : `${k.toFixed(1)}k`;
   };
-  const autoContext = Number(model.memory?.auto_context || model.memory?.context || model.defaults?.context_size || 0);
-  const autoLabel = autoContext > 0
-    ? `Automatic [${autoContext.toLocaleString()} (~${Math.round(autoContext / 1024)}k)]`
-    : "Automatic";
+  const autoOptText = (ctx) => (
+    ctx > 0 ? `Automatic [${ctx.toLocaleString()} (~${Math.round(ctx / 1024)}k)]` : "Automatic"
+  );
+  const initialAuto = Number(
+    model.memory?.auto_context
+    || model.memory?.context
+    || (model.overrides.context_size == null ? model.settings?.context_size : 0)
+    || model.defaults?.context_size
+    || 0,
+  );
   const context = document.createElement("select");
   const sizes = new Set([...(model.context_sizes || []), model.overrides.context_size].filter(Boolean));
+  const autoOpt = option("", autoOptText(initialAuto));
   context.append(
-    option("", autoLabel),
+    autoOpt,
     ...[...sizes].sort((a, b) => a - b).map((size) => option(String(size), formatContextK(size))),
   );
   const contextRow = row("Context", context, context, "context_size", {
@@ -260,6 +267,10 @@ function settingsForm(initial, handlers, callbacks) {
   refresh();
   const form = element("section", "", "panel-box");
   form.append(element("h3", "Settings"), temperature, main, advanced, status, buttonRow(reset));
+  form.updateAutoContext = (ctx) => {
+    const num = Number(ctx || 0);
+    if (num > 0) autoOpt.textContent = autoOptText(num);
+  };
   return form;
 }
 
@@ -366,7 +377,7 @@ export function createModelLibrary(initial, handlers, callbacks = {}) {
     }
   };
 
-  const drafterChoices = (model, memory, memBar) => createDrafterChoices(model, handlers, {
+  const drafterChoices = (model, memory, memBar, onAutoContext) => createDrafterChoices(model, handlers, {
     confirm: callbacks.confirm,
     downloading: callbacks.downloading,
     onDownload: callbacks.onDownloadDrafter,
@@ -374,6 +385,7 @@ export function createModelLibrary(initial, handlers, callbacks = {}) {
     onMemory: (estimate) => {
       memory.textContent = memoryText(estimate);
       memBar?.update(estimate);
+      onAutoContext?.(estimate?.auto_context || estimate?.context);
     },
     save: async (drafter) => {
       const { overrides } = payload.models.find((item) => item.model_id === model.model_id) || model;
@@ -391,7 +403,14 @@ export function createModelLibrary(initial, handlers, callbacks = {}) {
   const detail = (model) => {
     const memory = element("span", FIT_TEXT[model.fit] || model.fit);
     const memBar = createMemoryBar(model);
-    drafters = drafterChoices(model, memory, memBar);
+    const form = settingsForm(model, handlers, {
+      onRestartRequired: callbacks.onRestartRequired,
+      onSaved: (updated) => {
+        payload = updated;
+        drafters?.load();
+      },
+    });
+    drafters = drafterChoices(model, memory, memBar, (ctx) => form.updateAutoContext?.(ctx));
     drafterList = drafters?.load();
     const chosen = model.model_id === payload.selected_model_id;
     const inUse = chosen || model.model_id === payload.loaded_model_id;
@@ -425,13 +444,7 @@ export function createModelLibrary(initial, handlers, callbacks = {}) {
       }, memory),
       memBar.node,
       drafters?.node,
-      settingsForm(model, handlers, {
-        onRestartRequired: callbacks.onRestartRequired,
-        onSaved: (updated) => {
-          payload = updated;
-          drafters?.load();
-        },
-      }),
+      form,
       buttonRow(button("Delete from this computer", {
         variant: "danger",
         focusKey: "model:delete",
