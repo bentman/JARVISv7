@@ -207,11 +207,19 @@ function settingsForm(initial, handlers, callbacks) {
     read: () => cache.value,
   });
 
+  const formatContextK = (size) => {
+    const k = size / 1024;
+    return Number.isInteger(k) ? `${k}k` : `${k.toFixed(1)}k`;
+  };
+  const autoContext = Number(model.memory?.auto_context || model.memory?.context || model.defaults?.context_size || 0);
+  const autoLabel = autoContext > 0
+    ? `Automatic [${autoContext.toLocaleString()} (~${Math.round(autoContext / 1024)}k)]`
+    : "Automatic";
   const context = document.createElement("select");
   const sizes = new Set([...(model.context_sizes || []), model.overrides.context_size].filter(Boolean));
   context.append(
-    option("", "Automatic"),
-    ...[...sizes].sort((a, b) => a - b).map((size) => option(String(size), `${size.toLocaleString()} tokens`)),
+    option("", autoLabel),
+    ...[...sizes].sort((a, b) => a - b).map((size) => option(String(size), formatContextK(size))),
   );
   const contextRow = row("Context", context, context, "context_size", {
     unset: "The longest that fits, chosen by JARVIS",
@@ -253,6 +261,62 @@ function settingsForm(initial, handlers, callbacks) {
   const form = element("section", "", "panel-box");
   form.append(element("h3", "Settings"), temperature, main, advanced, status, buttonRow(reset));
   return form;
+}
+
+const formatGiB = (bytes) => {
+  if (!bytes || bytes <= 0) return "0 MiB";
+  return bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GiB` : `${Math.round(bytes / 1024 ** 2)} MiB`;
+};
+
+function createMemoryBar(model) {
+  const box = element("div", "", "model-mem-box");
+  const track = element("div", "", "model-mem-track");
+  const vramSeg = element("div", "", "model-mem-vram");
+  const drafterSeg = element("div", "", "model-mem-drafter");
+  const kvSeg = element("div", "", "model-mem-kv");
+  const ramSeg = element("div", "", "model-mem-ram");
+  track.append(vramSeg, drafterSeg, kvSeg, ramSeg);
+  const legend = element("div", "", "model-mem-legend");
+  box.append(track, legend);
+
+  const legendItem = (kind, text) => {
+    const item = element("span");
+    const dot = element("span", "", "model-mem-dot");
+    dot.dataset.kind = kind;
+    item.append(dot, text);
+    return item;
+  };
+
+  const update = (estimate) => {
+    const mem = estimate || model.memory;
+    if (!mem || (!mem.vram_bytes && !mem.ram_bytes && !mem.kv_bytes)) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    const drafter = Number(mem.drafter_bytes || 0);
+    const kv = Number(mem.kv_bytes || 0);
+    const ram = Number(mem.ram_bytes || 0);
+    const totalVram = Number(mem.vram_bytes || 0);
+    const modelVram = Math.max(0, totalVram - drafter - (ram > 0 ? 0 : kv));
+    const kvVram = ram > 0 ? 0 : kv;
+    const total = Math.max(modelVram + drafter + kvVram + ram, 1);
+    const pct = (bytes) => `${((bytes / total) * 100).toFixed(1)}%`;
+
+    vramSeg.style.width = pct(modelVram);
+    drafterSeg.style.width = pct(drafter);
+    kvSeg.style.width = pct(kvVram);
+    ramSeg.style.width = pct(ram);
+
+    const items = [legendItem("vram", `${formatGiB(modelVram)} Model VRAM`)];
+    if (drafter > 0) items.push(legendItem("drafter", `${formatGiB(drafter)} Drafter`));
+    if (kvVram > 0) items.push(legendItem("kv", `${formatGiB(kvVram)} Context`));
+    if (ram > 0) items.push(legendItem("ram", `${formatGiB(ram)} System RAM`));
+    legend.replaceChildren(...items);
+  };
+
+  update(model.memory);
+  return { node: box, update };
 }
 
 export function createModelLibrary(initial, handlers, callbacks = {}) {
@@ -299,12 +363,15 @@ export function createModelLibrary(initial, handlers, callbacks = {}) {
     }
   };
 
-  const drafterChoices = (model, memory) => createDrafterChoices(model, handlers, {
+  const drafterChoices = (model, memory, memBar) => createDrafterChoices(model, handlers, {
     confirm: callbacks.confirm,
     downloading: callbacks.downloading,
     onDownload: callbacks.onDownloadDrafter,
     onRestartRequired: callbacks.onRestartRequired,
-    onMemory: (estimate) => { memory.textContent = memoryText(estimate); },
+    onMemory: (estimate) => {
+      memory.textContent = memoryText(estimate);
+      memBar?.update(estimate);
+    },
     save: async (drafter) => {
       const { overrides } = payload.models.find((item) => item.model_id === model.model_id) || model;
       await handlers.saveLocalModelSettings(model.model_id, { ...overrides, drafter });
@@ -320,7 +387,8 @@ export function createModelLibrary(initial, handlers, callbacks = {}) {
 
   const detail = (model) => {
     const memory = element("span", FIT_TEXT[model.fit] || model.fit);
-    drafters = drafterChoices(model, memory);
+    const memBar = createMemoryBar(model);
+    drafters = drafterChoices(model, memory, memBar);
     drafterList = drafters?.load();
     const chosen = model.model_id === payload.selected_model_id;
     const inUse = chosen || model.model_id === payload.loaded_model_id;
@@ -352,6 +420,7 @@ export function createModelLibrary(initial, handlers, callbacks = {}) {
           status.textContent = `The folder could not be opened: ${errorMessage(error)}`;
         }
       }, memory),
+      memBar.node,
       drafters?.node,
       settingsForm(model, handlers, {
         onRestartRequired: callbacks.onRestartRequired,

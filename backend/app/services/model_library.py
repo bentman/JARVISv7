@@ -9,6 +9,7 @@ from backend.app.core.capabilities import HardwareProfile
 from backend.app.core.settings import Settings, load_settings
 from backend.app.hardware.llama_runtime import (
     MemoryEstimate,
+    context_sizes,
     draft_methods,
     host_servers,
     memory_estimate,
@@ -177,9 +178,29 @@ class ModelLibrary:
     def _memory(
         self, model: LocalModel, profile: HardwareProfile, drafter: Drafter | None
     ) -> MemoryEstimate | None:
-        if not uses_cuda(profile):
-            return None
         settings = resolve_settings(model, self.overrides(model.model_id))
+        if not uses_cuda(profile):
+            model_max = (model.details.context_length if model.details else None) or 8192
+            ram_budget = int((profile.memory_gb or 16) * 0.75 * 1024**3)
+            arch = (model.details.architecture if model.details else "").lower()
+            kv_per_tok = 40 * 1024 if any(a in arch for a in ("qwen35", "gemma4")) else 160 * 1024
+            base_bytes = int(model.size_bytes * 1.15)
+            candidates = sorted(set(context_sizes(model_max)) | {4096}, reverse=True)
+            auto_ctx = candidates[-1]
+            for ctx in candidates:
+                if base_bytes + ctx * kv_per_tok <= ram_budget:
+                    auto_ctx = ctx
+                    break
+            fixed_ctx = settings.overrides.get("context_size")
+            chosen = int(fixed_ctx) if isinstance(fixed_ctx, int) and fixed_ctx > 0 else auto_ctx
+            need = base_bytes + chosen * kv_per_tok
+            return MemoryEstimate(
+                gpu_bytes=0,
+                ram_bytes=need,
+                context=chosen,
+                fits=need <= ram_budget,
+                auto_context=auto_ctx,
+            )
         launch = launch_settings(model, settings, launch_options("cuda", profile))
         context = int(launch["ctx_size"])
         fixed_context = "context_size" in settings.overrides
@@ -214,6 +235,22 @@ class ModelLibrary:
             )
             if moe_estimate is not None:
                 estimate = moe_estimate
+        auto_context = estimate.context if estimate else None
+        if fixed_context and estimate is not None:
+            auto_launch = launch_settings(model, resolve_settings(model, {k: v for k, v in settings.overrides.items() if k != "context_size"}), launch_options("cuda", profile))
+            auto_est = memory_estimate(
+                model.files[0],
+                [*fit_flags(auto_launch), "--gpu-layers", str(auto_launch["gpu_layers"])],
+                int(auto_launch["ctx_size"]),
+                fixed_context=False,
+                extra_gpu_bytes=extra_gpu_bytes,
+                gpu_total_bytes=gpu_total_bytes,
+                cpu_moe=explicit_cpu_moe,
+            )
+            if auto_est is not None:
+                auto_context = auto_est.context
+        if estimate is not None:
+            estimate = replace(estimate, auto_context=auto_context, drafter_bytes=extra_gpu_bytes)
         if estimate and drafter and estimate.context < min(context or estimate.context, DRAFTER_MIN_CONTEXT):
             return replace(estimate, fits=False)
         return estimate

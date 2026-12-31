@@ -2432,6 +2432,51 @@ legend {
   margin: 0;
 }
 
+.model-mem-box {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-card);
+}
+
+.model-mem-track {
+  display: flex;
+  height: 10px;
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-base);
+  border: var(--border-width) solid var(--color-border);
+  overflow: hidden;
+}
+
+.model-mem-vram { background: var(--color-accent); height: 100%; transition: width 0.2s; }
+.model-mem-drafter { background: var(--color-thinking); height: 100%; transition: width 0.2s; }
+.model-mem-kv { background: var(--color-ready); height: 100%; transition: width 0.2s; }
+.model-mem-ram { background: var(--color-degraded); height: 100%; transition: width 0.2s; }
+
+.model-mem-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.model-mem-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+.model-mem-dot[data-kind="vram"] { background: var(--color-accent); }
+.model-mem-dot[data-kind="drafter"] { background: var(--color-thinking); }
+.model-mem-dot[data-kind="kv"] { background: var(--color-ready); }
+.model-mem-dot[data-kind="ram"] { background: var(--color-degraded); }
+
 /* A narrow pane puts the memory under the name, in line with it. */
 @container (max-width: 600px) {
   .model-drafters ul {
